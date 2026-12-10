@@ -3,5 +3,6 @@
 TARG=ryzline
 OFILES=ryzline.$O
 HFILES=editline.h
+BIN=/$objtype/bin
 
 </sys/src/cmd/mkone
