@@ -572,25 +572,34 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                         guest.sendall(b"@{. /rc/lib/ryz-env; ryz start && ryzeditor=ansi ryz shell; echo Q1_RC_RETURN}\r")
                         continue
                     shell = bytes(bootlog[bootstate["shell_start"]:]).replace(b"\r", b"")
-                    if not bootstate.get("shell_typed"):
-                        if b"\x1b[?2004h" not in shell or b"ryz> " not in shell:
+                    # Native accepts ryz commands only. Select workflows inside
+                    # the live editor and recall the edited command across switches.
+                    steps = (
+                        (b"ryz env linux\r", None),
+                        (b"ryz workflow\r", b"linux"),
+                        (b"echo Q1_DXX\x08\r", b"Q1_DX"),
+                        (b"ryz env windows\r", None),
+                        (b"ryz workflow\r", b"windows"),
+                        (b"\x1b[A\x1b[A\x1b[A_OK\r", b"Q1_DX_OK"),
+                        (b"ryz env macos\r", None),
+                        (b"ryz workflow\r", b"macos"),
+                        (b"\x1b[A\x1b[A\x1b[A_MAC\r", b"Q1_DX_OK_MAC"),
+                        (b"exit\r", b"Q1_RC_RETURN"),
+                    )
+                    step = bootstate.get("shell_step", 0)
+                    if step:
+                        if shell.count(b"\x1b[?2004l") < step:
                             continue
-                        guest.sendall(b"echo Q1_DXX\x08\r")
-                        bootstate["shell_typed"] = True
-                        continue
-                    if not bootstate.get("shell_recall"):
-                        if b"\nQ1_DX\n" not in shell or shell.count(b"\x1b[?2004h") < 2:
+                        result = steps[step-1][1]
+                        if result and b"\n"+result+b"\n" not in shell:
                             continue
-                        guest.sendall(b"\x1b[A_OK\r")
-                        bootstate["shell_recall"] = True
-                        continue
-                    if not bootstate.get("shell_exit"):
-                        if b"\nQ1_DX_OK\n" not in shell or shell.count(b"\x1b[?2004h") < 3:
+                    if step < len(steps):
+                        if shell.count(b"\x1b[?2004h") <= step or b"ryz> " not in shell:
                             continue
-                        guest.sendall(b"exit\r")
-                        bootstate["shell_exit"] = True
-                        continue
-                    if b"\nQ1_RC_RETURN\n" not in shell or shell.count(b"\x1b[?2004l") < 3:
+                        for byte in steps[step][0]:
+                            guest.sendall(bytes([byte]))
+                            time.sleep(.04)
+                        bootstate["shell_step"] = step+1
                         continue
                     print("Q1_SHELL_RECALL_RC_OK", flush=True)
                     guest.sendall((runtime_commands[0]+"\r").encode())
