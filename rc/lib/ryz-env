@@ -75,6 +75,31 @@ fn ryz-cmd {
 		}
 	}
 }
+fn ryz-editloop {
+	ryzhist=() ryzlast='' ryzbatch=() ryzitem=() ryzreading=yes {
+		while(~ $ryzreading yes){
+			ifs='
+' {ryzbatch=`{/bin/ryzline $ryzhist}}
+			if(~ $#ryzbatch 0) ryzreading=no
+			if not if(! ~ $ryzbatch($#ryzbatch) RYZ_LINE) ryzreading=no
+			if not {
+				while(~ $ryzreading yes && ! ~ $#ryzbatch 1){
+					ryzitem=$ryzbatch(1)
+					ryzbatch=$ryzbatch(2-)
+					if(~ $ryzitem exit) ryzreading=no
+					if not {
+						ryzhist=($ryzhist $ryzitem)
+						if(~ $#ryzhist 33) ryzhist=$ryzhist(2-)
+						ryzhist=() ryzbatch=() {ryz-cmd $ryzitem}
+						ryzlast=$status
+						if(~ $ryzitem 'ryz stop' && ~ $"ryzlast '') ryzreading=no
+					}
+				}
+			}
+		}
+		status=$ryzlast
+	}
+}
 fn ryz-readloop {
 	ryzreading=yes ryzlast='' ryzline=() {
 		while(~ $ryzreading yes){
@@ -349,7 +374,10 @@ fn ryz {
 			exit $"result
 		}
 	case shell
-		if(~ $#* 1) ryz-readloop shell
+		if(~ $#* 1){
+			if(~ $"ryzeditor ansi && test -x /bin/ryzline) ryz-editloop
+			if not ryz-readloop shell
+		}
 		if not ryz-usage shell
 	case script
 		if(~ $#* 2) @{ryz-readloop script <$2}
