@@ -168,3 +168,36 @@ editkey(EditHistory *history, Editline *line, int key)
 		editinsert(line, key);
 	}
 }
+
+/* Decoded runes following ESC [ or ESC O. Never insert unknown keys. */
+enum { EditPasteStart = 0x110100, EditPasteEnd, EditClear };
+static int
+editsequence(int *s, int n)
+{
+	if(n == 1){
+		switch(s[0]){
+		case 'A': return EditUp;
+		case 'B': return EditDown;
+		case 'C': return EditRight;
+		case 'D': return EditLeft;
+		case 'H': return EditHome;
+		case 'F': return EditEnd;
+		}
+	}
+	if(n == 2 && s[1] == '~'){
+		switch(s[0]){
+		case '1': case '7': return EditHome;
+		case '4': case '8': return EditEnd;
+		case '3': return EditDelete;
+		}
+	}
+	if(n == 4 && s[0] == '1' && s[1] == ';' && s[2] == '5'){
+		if(s[3] == 'D') return EditWordLeft;
+		if(s[3] == 'C') return EditWordRight;
+	}
+	if(n == 4 && s[0] == '2' && s[1] == '0' && s[3] == '~'){
+		if(s[2] == '0') return EditPasteStart;
+		if(s[2] == '1') return EditPasteEnd;
+	}
+	return 0;
+}
