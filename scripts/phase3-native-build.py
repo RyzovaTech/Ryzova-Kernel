@@ -554,17 +554,45 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                         continue
                     if name == "cancel" and b"\x1b[2J\x1b[H" not in trace:
                         raise SystemExit("Ctrl-L redraw missing")
-                    if not re.search(rb"\n(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) $", clean):
+                    if "shell_start" not in bootstate and not re.search(rb"\n(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) $", clean):
                         continue
                     if b"\x1b[?2004l" not in trace:
                         raise SystemExit("ryzline did not restore paste mode")
-                    print("Q1 serial", name, keys.hex(), expected_line.hex(), flush=True)
+                    if "shell_start" not in bootstate:
+                        print("Q1 serial", name, keys.hex(), expected_line.hex(), flush=True)
                     if case+1 < len(cases):
                         bootstate["editor_case"] = case+1
                         for flag in ("answered", "editor_start", "editor_sent"):
                             bootstate.pop(flag, None)
                         continue
-                    print("Q1_EDITOR_SERIAL_EDIT_OK", flush=True)
+                    if "shell_start" not in bootstate:
+                        print("Q1_EDITOR_SERIAL_EDIT_OK", flush=True)
+                        bootstate["shell_start"] = len(bootlog)
+                        bootstate["editor_deadline"] = time.monotonic()+40
+                        guest.sendall(b"@{. /rc/lib/ryz-env; ryz start && ryzeditor=ansi ryz shell; echo Q1_RC_RETURN}\r")
+                        continue
+                    shell = bytes(bootlog[bootstate["shell_start"]:]).replace(b"\r", b"")
+                    if not bootstate.get("shell_typed"):
+                        if b"\x1b[?2004h" not in shell or b"ryz> " not in shell:
+                            continue
+                        guest.sendall(b"echo Q1_DXX\x08\r")
+                        bootstate["shell_typed"] = True
+                        continue
+                    if not bootstate.get("shell_recall"):
+                        if b"\nQ1_DX\n" not in shell or shell.count(b"\x1b[?2004h") < 2:
+                            continue
+                        guest.sendall(b"\x1b[A_OK\r")
+                        bootstate["shell_recall"] = True
+                        continue
+                    if not bootstate.get("shell_exit"):
+                        if b"\nQ1_DX_OK\n" not in shell or shell.count(b"\x1b[?2004h") < 3:
+                            continue
+                        guest.sendall(b"exit\r")
+                        bootstate["shell_exit"] = True
+                        continue
+                    if b"\nQ1_RC_RETURN\n" not in shell or shell.count(b"\x1b[?2004l") < 3:
+                        continue
+                    print("Q1_SHELL_RECALL_RC_OK", flush=True)
                     guest.sendall((runtime_commands[0]+"\r").encode())
                     bootstate["runtime_test"]=True
                     bootstate["runtime_stage"]=0
