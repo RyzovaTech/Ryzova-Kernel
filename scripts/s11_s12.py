@@ -149,10 +149,26 @@ def main(image, rescue):
                     ('PIN','p=`{cat /adm/ryz/recovery/authorized}; test -s /adm/ryz/recovery/target-id'),
                     ('DENIED','! /rc/bin/ryzrestore apply 0000000000000000000000000000000000000000000000000000000000000000'),
                     ('PRINCIPAL',"auth/none /bin/rc -c 'if(! ~ `{cat /dev/user} none) exit principal; if(/rc/bin/ryzrestore apply PIN) exit exposed; echo denied' | grep -s denied".replace("PIN", pin)),
+                    ('DAMAGE', 'echo damaged >/tmp/q8-damaged && test -f /adm/ryz/vault/$p/terminal'),
+                    ('BAD_SOURCE', '@{rfork n; bind /tmp/q8-damaged /adm/ryz/vault/$p/terminal && ! /bin/ryzpkg vault-check $p && ! /rc/bin/ryzrestore apply $p}'),
+                    ('SOURCE_OK', '/bin/ryzpkg vault-check $p'),
                     ('PREPARE','/rc/bin/ryzrestore prepare $p'),
+                ],resource=target,hardcut=True)
+                # Instrument a disposable copy only. Stop between the two component writes.
+                guest(rescue,out,'s11-q8-cut',[
+                    ('PIN','p=`{cat /adm/ryz/recovery/authorized}; /bin/ryzpkg vault-check $p'),
+                    ('HOOK_PREFIX', "q8prefix='s@cp [$]fat/ryznew [$]fat/9pc64@echo sync >>/srv/ryz-target.cmd || exit sync; '"),
+                    ('HOOK_SCRIPT', "sed $q8prefix^'sleep 2; echo ready >/adm/ryz/recovery/q8-cut; sleep 120; exit cut; cp $fat/ryznew $fat/9pc64@' /rc/bin/ryzrestore >/tmp/q8-restore"),
+                    ('HOOK', 'grep -s q8-cut /tmp/q8-restore'),
+                    ('START', 'test ! -e /adm/ryz/recovery/q8-cut && /bin/rc /tmp/q8-restore resume $p & worker=$apid; test -e /proc/$worker'),
+                    ('BETWEEN', 'for(i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15){if(! test -s /adm/ryz/recovery/q8-cut) sleep 1}; test -s /adm/ryz/recovery/q8-cut && test -e /proc/$worker'),
                 ],resource=target,hardcut=True)
                 guest(rescue,out,'s11-restore',[
                     ('PIN','p=`{cat /adm/ryz/recovery/authorized}; /bin/ryzpkg vault-check $p'),
+                    ('CHECKPOINT_PREFIX', "q8prefix='s@^# The signed source.*@cmp $dir/terminal $root/rc/lib/ryz-env || exit terminalstate; '"),
+                    ('CHECKPOINT_SCRIPT', "sed $q8prefix^'echo INVALID >/tmp/q8-old; cmp /tmp/q8-old $fat/9pc64 || exit kernelstate; echo Q8_DURABLE; exit@' /rc/bin/ryzrestore >/tmp/q8-inspect"),
+                    ('CHECKPOINT', 'grep -s Q8_DURABLE /tmp/q8-inspect'),
+                    ('DURABLE', "/bin/rc /tmp/q8-inspect resume $p >/tmp/q8-result; q8status=$status; echo inspect $q8status; cat /tmp/q8-result; ~ $\"q8status '' && grep -s '^Q8_DURABLE$' /tmp/q8-result && sleep 2"),
                     ('APPLY','/rc/bin/ryzrestore resume $p && sleep 2'),
                 ],resource=target)
                 guest(target,out,'s12-reboot',[
