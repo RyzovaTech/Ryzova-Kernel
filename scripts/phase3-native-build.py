@@ -62,7 +62,7 @@ ARCHIVE = OUT / "kernel-source.tar.gz"
 GUEST_IMAGE = Path(sys.argv[1]).resolve()
 SOURCE_SHA = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
-subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
+subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
 (OUT / "source-provenance.txt").write_text(
     f"Ryzova source commit: {SOURCE_SHA}\nKernel and nusb source archive sha256: {archive_hash}\n"
@@ -194,6 +194,12 @@ stages.append(("s3-package-manager",
     "cd /sys/src/cmd/ryzctl && mk install && echo S7_CONTROL_BUILD_OK; "
     "echo PHASE3_END_" + str(index)))
 
+index = len(stages)
+stages.append(("q1-ryzline",
+    "cd /sys/src/cmd/ryzline && mk install && test -x /bin/ryzline && "
+    "sha1sum -2 256 /bin/ryzline && echo Q1_EDITOR_BUILT; "
+    "echo PHASE3_END_" + str(index)))
+
 # M5.1 native ARM64 cross-build in an *actual* 9front AMD64 guest.
 # Reuse 7c/7l and installed cross-architecture libraries only if available.
 # Unlike a GCC helper test, this checks the real ARM64 Plan 9 kernel target.
@@ -308,7 +314,11 @@ print("GUEST SERIAL TAIL:",text[-11000:],flush=True)
 if not marks.get("native-amd64-mk"):
     print("FAIL: native compilation stage not completed",file=sys.stderr)
     sys.exit(1)
-for marker in ("S3_PACKAGE_BUILD_OK", "S5_SERVICE_BUILD_OK", "S7_CONTROL_BUILD_OK"):
+editor_hash = re.search(r"(?m)^([a-f0-9]{64})[ \t]+/bin/ryzline\r?$", text)
+if not editor_hash:
+    raise SystemExit("missing installed ryzline SHA-256")
+print("Q1 ryzline SHA-256", editor_hash[1])
+for marker in ("Q1_EDITOR_BUILT", "S3_PACKAGE_BUILD_OK", "S5_SERVICE_BUILD_OK", "S7_CONTROL_BUILD_OK"):
     if not re.search(r"(?m)^" + marker + r"\r?$", text):
         raise SystemExit("missing native build result: " + marker)
 
@@ -397,6 +407,7 @@ MON.unlink(missing_ok=True)
 bootlog=bytearray()
 c3_route = c3_fixture(SOURCE_SHA).start()
 runtime_commands=[
+    f"sha1sum -2 256 /bin/ryzline | grep -s {editor_hash[1]} && echo Q1_EDITOR_REBOOT; "
     "mkdir -p /tmp/ryzova-9p; ramfs -m /tmp/ryzova-9p; echo RYZOVA_RUNTIME_STAGE_0",
     "echo RYZOVA_9P_DATA > /tmp/ryzova-9p/probe; grep RYZOVA_9P_DATA /tmp/ryzova-9p/probe > /dev/null && echo RYZOVA_9P_OK; echo RYZOVA_RUNTIME_STAGE_1",
     "9fs 9fat; grep 'bootfile=9pc64' /n/9fat/plan9.ini > /dev/null && echo RYZOVA_STORAGE_OK; echo RYZOVA_RUNTIME_STAGE_2",
@@ -651,6 +662,9 @@ process_evidence = inspect_process(bytes(raw), bytes(bootlog), SOURCE_SHA, proce
 print("NATIVE COMPILED LINUX PROCESS", process_evidence["passed"], flush=True)
 if not process_evidence["passed"] and shutil.which("objdump"):
     subprocess.run(["objdump", "-d", str(OUT / "process-compiled.elf")], check=False)
+if not re.search(rb"(?m)^Q1_EDITOR_REBOOT\r?$", bytes(bootlog)):
+    raise SystemExit("ryzline missing or changed after reboot")
+print("Q1_EDITOR_REBOOT")
 runtime_ok=all(re.search(rb"(?:\r?\n)"+v+rb"(?:\r?\n)", bytes(bootlog)) for v in (b"RYZOVA_PROC_OK", b"RYZOVA_NET_OK")) and bytes(bootlog).count(b"Ryzova Kernel 0.1.0-dev") >= 2
 # A failed output redirection causes Plan 9 rc to abort the current
 # command line. Probe it independently, then ensure a fresh subsequent
