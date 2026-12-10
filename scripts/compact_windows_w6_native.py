@@ -158,7 +158,7 @@ def verify_fault_fixture(log,sha):
         raise ValueError('fault-test PE missing or checksum mismatch after reboot')
     return True
 
-def session(image,commands,out,label,timeout,required=None,resource=None,hardcut=False,fault_config=None,boot_controller='scsi',net_model='virtio-net-pci',keyboard=None,key_stages=None):
+def session(image,commands,out,label,timeout,required=None,resource=None,hardcut=False,fault_config=None,boot_controller='scsi',net_model='virtio-net-pci',keyboard=None,key_stages=None,boot_sample=None):
     raw=bytearray();socketdir=tempfile.TemporaryDirectory(prefix='cw6-');ser=Path(socketdir.name)/'serial'
     cmd=['qemu-system-x86_64','-machine','pc,accel=tcg','-cpu','qemu64','-m','2048','-smp','2','-device','virtio-scsi-pci,id=scsi',
          '-drive',f'if=none,id=vd0,file={image},format=qcow2','-device','scsi-hd,drive=vd0,scsi-id=0','-device',f'{net_model},netdev=n0','-netdev','user,id=n0',
@@ -188,6 +188,8 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
     client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);bootargs=login=False;stage=0;sent=False;completed=False
     with (out/(label+'-host.log')).open('wb') as host:
         host.write((json.dumps(cmd)+'\n').encode());host.flush()
+        if boot_sample is not None:
+            boot_sample["launch_ns"] = time.monotonic_ns()
         proc=subprocess.Popen(cmd,stdout=host,stderr=subprocess.STDOUT)
         try:
             for _ in range(300):
@@ -206,6 +208,8 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                 if b'bootargs is ' in tail and not bootargs:client.sendall(boot_reply);bootargs=True
                 if bootargs and (b'user[glenda]:' in tail or b'user:' in tail) and not login:client.sendall(b'glenda\r');login=True
                 if login and not sent and (stage > 0 or b'term%' in tail):
+                    if stage == 0 and boot_sample is not None:
+                        boot_sample["prompt_ns"] = time.monotonic_ns()
                     line=(commands[stage]+f'; echo CW6_STAGE_{stage}\r').encode()
                     # The emulated UART/guest console can lose burst input.
                     for offset in range(0,len(line),8):
