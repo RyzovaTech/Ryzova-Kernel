@@ -168,7 +168,7 @@ def main(image, rescue):
                     ('CHECKPOINT_PREFIX', "q8prefix='s@^# The signed source.*@cmp $dir/terminal $root/rc/lib/ryz-env || exit terminalstate; '"),
                     ('CHECKPOINT_SCRIPT', "sed $q8prefix^'echo INVALID >/tmp/q8-old; cmp /tmp/q8-old $fat/9pc64 || exit kernelstate; echo Q8_DURABLE; exit@' /rc/bin/ryzrestore >/tmp/q8-inspect"),
                     ('CHECKPOINT', 'grep -s Q8_DURABLE /tmp/q8-inspect'),
-                    ('DURABLE', '/bin/rc /tmp/q8-inspect resume $p | grep -s Q8_DURABLE && sleep 2'),
+                    ('DURABLE', "/bin/rc /tmp/q8-inspect resume $p >/tmp/q8-result; q8status=$status; echo inspect $q8status; cat /tmp/q8-result; ~ $\"q8status '' && grep -s '^Q8_DURABLE$' /tmp/q8-result && sleep 2"),
                     ('APPLY','/rc/bin/ryzrestore resume $p && sleep 2'),
                 ],resource=target)
                 guest(target,out,'s12-reboot',[
