@@ -73,5 +73,27 @@ int main(void){
 	int arrows[] = {'A','B','C','D','H','F'};
 	int keys[] = {EditUp,EditDown,EditRight,EditLeft,EditHome,EditEnd};
 	for(int i=0; i<6; i++) assert(editsequence(arrows+i,1) == keys[i]);
+	EditPaste p = {0};
+	int batch[] = {EditPasteStart,'a','\r','\n',0xd9a};
+	for(int pass=0; pass<3; pass++){
+		for(int i=0; i<5; i++) assert(editpaste(&p,batch[i]) == PasteHeld);
+		assert(editpaste(&p,EditPasteEnd) == PastePreview);
+		assert(p.text.length == 3 && p.text.rune[1] == '\n');
+		if(pass == 2) assert(editpaste(&p,'y') == PasteApproved);
+		else assert(editpaste(&p,pass ? 3 : '\n') == PasteReject && !p.text.length);
+	}
+	assert(editpaste(&p,EditPasteEnd) == PasteReject);
+	assert(editpaste(&p,EditPasteStart) == PasteHeld);
+	for(int i=0;i<1025;i++) assert(editpaste(&p,'x') == PasteHeld);
+	assert(editpaste(&p,EditPasteEnd) == PasteReject);
+	int bad[] = {EditPasteStart,3,EditPasteStart,EditPasteEnd,'y','\n'};
+	for(int i=0;i<6;i++) assert(editpaste(&p,bad[i]) == PasteHeld);
+	assert(editpaste(&p,EditPasteEnd) == PasteReject);
+	assert(editpaste(&p,'a') == PastePass);
+	for(int i=0; i<5; i++) assert(editpaste(&p,batch[i]) == PasteHeld);
+	assert(editpaste(&p,EditPasteEnd) == PastePreview);
+	assert(editpaste(&p,EditPasteStart) == PasteHeld);
+	assert(editpaste(&p,'y') == PasteHeld);
+	assert(editpaste(&p,EditPasteEnd) == PasteReject);
 	return 0;
 }
