@@ -57,5 +57,21 @@ int main(void){
 	editkey(&history, &l, EditDown);
 	editkey(&history, &l, EditDown);
 	assert(l.length == 1 && l.rune[0] == 0x0d9a);
+	int left[] = {'1',';','5','D'};
+	int paste[] = {'2','0','0','~'};
+	int del[] = {'3','~'};
+	assert(editsequence(del,2) == EditDelete);
+	assert(editsequence(left,4) == EditWordLeft);
+	left[3] = 'C';
+	assert(editsequence(left,4) == EditWordRight);
+	for(int n=0; n<4; n++) assert(!editsequence(paste,n));
+	assert(editsequence(paste,4) == EditPasteStart);
+	paste[2] = '1';
+	assert(editsequence(paste,4) == EditPasteEnd);
+	paste[2] = '2';
+	assert(!editsequence(paste,4));
+	int arrows[] = {'A','B','C','D','H','F'};
+	int keys[] = {EditUp,EditDown,EditRight,EditLeft,EditHome,EditEnd};
+	for(int i=0; i<6; i++) assert(editsequence(arrows+i,1) == keys[i]);
 	return 0;
 }
