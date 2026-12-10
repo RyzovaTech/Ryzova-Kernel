@@ -38,5 +38,24 @@ int main(void){
 	assert(l.rune[0] == '!' && l.cursor == 0);
 	editkey(&history, &l, EditEnd);
 	assert(l.cursor == 1);
+	editkey(&history, &l, 18);
+	assert(history.depth == 0 && l.rune[0] == '!');
+	for(int i = 0; i < 2; i++){
+		editkey(&history, &l, 3);
+		editkey(&history, &l, 'a' + i);
+		editkey(&history, &l, 0x0d9a);
+		editremember(&history, &l);
+	}
+	editkey(&history, &l, 3);
+	editkey(&history, &l, 0x0d9a);
+	editkey(&history, &l, 18);
+	assert(l.rune[0] == 'b' && l.cursor == 2);
+	editkey(&history, &l, 18);
+	assert(l.rune[0] == 'a');
+	editkey(&history, &l, 18);
+	assert(history.depth == 2 && l.rune[0] == 'a');
+	editkey(&history, &l, EditDown);
+	editkey(&history, &l, EditDown);
+	assert(l.length == 1 && l.rune[0] == 0x0d9a);
 	return 0;
 }
