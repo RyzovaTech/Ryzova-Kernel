@@ -201,3 +201,67 @@ editsequence(int *s, int n)
 	}
 	return 0;
 }
+
+enum { PasteIdle, PasteCollect, PasteDrain, PasteReview };
+enum { PastePass, PasteHeld, PasteReject, PastePreview, PasteApproved };
+typedef struct EditPaste EditPaste;
+struct EditPaste {
+	Editline text;
+	int state, cr, depth;
+};
+
+/* Consume decoded events before editkey. Preview the complete buffer.
+ * Only PasteApproved releases text to the caller. Reset on disconnect.
+ * The frontend must reject ESC in clipboard data before framing it. */
+static int
+editpaste(EditPaste *p, int key)
+{
+	if(p->state == PasteIdle){
+		if(key != EditPasteStart)
+			return key == EditPasteEnd ? PasteReject : PastePass;
+		p->text.length = p->text.cursor = p->cr = 0;
+		p->depth = 1;
+		p->state = PasteCollect;
+		return PasteHeld;
+	}
+	if(p->state == PasteReview && key == EditPasteStart)
+		p->state = PasteDrain;
+	if(p->state == PasteReview){
+		p->state = PasteIdle;
+		if(key == 'y')
+			return PasteApproved;
+		p->text.length = p->text.cursor = 0;
+		return PasteReject;
+	}
+	if(key == EditPasteStart){
+		p->state = PasteDrain;
+		if(p->depth < 0x7fffffff)
+			p->depth++;
+	}
+	if(key == EditPasteEnd){
+		if(--p->depth > 0)
+			return PasteHeld;
+		if(p->state == PasteDrain || p->text.length == 0){
+			p->state = PasteIdle;
+			p->text.length = p->text.cursor = 0;
+			return PasteReject;
+		}
+		p->state = PasteReview;
+		return PastePreview;
+	}
+	if(p->state == PasteDrain)
+		return PasteHeld;
+	if(key == '\n' && p->cr){
+		p->cr = 0;
+		return PasteHeld;
+	}
+	p->cr = key == '\r';
+	if(p->cr || key == '\n'){
+		if(editinsert(&p->text, ' '))
+			p->text.rune[p->text.length-1] = '\n';
+		else
+			p->state = PasteDrain;
+	}else if(!editinsert(&p->text, key))
+		p->state = PasteDrain;
+	return PasteHeld;
+}
