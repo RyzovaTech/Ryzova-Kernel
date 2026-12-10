@@ -1,0 +1,7 @@
+</$objtype/mkfile
+
+TARG=ryzline
+OFILES=ryzline.$O
+HFILES=editline.h
+
+</sys/src/cmd/mkone
