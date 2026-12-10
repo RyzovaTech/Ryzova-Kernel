@@ -512,10 +512,23 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                     time.sleep(.15)
                     # Exercise the installed reader through the live guest console.
                     # Never send test bytes until raw mode and redraw are visible.
+                    cases = (
+                        ("edit", b"ax\x08cd\x1b[D\x1b[Db\x1b[F\x7f\r", b"abc", b""),
+                        ("delete", b"axc\x1b[H\x1b[C\x1b[3~b\r", b"abc", b""),
+                        ("history", b"\x1b[A\x1b[A\x1b[B!\r", b"second!", b" first second"),
+                        ("search", b"irs\x12\r", b"first", b" first second"),
+                        ("cancel", b"wrong\x03ryz wor\t\x0c\r", b"ryz workflow", b""),
+                        ("utf8", "කx\b\r".encode(), "ක".encode(), b""),
+                        ("word", b"one two\x1b[1;5D!\r", b"one !two", b""),
+                        ("reject", b"\x1b[200~one\ntwo\x1b[201~", b"safe", b""),
+                        ("approve", b"\x1b[200~one\ntwo\x1b[201~", b"one\ntwo", b""),
+                    )
+                    case = bootstate.get("editor_case", 0)
+                    name, keys, expected_line, args = cases[case]
                     if "editor_start" not in bootstate:
                         bootstate["editor_start"] = len(bootlog)
                         bootstate["editor_deadline"] = time.monotonic()+25
-                        guest.sendall(b"/bin/ryzline >/tmp/q1-line && cat /tmp/q1-line\r")
+                        guest.sendall(b"/bin/ryzline"+args+b" >/tmp/q1-line && cat /tmp/q1-line\r")
                         continue
                     trace = bytes(bootlog[bootstate["editor_start"]:])
                     if time.monotonic() > bootstate["editor_deadline"]:
@@ -523,16 +536,34 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                     if not bootstate.get("editor_sent"):
                         if b"\x1b[?2004h" not in trace or b"ryz> " not in trace:
                             continue
-                        # ax -> a -> acd -> abc (left, left, insert, end, BS)
-                        for byte in b"ax\x08cd\x1b[D\x1b[Db\x1b[F\x7f\r":
+                        for byte in keys:
                             guest.sendall(bytes([byte]))
                             time.sleep(.06)
                         bootstate["editor_sent"] = True
                         continue
-                    if not re.search(rb"\nabc\r*\nRYZ_LINE\r*\n", trace):
+                    if name in ("approve", "reject") and not bootstate.get("answered"):
+                        if b"Run pasted commands? [y/N]" not in trace:
+                            continue
+                        if b"RYZ_LINE" in trace or b"\x1b[?2004l" in trace:
+                            raise SystemExit("editor submitted before confirmation")
+                        guest.sendall(b"y" if name == "approve" else b"nsafe\r")
+                        bootstate["answered"] = True
+                        continue
+                    clean = trace.replace(b"\r", b"")
+                    if b"\n"+expected_line+b"\nRYZ_LINE\n" not in clean:
+                        continue
+                    if name == "cancel" and b"\x1b[2J\x1b[H" not in trace:
+                        raise SystemExit("Ctrl-L redraw missing")
+                    if not re.search(rb"\n(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) $", clean):
                         continue
                     if b"\x1b[?2004l" not in trace:
                         raise SystemExit("ryzline did not restore paste mode")
+                    print("Q1 serial", name, keys.hex(), expected_line.hex(), flush=True)
+                    if case+1 < len(cases):
+                        bootstate["editor_case"] = case+1
+                        for flag in ("answered", "editor_start", "editor_sent"):
+                            bootstate.pop(flag, None)
+                        continue
                     print("Q1_EDITOR_SERIAL_EDIT_OK", flush=True)
                     guest.sendall((runtime_commands[0]+"\r").encode())
                     bootstate["runtime_test"]=True
