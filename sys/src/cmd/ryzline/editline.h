@@ -265,3 +265,50 @@ editpaste(EditPaste *p, int key)
 		p->state = PasteDrain;
 	return PasteHeld;
 }
+
+/* Feed command names or directory entries one at a time. Only extend
+ * unquoted tokens with a common, shell-safe suffix. */
+typedef struct EditMatch EditMatch;
+struct EditMatch {
+	Editline suffix;
+	int found;
+};
+
+static void
+editcandidate(EditMatch *m, Editline *line, int start, int *name, int n)
+{
+	int i, k, c;
+
+	if(start < 0 || start > line->cursor || n > 1024)
+		return;
+	k = line->cursor - start;
+	if(n < k)
+		return;
+	for(i = 0; i < k; i++)
+		if(line->rune[start+i] != name[i])
+			return;
+	for(i = k; i < n; i++){
+		c = name[i];
+		if(!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		|| (c >= '0' && c <= '9') || c == '-' || c == '_'
+		|| c == '.' || c == '/'))
+			break;
+		if(m->found && (i-k >= m->suffix.length || m->suffix.rune[i-k] != c))
+			break;
+		m->suffix.rune[i-k] = c;
+	}
+	m->suffix.length = i-k;
+	m->found = 1;
+}
+
+static int
+editcomplete(EditMatch *m, Editline *line)
+{
+	int i;
+
+	if(!m->found || !m->suffix.length || m->suffix.length > 1024-line->length)
+		return 0;
+	for(i = 0; i < m->suffix.length; i++)
+		editinsert(line, m->suffix.rune[i]);
+	return 1;
+}
