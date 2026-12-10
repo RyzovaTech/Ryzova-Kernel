@@ -57,3 +57,86 @@ editmove(Editline *line, int direction, int word)
 		p++;
 	line->cursor = p;
 }
+
+enum {
+	EditLeft = 0x110000, EditRight, EditHome, EditEnd, EditDelete,
+	EditWordLeft, EditWordRight, EditUp, EditDown, EditHistorySize = 32
+};
+
+typedef struct EditHistory EditHistory;
+struct EditHistory {
+	Editline entries[EditHistorySize];
+	Editline draft;
+	int next;
+	int count;
+	int depth;
+};
+
+static void
+editremember(EditHistory *history, Editline *line)
+{
+	history->depth = 0;
+	if(line->length == 0)
+		return;
+	history->entries[history->next] = *line;
+	history->next = (history->next + 1) % EditHistorySize;
+	if(history->count < EditHistorySize)
+		history->count++;
+}
+
+static void
+editkey(EditHistory *history, Editline *line, int key)
+{
+	int index;
+
+	switch(key){
+	case 8:
+	case 127:
+		editdelete(line, 1);
+		break;
+	case EditDelete:
+		editdelete(line, 0);
+		break;
+	case EditLeft:
+	case EditWordLeft:
+		editmove(line, -1, key == EditWordLeft);
+		break;
+	case EditRight:
+	case EditWordRight:
+		editmove(line, 1, key == EditWordRight);
+		break;
+	case EditHome:
+	case 1:
+		line->cursor = 0;
+		break;
+	case EditEnd:
+	case 5:
+		line->cursor = line->length;
+		break;
+	case 3:
+		line->length = line->cursor = history->depth = 0;
+		break;
+	case EditUp:
+	case EditDown:
+		if(key == EditUp){
+			if(history->depth == history->count)
+				return;
+			if(history->depth == 0)
+				history->draft = *line;
+			history->depth++;
+		}else{
+			if(history->depth == 0)
+				return;
+			if(--history->depth == 0){
+				*line = history->draft;
+				return;
+			}
+		}
+		index = (history->next + EditHistorySize - history->depth) % EditHistorySize;
+		*line = history->entries[index];
+		line->cursor = line->length;
+		break;
+	default:
+		editinsert(line, key);
+	}
+}
