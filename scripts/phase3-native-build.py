@@ -510,6 +510,30 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                     pos=tail.rfind(b"\n"+marker+b"\n")
                 if pos >= 0 and re.search(rb"(?:^|\n)(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) ", tail[pos+len(marker)+1:]):
                     time.sleep(.15)
+                    # Exercise the installed reader through the live guest console.
+                    # Never send test bytes until raw mode and redraw are visible.
+                    if "editor_start" not in bootstate:
+                        bootstate["editor_start"] = len(bootlog)
+                        bootstate["editor_deadline"] = time.monotonic()+25
+                        guest.sendall(b"/bin/ryzline >/tmp/q1-line && cat /tmp/q1-line\r")
+                        continue
+                    trace = bytes(bootlog[bootstate["editor_start"]:])
+                    if time.monotonic() > bootstate["editor_deadline"]:
+                        raise SystemExit(f"Q1 editor serial timeout {trace[-800:]!r}")
+                    if not bootstate.get("editor_sent"):
+                        if b"\x1b[?2004h" not in trace or b"ryz> " not in trace:
+                            continue
+                        # ax -> a -> acd -> abc (left, left, insert, end, BS)
+                        for byte in b"ax\x08cd\x1b[D\x1b[Db\x1b[F\x7f\r":
+                            guest.sendall(bytes([byte]))
+                            time.sleep(.06)
+                        bootstate["editor_sent"] = True
+                        continue
+                    if not re.search(rb"\nabc\r*\nRYZ_LINE\r*\n", trace):
+                        continue
+                    if b"\x1b[?2004l" not in trace:
+                        raise SystemExit("ryzline did not restore paste mode")
+                    print("Q1_EDITOR_SERIAL_EDIT_OK", flush=True)
                     guest.sendall((runtime_commands[0]+"\r").encode())
                     bootstate["runtime_test"]=True
                     bootstate["runtime_stage"]=0
