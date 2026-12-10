@@ -2,6 +2,7 @@
 """Measure five process-cold boots of a stopped, standalone qcow2 guest."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import statistics
 import subprocess
@@ -17,10 +18,16 @@ def main(image, out):
     with image.open('rb') as source:
         digest = hashlib.file_digest(source, 'sha256').hexdigest()
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    budget = Path(__file__).resolve().parents[1] / 'docs/Q9-BUDGETS.md'
+    environment = dict(budget_sha256=hashlib.sha256(budget.read_bytes()).hexdigest(),
+                       qemu=subprocess.check_output(['qemu-system-x86_64', '--version'],
+                                                    text=True).splitlines()[0],
+                       host_kernel=os.uname().release, host_cpus=os.cpu_count())
     times = []
     for index in range(5):
         label = f'q9-boot-{index}'
-        record = dict(image_sha256=digest, revision=revision, trial=index, passed=False)
+        record = dict(image_sha256=digest, revision=revision, trial=index, passed=False,
+                      loadavg=os.getloadavg(), **environment)
         try:
             with tempfile.TemporaryDirectory() as temp:
                 overlay = Path(temp) / 'trial.qcow2'
@@ -35,6 +42,7 @@ def main(image, out):
         except Exception as error:
             record['error'] = str(error)
         finally:
+            print(json.dumps(record), flush=True)
             (out / (label + '.json')).write_text(json.dumps(record) + '\n')
     if len(times) != 5:
         raise SystemExit('Incomplete boots. Inspect individual records.')
