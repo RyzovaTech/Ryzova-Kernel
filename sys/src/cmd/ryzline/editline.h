@@ -84,12 +84,40 @@ editremember(EditHistory *history, Editline *line)
 		history->count++;
 }
 
+/* Ctrl-R searches for the draft, repeated presses visit older matches. */
+static void
+editreverse(EditHistory *h, Editline *line)
+{
+	int depth, i, j;
+	Editline *entry;
+
+	if(h->depth == 0)
+		h->draft = *line;
+	for(depth = h->depth + 1; depth <= h->count; depth++){
+		entry = &h->entries[(h->next + EditHistorySize - depth) % EditHistorySize];
+		for(i = 0; i + h->draft.length <= entry->length; i++){
+			for(j = 0; j < h->draft.length; j++)
+				if(entry->rune[i+j] != h->draft.rune[j])
+					break;
+			if(j == h->draft.length){
+				h->depth = depth;
+				*line = *entry;
+				line->cursor = line->length;
+				return;
+			}
+		}
+	}
+}
+
 static void
 editkey(EditHistory *history, Editline *line, int key)
 {
 	int index;
 
 	switch(key){
+	case 18:
+		editreverse(history, line);
+		break;
 	case 8:
 	case 127:
 		editdelete(line, 1);
