@@ -136,6 +136,8 @@ def main(image, rescue):
                 guest(target,out,'s12-first',[
                     net, ('PAIR',f'9fs 9fat && echo {identity} >/n/9fat/ryztgt && mkdir -p /adm/ryz && echo {identity} >/adm/ryz/target-id'),
                     ('USER',f'echo {userdata} >$home/s12-user-data && sha1sum -2 256 $home/s12-user-data | grep -s {userhash}'),
+                    ('Q8_USER_SEED','mkdir -p $home/q8-user/nested && echo q8-note >$home/q8-user/nested/note && echo -n >$home/q8-user/empty'),
+                    ('Q8_BEFORE','cd $home && sha1sum -2 256 s12-user-data q8-user/nested/note q8-user/empty >q8-before && cat q8-before'),
                     ('ORIGIN','. /rc/lib/ryz-env; cd $home && ryz git init -b front s12-origin && cd s12-origin'),
                     ('SEED',f"hget {url}/source >main.c && echo declared dependency >message && echo 'ryz run | grep -s RESTORED' >test.rc"),
                     ('COMMIT','ryz git add main.c message test.rc && ryz git commit -m initial main.c message test.rc'),
@@ -157,6 +159,7 @@ def main(image, rescue):
                     net, ('KERNEL',f'9fs 9fat && sha1sum -2 256 /n/9fat/9pc64 | grep -s {kernel}'),
                     ('TERMINAL',f'sha1sum -2 256 /rc/lib/ryz-env | grep -s {terminal}'),
                     ('USER',f'sha1sum -2 256 $home/s12-user-data | grep -s {userhash}'),
+                    ('Q8_AFTER','cd $home && sha1sum -2 256 s12-user-data q8-user/nested/note q8-user/empty >q8-after && cmp q8-before q8-after && cat q8-after'),
                     *scenario(url,'reboot'),
                 ])
             finally:
