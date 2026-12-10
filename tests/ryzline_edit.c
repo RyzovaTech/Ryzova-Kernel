@@ -95,5 +95,26 @@ int main(void){
 	assert(editpaste(&p,EditPasteStart) == PasteHeld);
 	assert(editpaste(&p,'y') == PasteHeld);
 	assert(editpaste(&p,EditPasteEnd) == PasteReject);
+	EditMatch m = {0};
+	Editline cmd = {{'r','y','z',' ','s',' ','x'},7,5};
+	int service[] = {'s','e','r','v','i','c','e'};
+	int server[] = {'s','e','r','v','e','r'};
+	editcandidate(&m,&cmd,4,service,7);
+	editcandidate(&m,&cmd,4,server,6);
+	assert(editcomplete(&m,&cmd));
+	assert(cmd.cursor == 8 && cmd.length == 10 && cmd.rune[7]=='v' && cmd.rune[9]=='x');
+	Editline path = {{'/','t'},2,2};
+	int tmp[] = {'t','m','p','/'};
+	m.found = 0;
+	editcandidate(&m,&path,1,tmp,4);
+	assert(editcomplete(&m,&path) && path.rune[4]=='/');
+	int unsafe[] = {';','x'};
+	m.found = 0;
+	editcandidate(&m,&path,5,unsafe,2);
+	assert(!editcomplete(&m,&path));
+	m.found = 0;
+	editcandidate(&m,&path,5,tmp,4);
+	path.length = 1023;
+	assert(!editcomplete(&m,&path) && path.length == 1023);
 	return 0;
 }
