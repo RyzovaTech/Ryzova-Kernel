@@ -175,7 +175,7 @@ def q9_host_snapshot(pid):
     return result
 
 
-def session(image,commands,out,label,timeout,required=None,resource=None,hardcut=False,fault_config=None,boot_controller='scsi',net_model='virtio-net-pci',keyboard=None,key_stages=None,boot_sample=None):
+def session(image,commands,out,label,timeout,required=None,resource=None,hardcut=False,fault_config=None,boot_controller='scsi',net_model='virtio-net-pci',keyboard=None,key_stages=None,boot_sample=None,trial_labels=None):
     raw=bytearray();socketdir=tempfile.TemporaryDirectory(prefix='cw6-');ser=Path(socketdir.name)/'serial'
     cmd=['qemu-system-x86_64','-machine','pc,accel=tcg','-cpu','qemu64','-m','2048','-smp','2','-device','virtio-scsi-pci,id=scsi',
          '-drive',f'if=none,id=vd0,file={image},format=qcow2','-device','scsi-hd,drive=vd0,scsi-id=0','-device',f'{net_model},netdev=n0','-netdev','user,id=n0',
@@ -228,6 +228,12 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                     if stage == 0 and boot_sample is not None:
                         boot_sample["prompt_ns"] = time.monotonic_ns()
                         boot_sample["host_at_prompt"] = q9_host_snapshot(proc.pid)
+                    trial = trial_labels.get(stage) if trial_labels else None
+                    if trial and stage == min(trial_labels):
+                        timeout += 330
+                    if trial:
+                        baseline = q9_host_snapshot(proc.pid)
+                        started_ns = time.monotonic_ns()
                     line=(commands[stage]+f'; echo CW6_STAGE_{stage}\r').encode()
                     # The emulated UART/guest console can lose burst input.
                     for offset in range(0,len(line),8):
@@ -256,6 +262,18 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                                 time.sleep(.08)
                     sent=True;print(label,'stage',stage,flush=True)
                 if sent and standalone(tail,f'CW6_STAGE_{stage}'):
+                    if trial:
+                        elapsed = time.monotonic_ns() - started_ns
+                        end = q9_host_snapshot(proc.pid)
+                        ticks = sum(end[k] - baseline[k] for k in ('user_ticks', 'system_ticks'))
+                        row = dict(profile=trial, stage=stage, elapsed_ns=elapsed,
+                                   cpu_seconds=ticks / end['ticks_per_second'],
+                                   before=baseline, after=end,
+                                   passed=standalone(tail, required[stage]))
+                        with (out / (label + '-samples.jsonl')).open('a') as stream:
+                            print(json.dumps(row), file=stream)
+                        print(json.dumps(row), flush=True)
+                        trial = None
                     if required and stage in required and not standalone(tail,required[stage]):raise RuntimeError(label+' failed: '+required[stage]+' '+bytes(raw[-10000:]).decode('utf-8','replace'))
                     if stage==len(commands)-1:completed=True;break
                     # Require the shell prompt after the standalone marker.
