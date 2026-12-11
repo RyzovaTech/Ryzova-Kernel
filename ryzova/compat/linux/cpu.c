@@ -35,7 +35,14 @@ static void store(Cpu *c,uint64_t at,unsigned int size,uint64_t v)
 }
 static uint64_t fetch(Cpu *c,unsigned int n)
 {
-    uint64_t v=load(c,c->cur,n,RYZ_EXEC);
+    uint64_t v,off=c->cur-c->m->base;
+    /* Single-byte opcode fetch. Keep mapped-file refresh and fault handling
+       on the general path, and recheck page permissions on every byte. */
+    if(n==1 && !c->m->file_count && c->cur>=c->m->base && off<c->m->size &&
+       (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC))
+        v=c->m->bytes[(size_t)off];
+    else
+        v=load(c,c->cur,n,RYZ_EXEC);
     c->cur+=n;
     if(c->cur-c->ip>15) c->fault=1;
     return v;
