@@ -288,7 +288,15 @@ def main(image):
                     commands.append(f'{command} && echo {required[stage]}')
             try:
                 log = session(image, commands, out, 'u1-jq', 360, required=required, trial_labels=labels)
-                summarize_warm(samples, labels, IMAGES)
+                # Preserve the benchmark verdict while validating the same guest transcript.
+                budget_failure = None
+                try:
+                    summarize_warm(samples, labels, IMAGES)
+                except ValueError as error:
+                    if not str(error).startswith("Q9 budget exceeded "):
+                        raise
+                    budget_failure = error
+                    print(error, flush=True)
             finally:
                 server.shutdown()
     for marker in ['Q5_SDK_MACHINE_OK', 'S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
@@ -372,6 +380,9 @@ def main(image):
     (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
     (bundle / 'q9_reference.py').write_bytes(Path('scripts/q9_reference.py').read_bytes())
     (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
+
+    if budget_failure is not None:
+        raise budget_failure
 
 
 if __name__ == '__main__':
