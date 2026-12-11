@@ -14,18 +14,21 @@ typedef struct Decode { CwMachine *m; uint64_t start,cur; unsigned int rex,prefi
 typedef struct Operand { int reg,high,rip;uint64_t at; } Operand;
 static uint64_t mask(unsigned int n) { return n==8?UINT64_MAX:(UINT64_C(1)<<(8*n))-1; }
 static uint64_t guest_read(Decode *d,uint64_t at,unsigned int n,unsigned int rights) {
-    unsigned char b[8];unsigned int i;uint64_t v=0;
+    const unsigned char *b;unsigned int i;uint64_t v=0;
     if(d->error)return 0;
-    if(cw_read(d->m,at,b,n,rights)){d->error=CW_MEMORY;return 0;}
+    /* Resolve the full span once. Never retain a pointer across accesses. */
+    b=(rights==CW_R || rights==CW_X)?cw_memory(d->m,at,n,rights):NULL;
+    if(!b){d->error=CW_MEMORY;return 0;}
     if(n==1)return b[0];
     for(i=0;i<n;i++)v|=(uint64_t)b[i]<<(8*i);
     return v;
 }
 static void writen(Decode *d,uint64_t at,unsigned int n,uint64_t v) {
-    unsigned char b[8];unsigned int i;
+    unsigned char *b;unsigned int i;
     if(d->error)return;
+    b=cw_memory(d->m,at,n,CW_W);
+    if(!b){d->error=CW_MEMORY;return;}
     for(i=0;i<n;i++)b[i]=(unsigned char)(v>>(8*i));
-    if(cw_write(d->m,at,b,n))d->error=CW_MEMORY;
 }
 static uint64_t fetch(Decode *d,unsigned int n) {
     uint64_t v;
