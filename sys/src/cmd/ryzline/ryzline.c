@@ -62,7 +62,7 @@ key(void)
 }
 
 static void
-candidate(int start, char *name)
+candidate(int start, char *name, int directory)
 {
 	static int buf[1024];
 	int n;
@@ -72,8 +72,11 @@ candidate(int start, char *name)
 		name += chartorune(&r,name);
 		buf[n] = r;
 	}
-	if(!*name)
-		editcandidate(&match,&line,start,buf,n);
+	if(*name || (directory && n == 1024))
+		return;
+	if(directory)
+		buf[n++] = '/';
+	editcandidate(&match,&line,start,buf,n);
 }
 
 static void
@@ -96,7 +99,7 @@ complete(void)
 	while(start>i && line.rune[start-1]!='/') start--;
 	if(start == i && (i == 0 || (i == 4 && line.rune[0]=='r' && line.rune[1]=='y' && line.rune[2]=='z'))){
 		for(list=i ? sub : cmd; *list; list++)
-			candidate(start,*list);
+			candidate(start,*list,0);
 	}else{
 		for(j=0;i<start;i++){
 			r = line.rune[i];
@@ -107,7 +110,7 @@ complete(void)
 		if(fd<0) return;
 		while((n=dirread(fd,&d))>0){
 			for(i=0;i<n;i++)
-				candidate(start,d[i].name);
+				candidate(start,d[i].name,(d[i].mode & DMDIR) != 0);
 			free(d);
 		}
 		close(fd);
