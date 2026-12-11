@@ -48,6 +48,9 @@ def main(image):
         expected = (Path(work) / 'report').read_bytes()
         reference_files = {name: digest((Path(work) / name).read_bytes())
                            for name in ('first', 'second', 'report')}
+        from q9_reference import measure
+        native = measure('busybox-read', [binary, 'cat', 'report'], expected, cwd=work)
+        (out/'q9-busybox-native.json').write_text(json.dumps(native))
         missing = subprocess.run([binary, 'cat', 'absent'], cwd=work,
                                  capture_output=True, timeout=15)
         if missing.returncode != 1 or missing.stdout or not missing.stderr:

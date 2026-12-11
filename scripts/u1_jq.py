@@ -22,7 +22,7 @@ from compact_macos_m8_jq import TARGETS
 from compact_windows_w7_jq import EXTRA_INPUTS, SHA as PE_SHA
 from compact_windows_w7_native import jq_case, JQ_ARGS
 from compact_windows_w7_trace import import_names
-from compact_windows_w6_native import session
+from compact_windows_w6_native import session, summarize_warm
 
 IMAGES = {'linux': ('jq-linux-amd64', ELF_SHA),
           'windows': ('jq-windows-amd64.exe', PE_SHA),
@@ -46,6 +46,7 @@ def main(image):
                'case windows', f"ryz run -stdio {windows['args']} /tmp/u1-windows",
                'case macos', f'ryz app drive macintosh --read-file input.json {ROOT}/input.json /tmp/u1-macos -c $q input.json',
                '}', '}']
+    jq_setup = script.copy()
     with tempfile.TemporaryDirectory() as temp:
         files = Path(temp)
         (files / 'ext-sum').write_bytes(Path('tests/fixtures/ext-sum').read_bytes())
@@ -248,8 +249,31 @@ def main(image):
             script.extend(lifecycle_commands(files, url))
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
             commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
+            (files / 'q9-expected').write_bytes(QUERY_STDOUT)
+            (files / 'q9-jq.rc').write_text('\n'.join(jq_setup + [
+                'ryz env $1 || exit env',
+                'u1jq >/tmp/q9-jq.out >[2]/tmp/q9-jq.err || exit jq',
+                "if(~ $1 linux){grep -s '^COMPACT_LINUX_RESULT status=0 exited=1 exit=0 ' /tmp/q9-jq.err || exit status}",
+                'cmp /tmp/q9-jq.out /tmp/q9-expected || exit mismatch',
+                'cmp input.json /tmp/q9-valid || exit mutation',
+            ]) + '\n')
+            labels = {}
+            required = {2: 'U1_LOADERS_READY', len(commands): 'Q9_JQ_READY'}
+            commands.append(f'hget {url}/q9-jq.rc >/tmp/q9-jq.rc && hget {url}/q9-expected >/tmp/q9-expected && '
+                            f'hget {url}/valid >/tmp/q9-valid && cp /tmp/q9-valid {ROOT}/input.json && echo Q9_JQ_READY')
+            samples = out / 'u1-jq-samples.jsonl'
+            if samples.exists():
+                raise ValueError('archive previous Q9 samples before running')
+            for iteration in range(31):
+                for profile in ('control', *IMAGES):
+                    stage = len(commands)
+                    labels[stage] = ('warmup-' if iteration == 0 else '') + profile
+                    required[stage] = f'Q9_JQ_OK_{stage}'
+                    command = 'echo ok >/dev/null' if profile == 'control' else f'rc /tmp/q9-jq.rc {profile}'
+                    commands.append(f'{command} && echo {required[stage]}')
             try:
-                log = session(image, commands, out, 'u1-jq', 360, required={2: 'U1_LOADERS_READY'})
+                log = session(image, commands, out, 'u1-jq', 360, required=required, trial_labels=labels)
+                summarize_warm(samples, labels, IMAGES)
             finally:
                 server.shutdown()
     for marker in ['Q5_SDK_MACHINE_OK', 'S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
@@ -331,6 +355,7 @@ def main(image):
     (bundle / 'portable.json').write_text(json.dumps(observations, indent=2))
     print('U2 guest observations:', observations)
     (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
+    (bundle / 'q9_reference.py').write_bytes(Path('scripts/q9_reference.py').read_bytes())
     (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
 
 
