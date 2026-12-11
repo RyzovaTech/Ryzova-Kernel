@@ -269,13 +269,8 @@ def main(image):
             samples = out / 'u1-jq-samples.jsonl'
             if samples.exists():
                 raise ValueError('archive previous Q9 samples before running')
-            for iteration in range(31):
-                for profile in ('control', *IMAGES):
-                    stage = len(commands)
-                    labels[stage] = ('warmup-' if iteration == 0 else '') + profile
-                    required[stage] = f'Q9_JQ_OK_{stage}'
-                    command = 'echo ok >/dev/null' if profile == 'control' else f'rc /tmp/q9-jq.rc {profile}'
-                    commands.append(f'{command} && echo {required[stage]}')
+            # Collect diagnostics before warm-up so a slow guest cannot hide them.
+            # They are never included in or subtracted from the 30 timed trials.
             for target in IMAGES:
                 for kind, probe in [('setup', f'rc /tmp/q9-setup.rc {target}'),
                                     ('read', f'cat /tmp/u1-{target} >/dev/null')]:
@@ -283,6 +278,13 @@ def main(image):
                     labels[stage] = f'diagnostic-{target}-{kind}'
                     required[stage] = f'Q9_PROBE_OK_{stage}'
                     commands.append(f'{probe} && echo {required[stage]}')
+            for iteration in range(31):
+                for profile in ('control', *IMAGES):
+                    stage = len(commands)
+                    labels[stage] = ('warmup-' if iteration == 0 else '') + profile
+                    required[stage] = f'Q9_JQ_OK_{stage}'
+                    command = 'echo ok >/dev/null' if profile == 'control' else f'rc /tmp/q9-jq.rc {profile}'
+                    commands.append(f'{command} && echo {required[stage]}')
             try:
                 log = session(image, commands, out, 'u1-jq', 360, required=required, trial_labels=labels)
                 summarize_warm(samples, labels, IMAGES)
