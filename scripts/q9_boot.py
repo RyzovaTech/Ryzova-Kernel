@@ -19,7 +19,11 @@ def main(image, out):
         digest = hashlib.file_digest(source, 'sha256').hexdigest()
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
     budget = Path(__file__).resolve().parents[1] / 'docs/Q9-BUDGETS.md'
-    environment = dict(budget_sha256=hashlib.sha256(budget.read_bytes()).hexdigest(),
+    tree, *parents = subprocess.check_output(
+        ['git', 'show', '-s', '--format=%T %P', 'HEAD'], text=True).split()
+    environment = dict(tree=tree, parents=parents, run_id=os.getenv('GITHUB_RUN_ID'),
+                       run_attempt=os.getenv('GITHUB_RUN_ATTEMPT'),
+                       budget_sha256=hashlib.sha256(budget.read_bytes()).hexdigest(),
                        qemu=subprocess.check_output(['qemu-system-x86_64', '--version'],
                                                     text=True).splitlines()[0],
                        host_kernel=os.uname().release, host_cpus=os.cpu_count())
@@ -44,6 +48,13 @@ def main(image, out):
         finally:
             print(json.dumps(record), flush=True)
             (out / (label + '.json')).write_text(json.dumps(record) + '\n')
+    with image.open('rb') as source:
+        final_digest = hashlib.file_digest(source, 'sha256').hexdigest()
+    integrity = dict(before=digest, after=final_digest, unchanged=digest == final_digest)
+    print(json.dumps(integrity), flush=True)
+    (out / 'base-integrity.json').write_text(json.dumps(integrity) + '\n')
+    if not integrity['unchanged']:
+        raise SystemExit('Base image changed during cold boots')
     if len(times) != 5:
         raise SystemExit('Incomplete boots. Inspect individual records.')
     print(json.dumps(dict(median_ns=statistics.median(times), p95_ns=max(times),
