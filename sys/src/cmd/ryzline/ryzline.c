@@ -31,8 +31,7 @@ getkey(void)
 		if(read(0,b+i,1) != 1)
 			exits("input");
 		if(fullrune(b,++i)){
-			chartorune(&r,b);
-			if(r == Runeerror)
+			if(chartorune(&r,b) == 1 && r == Runeerror)
 				exits("invalid utf");
 			return r;
 		}
