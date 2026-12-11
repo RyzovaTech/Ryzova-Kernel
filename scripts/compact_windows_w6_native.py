@@ -163,6 +163,7 @@ def summarize_warm(samples, labels, profiles):
     rows = [json.loads(line) for line in samples.read_text().splitlines()]
     if [(r['stage'], r['profile']) for r in rows] != list(labels.items()) or not all(r['passed'] for r in rows):
         raise ValueError('invalid Q9 trial receipts')
+    misses = []
     for profile in ('control', *profiles):
         trials = [r for r in rows if r['profile'] == profile]
         times = sorted(r['elapsed_ns'] for r in trials)
@@ -172,7 +173,9 @@ def summarize_warm(samples, labels, profiles):
         print(json.dumps(dict(profile=profile, count=len(times), median_ns=statistics.median(times),
                               p95_ns=times[28], range_ns=times[-1]-times[0], max_cpu_s=peak_cpu)))
         if profile != 'control' and (times[28] > 5_000_000_000 or peak_cpu > 8):
-            raise ValueError(f'Q9 {profile} budget exceeded')
+            misses.append(dict(profile=profile, latency=times[28] > 5_000_000_000, cpu=peak_cpu > 8))
+    if misses:
+        raise ValueError('Q9 budget exceeded ' + json.dumps(misses))
 
 
 def q9_host_snapshot(pid):

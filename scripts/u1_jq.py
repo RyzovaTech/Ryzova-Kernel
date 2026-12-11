@@ -257,10 +257,15 @@ def main(image):
                 'cmp /tmp/q9-jq.out /tmp/q9-expected || exit mismatch',
                 'cmp input.json /tmp/q9-valid || exit mutation',
             ]) + '\n')
+            # Untimed by the qualification suite. Isolate shell setup and image read
+            # costs in the same guest, without subtracting them from measured trials.
+            (files / 'q9-setup.rc').write_text('\n'.join(jq_setup + ['ryz env $1 || exit env']) + '\n')
             labels = {}
             required = {2: 'U1_LOADERS_READY', len(commands): 'Q9_JQ_READY'}
             commands.append(f'hget {url}/q9-jq.rc >/tmp/q9-jq.rc && hget {url}/q9-expected >/tmp/q9-expected && '
                             f'hget {url}/valid >/tmp/q9-valid && cp /tmp/q9-valid {ROOT}/input.json && echo Q9_JQ_READY')
+            required[len(commands)] = 'Q9_SETUP_READY'
+            commands.append(f'hget {url}/q9-setup.rc >/tmp/q9-setup.rc && echo Q9_SETUP_READY')
             samples = out / 'u1-jq-samples.jsonl'
             if samples.exists():
                 raise ValueError('archive previous Q9 samples before running')
@@ -271,6 +276,13 @@ def main(image):
                     required[stage] = f'Q9_JQ_OK_{stage}'
                     command = 'echo ok >/dev/null' if profile == 'control' else f'rc /tmp/q9-jq.rc {profile}'
                     commands.append(f'{command} && echo {required[stage]}')
+            for target in IMAGES:
+                for kind, probe in [('setup', f'rc /tmp/q9-setup.rc {target}'),
+                                    ('read', f'cat /tmp/u1-{target} >/dev/null')]:
+                    stage = len(commands)
+                    labels[stage] = f'diagnostic-{target}-{kind}'
+                    required[stage] = f'Q9_PROBE_OK_{stage}'
+                    commands.append(f'{probe} && echo {required[stage]}')
             try:
                 log = session(image, commands, out, 'u1-jq', 360, required=required, trial_labels=labels)
                 summarize_warm(samples, labels, IMAGES)
