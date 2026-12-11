@@ -273,7 +273,8 @@ def main(image):
             # They are never included in or subtracted from the 30 timed trials.
             for target in IMAGES:
                 for kind, probe in [('setup', f'rc /tmp/q9-setup.rc {target}'),
-                                    ('read', f'cat /tmp/u1-{target} >/dev/null')]:
+                                    ('read', f'cat /tmp/u1-{target} >/dev/null'),
+                                    ('guest-time', f'time rc /tmp/q9-jq.rc {target} >/tmp/q9-time.out >[2]/tmp/q9-time.err && cat /tmp/q9-time.out /tmp/q9-time.err')]:
                     stage = len(commands)
                     labels[stage] = f'diagnostic-{target}-{kind}'
                     required[stage] = f'Q9_PROBE_OK_{stage}'
