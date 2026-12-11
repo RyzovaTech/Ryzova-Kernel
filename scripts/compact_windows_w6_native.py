@@ -158,6 +158,23 @@ def verify_fault_fixture(log,sha):
         raise ValueError('fault-test PE missing or checksum mismatch after reboot')
     return True
 
+def q9_host_snapshot(pid):
+    """Linux QEMU process counters at first prompt, excluding guest probes."""
+    root = Path('/proc') / str(pid)
+    fields = (root / 'stat').read_text().rsplit(')', 1)[1].split()
+    status = dict(line.split(':', 1) for line in (root / 'status').read_text().splitlines())
+    io = dict(line.split(':', 1) for line in (root / 'io').read_text().splitlines())
+    result = dict(user_ticks=int(fields[11]), system_ticks=int(fields[12]),
+                  ticks_per_second=os.sysconf('SC_CLK_TCK'),
+                  read_bytes=int(io['read_bytes']), write_bytes=int(io['write_bytes']))
+    for key in ('VmRSS', 'VmHWM'):
+        value, unit = status[key].split()
+        if unit != 'kB':
+            raise ValueError('unexpected Linux memory unit')
+        result[key + '_bytes'] = int(value) * 1024
+    return result
+
+
 def session(image,commands,out,label,timeout,required=None,resource=None,hardcut=False,fault_config=None,boot_controller='scsi',net_model='virtio-net-pci',keyboard=None,key_stages=None,boot_sample=None):
     raw=bytearray();socketdir=tempfile.TemporaryDirectory(prefix='cw6-');ser=Path(socketdir.name)/'serial'
     cmd=['qemu-system-x86_64','-machine','pc,accel=tcg','-cpu','qemu64','-m','2048','-smp','2','-device','virtio-scsi-pci,id=scsi',
@@ -210,6 +227,7 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                 if login and not sent and (stage > 0 or b'term%' in tail):
                     if stage == 0 and boot_sample is not None:
                         boot_sample["prompt_ns"] = time.monotonic_ns()
+                        boot_sample["host_at_prompt"] = q9_host_snapshot(proc.pid)
                     line=(commands[stage]+f'; echo CW6_STAGE_{stage}\r').encode()
                     # The emulated UART/guest console can lose burst input.
                     for offset in range(0,len(line),8):
