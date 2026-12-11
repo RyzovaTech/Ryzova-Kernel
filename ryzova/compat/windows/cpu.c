@@ -17,6 +17,7 @@ static uint64_t guest_read(Decode *d,uint64_t at,unsigned int n,unsigned int rig
     unsigned char b[8];unsigned int i;uint64_t v=0;
     if(d->error)return 0;
     if(cw_read(d->m,at,b,n,rights)){d->error=CW_MEMORY;return 0;}
+    if(n==1)return b[0];
     for(i=0;i<n;i++)v|=(uint64_t)b[i]<<(8*i);
     return v;
 }
@@ -73,8 +74,10 @@ static void put(Decode *d,Operand o,unsigned int n,uint64_t v) {
     else d->m->r[o.reg]=(d->m->r[o.reg]&~(bits<<shift))|((v&bits)<<shift);
 }
 static void result_flags(Decode *d,uint64_t v,unsigned int n) {
-    unsigned int i,parity=0;uint64_t sign=UINT64_C(1)<<(8*n-1);
-    v&=mask(n);for(i=0;i<8;i++)parity^=(unsigned int)((v>>i)&1);
+    unsigned int parity;uint64_t sign=UINT64_C(1)<<(8*n-1);
+    v&=mask(n);/* XOR-fold the low byte, then look up odd parity for the nibble. */
+    parity=(unsigned int)v;
+    parity=(0x6996U>>((parity^(parity>>4))&15U))&1U;
     d->m->flags&=~(uint64_t)(ZF|SF|PF);
     d->m->flags|=(!v?ZF:0)|((v&sign)?SF:0)|(!parity?PF:0);
 }

@@ -22,6 +22,7 @@ static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
     uint64_t v=0;
     unsigned int i;
     if(!ryz_memory_access(c->m,at,size,flags)){ c->fault=1; return 0; }
+    if(size==1)return c->m->bytes[(size_t)(at-c->m->base)];
     for(i=0;i<size;i++) v|=(uint64_t)c->m->bytes[(size_t)(at-c->m->base)+i]<<(i*8);
     return v;
 }
@@ -196,12 +197,14 @@ static uint64_t scalar_arithmetic(unsigned int op,uint64_t a,uint64_t b)
 }
 static uint64_t resultflags(Cpu *c,uint64_t v,unsigned int size)
 {
-    unsigned int parity=0, i;
+    unsigned int parity;
     v&=mask(size);
     c->flags&=~(uint64_t)(CF|PF|AF|ZF|SF|OF);
     if(v==0) c->flags|=ZF;
     if((v>>(size*8-1))&1) c->flags|=SF;
-    for(i=0;i<8;i++) parity^=(unsigned int)((v>>i)&1);
+    /* XOR-fold the low byte, then look up odd parity for the nibble. */
+    parity=(unsigned int)v;
+    parity=(0x6996U>>((parity^(parity>>4))&15U))&1U;
     if(parity==0) c->flags|=PF;
     return v;
 }
