@@ -36,13 +36,13 @@ static uint64_t fetch(Decode *d,unsigned int n) {
     v=guest_read(d,d->cur,n,CW_X);d->cur+=n;return v;
 }
 static Operand regop(Decode *d,unsigned int reg,unsigned int n) {
-    Operand o;memset(&o,0,sizeof(o));o.reg=(int)reg;
+    Operand o;o.high=o.rip=0;o.at=0;o.reg=(int)reg;
     if(n==1 && !d->rex && reg>=4 && reg<8){o.reg-=4;o.high=1;}
     return o;
 }
 static Operand operand(Decode *d,unsigned int *reg,unsigned int *group,unsigned int n) {
     unsigned int b=(unsigned int)fetch(d,1),mod=b>>6,rm=b&7,sib,base,index;
-    Operand o;memset(&o,0,sizeof(o));o.reg=-1;
+    Operand o;o.high=o.rip=0;o.at=0;o.reg=-1;
     *group=(b>>3)&7;*reg=*group+((d->rex&4)?8:0);
     if(mod==3)return regop(d,rm+((d->rex&1)?8:0),n);
     if(rm==4) {
@@ -408,7 +408,7 @@ static int packed_integer(Decode *d,unsigned int op,unsigned int reg,Operand o) 
 static int tick(CwMachine *m,int windows_bootstrap) {
     Decode d;Operand o,q;unsigned int op,n,reg=0,group=0,prefixes=0;
     uint64_t a,b,v,target=0;int jump=0;
-    memset(&d,0,sizeof(d));d.m=m;d.start=d.cur=m->ip;
+    d.rex=d.prefix=d.gs=d.addr32=d.locked=0;d.error=0;d.m=m;d.start=d.cur=m->ip;
     op=(unsigned int)fetch(&d,1);
     while((op>=0x40 && op<=0x4f) || op==0x66 || op==0xf2 || op==0xf3 || op==0x65 || op==0x67 || op==0x2e || op==0xf0) {
         if(++prefixes>14){d.error=CW_OPCODE;break;}

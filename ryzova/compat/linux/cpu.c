@@ -50,7 +50,7 @@ static uint64_t fetch(Cpu *c,unsigned int n)
 static Operand regop(Cpu *c,unsigned int index,unsigned int size)
 {
     Operand o;
-    memset(&o,0,sizeof(o)); o.reg=(int)index;
+    o.high=o.rip=0;o.address=0; o.reg=(int)index;
     if(size==1 && !c->rex_present && index>=4 && index<8){ o.reg-=4; o.high=1; }
     return o;
 }
@@ -61,7 +61,7 @@ static Operand decode(Cpu *c,unsigned int *reg,unsigned int *group,unsigned int 
     *group=(b>>3)&7;
     *reg=*group+((c->rex&4)?8:0);
     if(mod==3) return regop(c,rm+((c->rex&1)?8:0),size);
-    memset(&o,0,sizeof(o)); o.reg=-1;
+    o.high=o.rip=0;o.address=0; o.reg=-1;
     if(rm==4){
         sib=(unsigned int)fetch(c,1); base=sib&7; index=(sib>>3)&7; scale=sib>>6;
         if(index!=4 || (c->rex&2)) o.address=c->r[index+((c->rex&2)?8:0)]<<scale;
@@ -802,10 +802,12 @@ int ryz_cpu_tick(RyzCpu *c)
 {
     int rv;
     if(c->result->executed_steps>=cpu_limit(c))return RYZ_VM_STEP_LIMIT;
-    ryz_memory_commit(c->m,1);c->m->bus_valid=0;
+    if(c->m->file_dirty)ryz_memory_commit(c->m,1);
+    c->m->bus_valid=0;
     c->result->last_rip=c->ip;c->result->executed_steps++;c->extra_steps=0;
     rv=step(c);if(rv==RYZ_CPU_MOVED)return rv;
-    ryz_memory_commit(c->m,1);
+    if(c->m->file_dirty)ryz_memory_commit(c->m,1);
+
     c->result->executed_steps+=c->extra_steps;return rv;
 }
 int ryz_cpu_run(RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,uint64_t stack,RyzVmResult *result)
