@@ -129,6 +129,27 @@ jobs:
           name: guest-requested-cli
           path: artifacts/phase3/terminal-builds/
           if-no-files-found: error
+      - name: Measure Q9 five independent cold boots
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          q9dir="$(mktemp -d "$RUNNER_TEMP/q9.XXXXXX")"
+          trap 'rm -rf "$q9dir"' EXIT
+          mkdir -p artifacts/phase3/q9
+          {
+            git rev-parse HEAD
+            uname -smr
+            qemu-system-x86_64 --version
+            qemu-img --version
+            python3 --version
+            nproc
+            cat /proc/loadavg
+            grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
+          } > artifacts/phase3/q9/host-context.txt
+          qemu-img convert -O qcow2 native-build-overlay.qcow2 "$q9dir/candidate.qcow2"
+          qemu-img info --output=json "$q9dir/candidate.qcow2" > artifacts/phase3/q9/image-info.json
+          (cd "$q9dir" && sha256sum candidate.qcow2) > artifacts/phase3/q9/candidate.sha256
+          python3 scripts/q9_boot.py "$q9dir/candidate.qcow2" artifacts/phase3/q9/cold-boots | tee artifacts/phase3/q9/run.log
       - name: Run three pinned jq binaries in one terminal session
         run: python3 scripts/u1_jq.py native-build-overlay.qcow2
       - uses: actions/upload-artifact@v4
@@ -172,26 +193,6 @@ jobs:
         run: python3 scripts/s10_vault.py native-build-overlay.qcow2
       - name: Qualify independent recovery and integrated terminal workflow across reboot
         run: /tmp/ryz-zig/bin/python scripts/s11_s12.py native-build-overlay.qcow2 "$RUNNER_TEMP/s11-rescue.qcow2"
-      - name: Measure Q9 five independent cold boots
-        timeout-minutes: 20
-        run: |
-          set -euo pipefail
-          q9dir="$(mktemp -d "$RUNNER_TEMP/q9.XXXXXX")"
-          trap 'rm -rf "$q9dir"' EXIT
-          mkdir -p artifacts/phase3/q9
-          {
-            git rev-parse HEAD
-            uname -smr
-            qemu-system-x86_64 --version
-            qemu-img --version
-            python3 --version
-            nproc
-            cat /proc/loadavg
-            grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
-          } > artifacts/phase3/q9/host-context.txt
-          qemu-img convert -O qcow2 native-build-overlay.qcow2 "$q9dir/candidate.qcow2"
-          qemu-img info --output=json "$q9dir/candidate.qcow2" > artifacts/phase3/q9/image-info.json
-          python3 scripts/q9_boot.py "$q9dir/candidate.qcow2" artifacts/phase3/q9/cold-boots | tee artifacts/phase3/q9/run.log
       - name: Verify Phase 7 native QEMU evidence chain and readiness (research only)
         run: python3 scripts/phase7_handoff.py
       - name: Verify Phase 7 secure-gateway native QEMU bridge and research-only closeout
