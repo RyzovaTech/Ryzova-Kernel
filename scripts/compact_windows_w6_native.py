@@ -292,7 +292,9 @@ def session(image,commands,out,label,timeout,required=None,resource=None,hardcut
                         boot_sample["host_at_prompt"] = q9_host_snapshot(proc.pid)
                     trial = trial_labels.get(stage) if trial_labels else None
                     if trial and stage == min(trial_labels):
-                        timeout += 5 * len(trial_labels) + 20
+                        # Allow slow failures to finish recording all profiles.
+                        # summarize_warm still enforces the independent 5 s p95.
+                        timeout += 10 * len(trial_labels) + 20
                         monitor_q9 = WarmMonitor(proc.pid, image, out / (label + '-host.jsonl'))
                     if trial:
                         baseline = q9_host_snapshot(proc.pid)
