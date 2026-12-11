@@ -401,13 +401,28 @@ static void guest_cpuid(Cpu *c)
 static int step(Cpu *c)
 {
     unsigned int op, op2=0, n, reg=0, group=0, size, type, count;
-    uint64_t a,b,v=0,target=0,saved;
+    uint64_t a,b,v=0,target=0,saved,off,span;
     int jump=0, rv, locked=0, address32=0;
     Operand rm, rr;
     c->cur=c->ip; c->rex=c->rex_present=0; c->size=4;
     c->repeat=0;c->operand16=0; c->segment=0;
+    /* Reuse a checked executable span only while reading prefixes and
+       opcode. No guest writes or mapping changes occur in this loop. */
+    off=c->ip-c->m->base;
+    span=0;
+    if(!c->m->file_count && c->ip>=c->m->base && off<c->m->size &&
+       (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC)){
+        span=RYZ_PAGE-off%RYZ_PAGE;
+        if(span>15)span=15;
+        if(span>c->m->size-off)span=c->m->size-off;
+    }
     for(;;){
-        op=(unsigned int)fetch(c,1);
+        if(span){
+            op=c->m->bytes[(size_t)off++];
+            c->cur++;
+            span--;
+        }else
+            op=(unsigned int)fetch(c,1);
         if(c->fault)return RYZ_VM_MAP_ERROR;
         if(op>=0x40 && op<=0x4f){c->rex=op&15;c->rex_present=1;continue;}
         if(op==0xf0 || op==0x67 || op==0x66 || op==0xf3 || op==0xf2 || op==0x2e || op==0x3e ||
