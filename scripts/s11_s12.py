@@ -58,7 +58,10 @@ def scenario(url, cycle):
         ('DENY', "auth/none /bin/rc -c 'if(! ~ `{cat /dev/user} none) exit principal; if(@{true </srv/ryz-recovery-glenda}) exit exposed; echo restricted' | grep -s restricted"),
         ('TERM_LOSS', "controlpid=`{rpc ping 1 | awk '{print $3}'}; test -e /proc/$controlpid && echo kill >/proc/$controlpid/note && sleep 1 && ! rpc ping 1"),
         ('SUPERVISE', '/bin/ryzctl rescue-request v1 recover-terminal 1 && rpc ping 1 && ! test -e /proc/$controlpid'),
-        ('RESUME', 'ryz recovery request v1 recover-app 1 $pin && @{finished 1 exited} && rpc output 1 | grep -s RESTORED'),
+        ('RESUME', 'ryz recovery request v1 recover-app 1 $pin && '
+                   '@{finished 1 exited} && echo resume-exited && '
+                   'rpc output 1 | grep -s RESTORED || '
+                   '@{echo resume-failed; rpc status 1; rpc output 1; exit failed}'),
         ('RC', 'ryz stop && ~ `{pwd} $home && echo sync >>/srv/hjfs.cmd && sleep 2'),
     ]
 
