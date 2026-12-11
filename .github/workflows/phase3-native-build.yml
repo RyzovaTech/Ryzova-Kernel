@@ -151,6 +151,7 @@ jobs:
           (cd "$q9dir" && sha256sum candidate.qcow2) > artifacts/phase3/q9/candidate.sha256
           python3 scripts/q9_boot.py "$q9dir/candidate.qcow2" artifacts/phase3/q9/cold-boots | tee artifacts/phase3/q9/run.log
       - name: Run three pinned jq binaries in one terminal session
+        id: jq_trials
         run: python3 scripts/u1_jq.py native-build-overlay.qcow2
       - uses: actions/upload-artifact@v4
         with:
@@ -180,6 +181,9 @@ jobs:
       - name: Verify H2 file persistence across two storage controllers
         run: python3 scripts/h2_storage_reboot.py native-build-overlay.qcow2
       - name: Compare BusyBox report after guest reboot with Linux
+        # The report creates its own fixtures and verifies them after reboot.
+        # Retain its independent measurements when jq exceeds its budget.
+        if: ${{ success() || (failure() && !cancelled() && steps.jq_trials.outcome == 'failure' && hashFiles('artifacts/phase3/u2-guest.json') != '') }}
         run: python3 scripts/phase9_busybox_report.py native-build-overlay.qcow2
       - name: Evaluate M5 native ARM64 cross-build vs operational gates
         if: always()
