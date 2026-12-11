@@ -22,7 +22,17 @@ static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
     uint64_t v=0;
     unsigned int i;
     if(!ryz_memory_access(c->m,at,size,flags)){ c->fault=1; return 0; }
-    if(size==1)return c->m->bytes[(size_t)(at-c->m->base)];
+    /* Decode common widths without a per-byte loop or unaligned casts. */
+    if(size==1 || size==2 || size==4 || size==8){
+        unsigned char *b=c->m->bytes+(size_t)(at-c->m->base);
+        if(size==1)return b[0];
+        v=b[0]|((uint64_t)b[1]<<8);
+        if(size==2)return v;
+        v|=((uint64_t)b[2]<<16)|((uint64_t)b[3]<<24);
+        if(size==4)return v;
+        return v|((uint64_t)b[4]<<32)|((uint64_t)b[5]<<40)|
+               ((uint64_t)b[6]<<48)|((uint64_t)b[7]<<56);
+    }
     for(i=0;i<size;i++) v|=(uint64_t)c->m->bytes[(size_t)(at-c->m->base)+i]<<(i*8);
     return v;
 }
@@ -31,6 +41,21 @@ static void store(Cpu *c,uint64_t at,unsigned int size,uint64_t v)
     unsigned int i;
     if(c->fault)return;
     if(!ryz_memory_access(c->m,at,size,RYZ_WRITE|256U)){ c->fault=1; return; }
+    if(size==1 || size==2 || size==4 || size==8){
+        unsigned char *b=c->m->bytes+(size_t)(at-c->m->base);
+        b[0]=(unsigned char)(v>>0);
+        if(size==1)return;
+        b[1]=(unsigned char)(v>>8);
+        if(size==2)return;
+        b[2]=(unsigned char)(v>>16);
+        b[3]=(unsigned char)(v>>24);
+        if(size==4)return;
+        b[4]=(unsigned char)(v>>32);
+        b[5]=(unsigned char)(v>>40);
+        b[6]=(unsigned char)(v>>48);
+        b[7]=(unsigned char)(v>>56);
+        return;
+    }
     for(i=0;i<size;i++) c->m->bytes[(size_t)(at-c->m->base)+i]=(unsigned char)(v>>(i*8));
 }
 static uint64_t fetch(Cpu *c,unsigned int n)
