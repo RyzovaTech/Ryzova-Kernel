@@ -321,16 +321,27 @@ static int divide(Cpu *c, uint64_t divisor, unsigned int size, int is_signed)
     else put(c,regop(c,2,size),size,r);
     return 1;
 }
-static int condition(Cpu *c,unsigned int n)
+static int condition(Cpu *c, unsigned int n)
 {
-    int cf=(c->flags&CF)!=0, z=(c->flags&ZF)!=0, s=(c->flags&SF)!=0;
-    int o=(c->flags&OF)!=0, p=(c->flags&PF)!=0;
-    switch(n&15){
-    case 0:return o; case 1:return !o; case 2:return cf; case 3:return !cf;
-    case 4:return z; case 5:return !z; case 6:return cf||z; case 7:return !cf&&!z;
-    case 8:return s; case 9:return !s; case 10:return p; case 11:return !p;
-    case 12:return s!=o; case 13:return s==o; case 14:return z||s!=o; default:return !z&&s==o;
+    unsigned int flags = (unsigned int)c->flags;
+    int value;
+
+    /* Paired conditions differ only by inversion. Read just the flags
+       required for the selected branch, SETcc or CMOVcc. */
+    switch((n & 15) >> 1){
+    case 0: value = (flags & OF) != 0; break;
+    case 1: value = (flags & CF) != 0; break;
+    case 2: value = (flags & ZF) != 0; break;
+    case 3: value = (flags & (CF | ZF)) != 0; break;
+    case 4: value = (flags & SF) != 0; break;
+    case 5: value = (flags & PF) != 0; break;
+    default:
+        value = ((flags & SF) != 0) != ((flags & OF) != 0);
+        if(n & 2)
+            value = value || (flags & ZF);
+        break;
     }
+    return value ^ (n & 1);
 }
 static void push(Cpu *c,uint64_t v){ store(c,c->r[4]-8,8,v); if(!c->fault)c->r[4]-=8; }
 static uint64_t pop(Cpu *c){ uint64_t v=load(c,c->r[4],8,RYZ_READ); if(!c->fault)c->r[4]+=8; return v; }
