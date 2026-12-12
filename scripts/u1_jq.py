@@ -266,7 +266,7 @@ def main(image):
                 f'cd {ROOT} || exit workspace',
                 f"q='{QUERY_ARGS[1]}'",
                 'echo Q9_PROFILE_BEGIN',
-                f'/amd64/bin/compact-linux --drive -r -b 16777216 -M r:/home/share={ROOT} '
+                f"/amd64/bin/compact-linux --drive -r -b 16777216 -M 'r:/home/share={ROOT}' "
                 '/tmp/u1-linux -c $q /home/share/input.json >/tmp/q9-prof.out >[2]/tmp/q9-prof.err &',
                 'worker=$apid',
                 'sleep 1',
