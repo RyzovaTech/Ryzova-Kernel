@@ -459,14 +459,28 @@ opcode:
     if(size==2 && ((op>=0x50 && op<=0x5f) || op==0x68 || op==0x6a ||
                    op==0xe8 || op==0xc3 || op==0xc9 || op==0x63))
         return RYZ_VM_OPCODE_UNSUPPORTED;
-    if(op==0xf8)c->flags&=~UINT64_C(1);
-    else if(op==0xf9)c->flags|=1;
-    else if(op==0xf5)c->flags^=1;
-    else if(op==0x9c)push(c,c->flags);
-    else if(op==0x9d){v=pop(c);if(!c->fault)c->flags=(v&UINT64_C(0x250dd5))|0x202;}
-    else if(op==0xfc)c->flags&=~UINT64_C(1024);
-    else if(op==0xfd)c->flags|=1024;
-    else if(op==0xaa || op==0xab || op==0xa4 || op==0xa5){
+    switch(op){
+    case 0xf8:
+        c->flags&=~UINT64_C(1);
+        break;
+    case 0xf9:
+        c->flags|=1;
+        break;
+    case 0xf5:
+        c->flags^=1;
+        break;
+    case 0x9c:
+        push(c,c->flags);
+        break;
+    case 0x9d: {v=pop(c);if(!c->fault)c->flags=(v&UINT64_C(0x250dd5))|0x202;}
+        break;
+    case 0xfc:
+        c->flags&=~UINT64_C(1024);
+        break;
+    case 0xfd:
+        c->flags|=1024;
+        break;
+    case 0xa4: case 0xa5: case 0xaa: case 0xab: {
         uint64_t iterations=c->repeat?c->r[1]:1, j, delta;
         if(op==0xaa || op==0xa4)size=1;
         if(iterations>cpu_limit(c)-c->result->executed_steps)
@@ -483,12 +497,23 @@ opcode:
             c->extra_steps++;
         }
     }
-    else if(op>=0x50 && op<=0x57) push(c,c->r[op-0x50+((c->rex&1)?8:0)]);
-    else if(op>=0x58 && op<=0x5f){ v=pop(c); if(!c->fault)c->r[op-0x58+((c->rex&1)?8:0)]=v; }
-    else if(op==0x68 || op==0x6a){ v=fetch(c,op==0x68?4:1); v=op==0x68?(uint64_t)(int64_t)(int32_t)v:(uint64_t)(int64_t)(int8_t)v; push(c,v); }
-    else if(op>=0xb8 && op<=0xbf){ v=fetch(c,size); put(c,regop(c,op-0xb8+((c->rex&1)?8:0),size),size,v); }
-    else if(op>=0xb0 && op<=0xb7){ v=fetch(c,1); put(c,regop(c,op-0xb0+((c->rex&1)?8:0),1),1,v); }
-    else if(op==0x86 || op==0x87){
+        break;
+    case 0x50: case 0x51: case 0x52: case 0x53:
+    case 0x54: case 0x55: case 0x56: case 0x57:
+        push(c,c->r[op-0x50+((c->rex&1)?8:0)]);
+        break;
+    case 0x58: case 0x59: case 0x5a: case 0x5b:
+    case 0x5c: case 0x5d: case 0x5e: case 0x5f: { v=pop(c); if(!c->fault)c->r[op-0x58+((c->rex&1)?8:0)]=v; }
+        break;
+    case 0x68: case 0x6a: { v=fetch(c,op==0x68?4:1); v=op==0x68?(uint64_t)(int64_t)(int32_t)v:(uint64_t)(int64_t)(int8_t)v; push(c,v); }
+        break;
+    case 0xb8: case 0xb9: case 0xba: case 0xbb:
+    case 0xbc: case 0xbd: case 0xbe: case 0xbf: { v=fetch(c,size); put(c,regop(c,op-0xb8+((c->rex&1)?8:0),size),size,v); }
+        break;
+    case 0xb0: case 0xb1: case 0xb2: case 0xb3:
+    case 0xb4: case 0xb5: case 0xb6: case 0xb7: { v=fetch(c,1); put(c,regop(c,op-0xb0+((c->rex&1)?8:0),1),1,v); }
+        break;
+    case 0x86: case 0x87: {
         if(op==0x86)size=1;
         rm=decode(c,&reg,&group,size);rr=regop(c,reg,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
@@ -496,29 +521,47 @@ opcode:
         a=get(c,rm,size);b=get(c,rr,size);
         if(!c->fault){put(c,rm,size,b);put(c,rr,size,a);}
     }
-    else if(op==0x88 || op==0x89 || op==0x8a || op==0x8b || op==0x8d){
+        break;
+    case 0x88: case 0x89: case 0x8a: case 0x8b:
+    case 0x8d: {
         if(op==0x88 || op==0x8a) size=1;
         rm=decode(c,&reg,&group,size); rr=regop(c,reg,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
         if(op==0x8d){ if(rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED; v=address(c,rm); put(c,rr,size,address32?(uint32_t)v:v); }
         else if(op==0x88 || op==0x89){ v=get(c,rr,size); if(!c->fault)put(c,rm,size,v); }
         else { v=get(c,rm,size); if(!c->fault)put(c,rr,size,v); }
-    }else if(op==0xc6 || op==0xc7){
+    }
+        break;
+    case 0xc6: case 0xc7: {
         if(op==0xc6)size=1;
         rm=decode(c,&reg,&group,size); if(group!=0)return RYZ_VM_OPCODE_UNSUPPORTED;
         v=fetch(c,size==8?4:size); if(size==8)v=(uint64_t)(int64_t)(int32_t)v;
         if(!c->fault)put(c,rm,size,v);
-    }else if(op==0x63){
+    }
+        break;
+    case 0x63: {
         rm=decode(c,&reg,&group,4); v=get(c,rm,4);
         if(!c->fault)put(c,regop(c,reg,size),size,(uint64_t)(int64_t)(int32_t)v);
-    }else if(op==0x69 || op==0x6b){
+    }
+        break;
+    case 0x69: case 0x6b: {
         rm=decode(c,&reg,&group,size);
         b=fetch(c,op==0x6b?1:(size==8?4:size));
         if(op==0x6b)b=(uint64_t)(int64_t)(int8_t)b;
         else if(size==8)b=(uint64_t)(int64_t)(int32_t)b;
         a=get(c,rm,size);
         if(!c->fault)put(c,regop(c,reg,size),size,multiply(c,a,b,size));
-    }else if((op<=0x3b && ((op&7)<=3)) || op==0x84 || op==0x85){
+    }
+        break;
+    case 0x00: case 0x01: case 0x02: case 0x03:
+    case 0x08: case 0x09: case 0x0a: case 0x0b:
+    case 0x10: case 0x11: case 0x12: case 0x13:
+    case 0x18: case 0x19: case 0x1a: case 0x1b:
+    case 0x20: case 0x21: case 0x22: case 0x23:
+    case 0x28: case 0x29: case 0x2a: case 0x2b:
+    case 0x30: case 0x31: case 0x32: case 0x33:
+    case 0x38: case 0x39: case 0x3a: case 0x3b:
+    case 0x84: case 0x85: {
         type=op==0x84 || op==0x85?8:op>>3;
         if((op&1)==0)size=1;
         rm=decode(c,&reg,&group,size); rr=regop(c,reg,size);
@@ -526,7 +569,9 @@ opcode:
         if((op&2) && type!=8){ Operand tmp=rm; rm=rr; rr=tmp; }
         a=get(c,rm,size); b=get(c,rr,size);
         if(!c->fault){ v=arithmetic(c,type,a,b,size); if(type!=7 && type!=8)put(c,rm,size,v); }
-    }else if(op==0x80 || op==0x81 || op==0x83){
+    }
+        break;
+    case 0x80: case 0x81: case 0x83: {
         if(op==0x80)size=1;
         rm=decode(c,&reg,&group,size);
         if(locked && (rm.reg>=0 || group==7))return RYZ_VM_OPCODE_UNSUPPORTED;
@@ -535,14 +580,22 @@ opcode:
         else if(size==8)b=(uint64_t)(int64_t)(int32_t)b;
         a=get(c,rm,size);
         if(!c->fault){ v=arithmetic(c,group,a,b,size); if(group!=7)put(c,rm,size,v); }
-    }else if(op==0x04 || op==0x05 || op==0x0c || op==0x0d || op==0x24 || op==0x25 ||
-             op==0x14 || op==0x15 || op==0x1c || op==0x1d || op==0x2c || op==0x2d || op==0x34 || op==0x35 || op==0x3c || op==0x3d || op==0xa8 || op==0xa9){
+    }
+        break;
+    case 0x04: case 0x05: case 0x0c: case 0x0d:
+    case 0x14: case 0x15: case 0x1c: case 0x1d:
+    case 0x24: case 0x25: case 0x2c: case 0x2d:
+    case 0x34: case 0x35: case 0x3c: case 0x3d:
+    case 0xa8: case 0xa9: {
         if((op&1)==0)size=1;
         type=(op==0xa8 || op==0xa9)?8:op>>3;
         b=fetch(c,size==8?4:size); if(size==8)b=(uint64_t)(int64_t)(int32_t)b;
         rr=regop(c,0,size); a=get(c,rr,size);
         if(!c->fault){ v=arithmetic(c,type,a,b,size); if(type!=7 && type!=8)put(c,rr,size,v); }
-    }else if(op==0xc0 || op==0xc1 || op==0xd0 || op==0xd1 || op==0xd2 || op==0xd3){
+    }
+        break;
+    case 0xc0: case 0xc1: case 0xd0: case 0xd1:
+    case 0xd2: case 0xd3: {
         if(op==0xc0 || op==0xd0 || op==0xd2)size=1;
         rm=decode(c,&reg,&group,size);
         if(group!=0 && group!=1 && group!=4 && group!=5 && group!=7)return RYZ_VM_OPCODE_UNSUPPORTED;
@@ -566,7 +619,9 @@ opcode:
             if(count==1 && ((group==4 && (((v>>(n-1))&1)!=type)) || (group==5 && b)))c->flags|=OF;
             (void)saved; put(c,rm,size,v);
         }
-    }else if(op==0xfe || op==0xff){
+    }
+        break;
+    case 0xfe: case 0xff: {
         if(op==0xfe)size=1;
         rm=decode(c,&reg,&group,op==0xfe?1:8);
         if(locked && (group>1 || rm.reg>=0))return RYZ_VM_OPCODE_UNSUPPORTED;
@@ -575,7 +630,9 @@ opcode:
         else if(group==2 || group==4){ if(size==2)return RYZ_VM_OPCODE_UNSUPPORTED; target=get(c,rm,8); if(group==2 && !c->fault)push(c,c->cur); jump=1; }
         else if(group==6){ if(size==2)return RYZ_VM_OPCODE_UNSUPPORTED; a=get(c,rm,8); if(!c->fault)push(c,a); }
         else return RYZ_VM_OPCODE_UNSUPPORTED;
-    }else if(op==0xf6 || op==0xf7){
+    }
+        break;
+    case 0xf6: case 0xf7: {
         if(op==0xf6)size=1;
         rm=decode(c,&reg,&group,size);
         if(group==0){ b=fetch(c,size==8?4:size); if(size==8)b=(uint64_t)(int64_t)(int32_t)b; a=get(c,rm,size); if(!c->fault)arithmetic(c,8,a,b,size); }
@@ -588,15 +645,28 @@ opcode:
             if(!c->fault && !divide(c,a,size,group==7))return RYZ_VM_ARITHMETIC_ERROR;
         }
         else return RYZ_VM_OPCODE_UNSUPPORTED;
-    }else if(op==0xe8 || op==0xe9 || op==0xeb){
+    }
+        break;
+    case 0xe8: case 0xe9: case 0xeb: {
         v=fetch(c,op==0xeb?1:4); v=op==0xeb?(uint64_t)(int64_t)(int8_t)v:(uint64_t)(int64_t)(int32_t)v;
         target=c->cur+v; jump=1; if(op==0xe8 && !c->fault)push(c,c->cur);
-    }else if(op>=0x70 && op<=0x7f){ v=(uint64_t)(int64_t)(int8_t)fetch(c,1); target=c->cur+v; jump=condition(c,op); }
-    else if(op==0xc3){ target=pop(c); jump=1; }
-    else if(op==0xc9){ c->r[4]=c->r[5]; c->r[5]=pop(c); }
-    else if(op==0x98){ v=size==8?(uint64_t)(int64_t)(int32_t)c->r[0]:(size==4?(uint64_t)(int64_t)(int16_t)c->r[0]:(uint64_t)(int64_t)(int8_t)c->r[0]); put(c,regop(c,0,size),size,v); }
-    else if(op==0x99){ put(c,regop(c,2,size),size,(c->r[0]>>(size*8-1))&1?mask(size):0); }
-    else if(op>=0x90 && op<=0x97){
+    }
+        break;
+    case 0x70: case 0x71: case 0x72: case 0x73:
+    case 0x74: case 0x75: case 0x76: case 0x77:
+    case 0x78: case 0x79: case 0x7a: case 0x7b:
+    case 0x7c: case 0x7d: case 0x7e: case 0x7f: { v=(uint64_t)(int64_t)(int8_t)fetch(c,1); target=c->cur+v; jump=condition(c,op); }
+        break;
+    case 0xc3: { target=pop(c); jump=1; }
+        break;
+    case 0xc9: { c->r[4]=c->r[5]; c->r[5]=pop(c); }
+        break;
+    case 0x98: { v=size==8?(uint64_t)(int64_t)(int32_t)c->r[0]:(size==4?(uint64_t)(int64_t)(int16_t)c->r[0]:(uint64_t)(int64_t)(int8_t)c->r[0]); put(c,regop(c,0,size),size,v); }
+        break;
+    case 0x99: { put(c,regop(c,2,size),size,(c->r[0]>>(size*8-1))&1?mask(size):0); }
+        break;
+    case 0x90: case 0x91: case 0x92: case 0x93:
+    case 0x94: case 0x95: case 0x96: case 0x97: {
         reg=op-0x90+((c->rex&1)?8:0);
         if(reg){
             rr=regop(c,reg,size);
@@ -605,7 +675,8 @@ opcode:
             put(c,rm,size,a);put(c,rr,size,b);
         }
     }
-    else if(op==0x0f){
+        break;
+    case 0x0f: {
         op2=(unsigned int)fetch(c,1);
         if(locked && op2!=0xc0 && op2!=0xc1 && op2!=0xb0 && op2!=0xb1)return RYZ_VM_OPCODE_UNSUPPORTED;
         if(op2==5){ if(c->fault)return RYZ_VM_MAP_ERROR; rv=guest_syscall(c); if(rv!=RYZ_VM_OK)return rv; }
@@ -840,7 +911,11 @@ opcode:
         else if(op2>=0x40 && op2<=0x4f){ rm=decode(c,&reg,&group,size); v=get(c,rm,size); if(!c->fault){ if(condition(c,op2))put(c,regop(c,reg,size),size,v); else if(size==4)c->r[reg]&=mask(4); } }
         else if(op2==0x1f){ rm=decode(c,&reg,&group,size); (void)rm; if(group!=0)return RYZ_VM_OPCODE_UNSUPPORTED; }
         else return RYZ_VM_OPCODE_UNSUPPORTED;
-    }else return RYZ_VM_OPCODE_UNSUPPORTED;
+    }
+        break;
+    default:
+        return RYZ_VM_OPCODE_UNSUPPORTED;
+    }
     if(c->fault) return RYZ_VM_MAP_ERROR;
     c->ip=jump?target:c->cur;
     return RYZ_VM_OK;
