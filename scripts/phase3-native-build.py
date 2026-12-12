@@ -521,6 +521,7 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                         ("utf8", "කx\b\r".encode(), "ක".encode(), b""),
                         ("word", b"one two\x1b[1;5D!\r", b"one !two", b""),
                         ("reject", b"\x1b[200~one\ntwo\x1b[201~", b"safe", b""),
+                        ("replacement-rune", b"A\xef\xbf\xbdX\x7fB\r", b"A\xef\xbf\xbdB", b""),
                         ("approve", b"\x1b[200~one\ntwo\x1b[201~", b"one\ntwo", b""),
                     )
                     case = bootstate.get("editor_case", 0)
