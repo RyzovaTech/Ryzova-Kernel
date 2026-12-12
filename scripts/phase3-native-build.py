@@ -268,7 +268,12 @@ with (OUT/"host.log").open("wb") as host:
                 ix=session["stage"]
                 label,command=stages[ix]
                 if not session["sent"]:
-                    client.sendall((command+"\r").encode())
+                    # Pace serial input so long rc commands cannot flood the guest UART.
+                    wire = (command+"\r").encode()
+                    for offset in range(0, len(wire), 8):
+                        if offset:
+                            time.sleep(0.03)
+                        client.sendall(wire[offset:offset+8])
                     session["sent"]=True
                     stage_start=time.monotonic()
                     print("SENT STAGE",ix,label,flush=True)
