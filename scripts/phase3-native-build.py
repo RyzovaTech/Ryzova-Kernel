@@ -320,7 +320,7 @@ print("GUEST SERIAL TAIL:",text[-11000:],flush=True)
 if not marks.get("native-amd64-mk"):
     print("FAIL: native compilation stage not completed",file=sys.stderr)
     sys.exit(1)
-if not re.search(r"(?m)^Q1_KBDFS_BUILT\\r?$", text):
+if not re.search(r"(?m)^Q1_KBDFS_BUILT\r?$", text):
     raise SystemExit("missing native kbdfs installation")
 editor_hash = re.search(r"(?m)^([a-f0-9]{64})[ \t]+/bin/ryzline\r?$", text)
 if not editor_hash:
