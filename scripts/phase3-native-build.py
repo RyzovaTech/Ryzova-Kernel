@@ -62,7 +62,7 @@ ARCHIVE = OUT / "kernel-source.tar.gz"
 GUEST_IMAGE = Path(sys.argv[1]).resolve()
 SOURCE_SHA = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
-subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
+subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
 (OUT / "source-provenance.txt").write_text(
     f"Ryzova source commit: {SOURCE_SHA}\nKernel and nusb source archive sha256: {archive_hash}\n"
@@ -154,6 +154,7 @@ stages = [
      "cd /; mkdir -p /sys/src/cmd/compact-linux; tar xzf /tmp/kernel-source.tar.gz; "
      "cd /sys/src/9/pc64; ls -l main.c mkfile; echo PHASE3_END_2"),
     ("native-amd64-mk",
+     "cd /sys/src/cmd/aux/kbdfs && mk install && sha1sum -2 256 /amd64/bin/aux/kbdfs && echo Q1_KBDFS_BUILT; "
      "cd /sys/src/9/pc64; mk > /tmp/ryzova-native-build.log >[2=1]; "
      "echo PHASE3_MK_STATUS_$status; tail -n 90 /tmp/ryzova-native-build.log; ls -l 9pc64; "
      "echo PHASE3_END_3"),
@@ -192,6 +193,12 @@ stages.append(("s3-package-manager",
     "cd /sys/src/cmd/ryzpkg && mk install && echo S3_PACKAGE_BUILD_OK; "
     "cd /sys/src/cmd/ryzsvc && mk install && echo S5_SERVICE_BUILD_OK; "
     "cd /sys/src/cmd/ryzctl && mk install && echo S7_CONTROL_BUILD_OK; "
+    "echo PHASE3_END_" + str(index)))
+
+index = len(stages)
+stages.append(("q1-ryzline",
+    "cd /sys/src/cmd/ryzline && mk install && test -x /bin/ryzline && "
+    "sha1sum -2 256 /bin/ryzline && echo Q1_EDITOR_BUILT; "
     "echo PHASE3_END_" + str(index)))
 
 # M5.1 native ARM64 cross-build in an *actual* 9front AMD64 guest.
@@ -261,7 +268,12 @@ with (OUT/"host.log").open("wb") as host:
                 ix=session["stage"]
                 label,command=stages[ix]
                 if not session["sent"]:
-                    client.sendall((command+"\r").encode())
+                    # Pace serial input so long rc commands cannot flood the guest UART.
+                    wire = (command+"\r").encode()
+                    for offset in range(0, len(wire), 8):
+                        if offset:
+                            time.sleep(0.03)
+                        client.sendall(wire[offset:offset+8])
                     session["sent"]=True
                     stage_start=time.monotonic()
                     print("SENT STAGE",ix,label,flush=True)
@@ -308,7 +320,13 @@ print("GUEST SERIAL TAIL:",text[-11000:],flush=True)
 if not marks.get("native-amd64-mk"):
     print("FAIL: native compilation stage not completed",file=sys.stderr)
     sys.exit(1)
-for marker in ("S3_PACKAGE_BUILD_OK", "S5_SERVICE_BUILD_OK", "S7_CONTROL_BUILD_OK"):
+if not re.search(r"(?m)^Q1_KBDFS_BUILT\r?$", text):
+    raise SystemExit("missing native kbdfs installation")
+editor_hash = re.search(r"(?m)^([a-f0-9]{64})[ \t]+/bin/ryzline\r?$", text)
+if not editor_hash:
+    raise SystemExit("missing installed ryzline SHA-256")
+print("Q1 ryzline SHA-256", editor_hash[1])
+for marker in ("Q1_EDITOR_BUILT", "S3_PACKAGE_BUILD_OK", "S5_SERVICE_BUILD_OK", "S7_CONTROL_BUILD_OK"):
     if not re.search(r"(?m)^" + marker + r"\r?$", text):
         raise SystemExit("missing native build result: " + marker)
 
@@ -397,6 +415,7 @@ MON.unlink(missing_ok=True)
 bootlog=bytearray()
 c3_route = c3_fixture(SOURCE_SHA).start()
 runtime_commands=[
+    f"sha1sum -2 256 /bin/ryzline | grep -s {editor_hash[1]} && echo Q1_EDITOR_REBOOT; "
     "mkdir -p /tmp/ryzova-9p; ramfs -m /tmp/ryzova-9p; echo RYZOVA_RUNTIME_STAGE_0",
     "echo RYZOVA_9P_DATA > /tmp/ryzova-9p/probe; grep RYZOVA_9P_DATA /tmp/ryzova-9p/probe > /dev/null && echo RYZOVA_9P_OK; echo RYZOVA_RUNTIME_STAGE_1",
     "9fs 9fat; grep 'bootfile=9pc64' /n/9fat/plan9.ini > /dev/null && echo RYZOVA_STORAGE_OK; echo RYZOVA_RUNTIME_STAGE_2",
@@ -499,6 +518,99 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
                     pos=tail.rfind(b"\n"+marker+b"\n")
                 if pos >= 0 and re.search(rb"(?:^|\n)(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) ", tail[pos+len(marker)+1:]):
                     time.sleep(.15)
+                    # Exercise the installed reader through the live guest console.
+                    # Never send test bytes until raw mode and redraw are visible.
+                    cases = (
+                        ("edit", b"ax\x08cd\x1b[D\x1b[Db\x1b[F\x7f\r", b"abc", b""),
+                        ("delete", b"axc\x1b[H\x1b[C\x1b[3~b\r", b"abc", b""),
+                        ("history", b"\x1b[A\x1b[A\x1b[B!\r", b"second!", b" first second"),
+                        ("search", b"irs\x12\r", b"first", b" first second"),
+                        ("cancel", b"wrong\x03ryz wor\t\x0c\r", b"ryz workflow", b""),
+                        ("utf8", "කx\b\r".encode(), "ක".encode(), b""),
+                        ("word", b"one two\x1b[1;5D!\r", b"one !two", b""),
+                        ("reject", b"\x1b[200~one\ntwo\x1b[201~", b"safe", b""),
+                        ("replacement-rune", b"A\xef\xbf\xbdX\x7fB\r", b"A\xef\xbf\xbdB", b""),
+                        ("approve", b"\x1b[200~one\ntwo\x1b[201~", b"one\ntwo", b""),
+                    )
+                    case = bootstate.get("editor_case", 0)
+                    name, keys, expected_line, args = cases[case]
+                    if "editor_start" not in bootstate:
+                        bootstate["editor_start"] = len(bootlog)
+                        bootstate["editor_deadline"] = time.monotonic()+25
+                        guest.sendall(b"/bin/ryzline"+args+b" >/tmp/q1-line && cat /tmp/q1-line\r")
+                        continue
+                    trace = bytes(bootlog[bootstate["editor_start"]:])
+                    if time.monotonic() > bootstate["editor_deadline"]:
+                        raise SystemExit(f"Q1 editor serial timeout {trace[-800:]!r}")
+                    if not bootstate.get("editor_sent"):
+                        if b"\x1b[?2004h" not in trace or b"ryz> " not in trace:
+                            continue
+                        for byte in keys:
+                            guest.sendall(bytes([byte]))
+                            time.sleep(.06)
+                        bootstate["editor_sent"] = True
+                        continue
+                    if name in ("approve", "reject") and not bootstate.get("answered"):
+                        if b"Run pasted commands? [y/N]" not in trace:
+                            continue
+                        if b"RYZ_LINE" in trace or b"\x1b[?2004l" in trace:
+                            raise SystemExit("editor submitted before confirmation")
+                        guest.sendall(b"y" if name == "approve" else b"nsafe\r")
+                        bootstate["answered"] = True
+                        continue
+                    clean = trace.replace(b"\r", b"")
+                    if b"\n"+expected_line+b"\nRYZ_LINE\n" not in clean:
+                        continue
+                    if name == "cancel" and b"\x1b[2J\x1b[H" not in trace:
+                        raise SystemExit("Ctrl-L redraw missing")
+                    if "shell_start" not in bootstate and not re.search(rb"\n(?:term%|ryz\[(?:(?:linux|windows|macos)->)?(?:native|linux|windows|macos)\]>) $", clean):
+                        continue
+                    if b"\x1b[?2004l" not in trace:
+                        raise SystemExit("ryzline did not restore paste mode")
+                    if "shell_start" not in bootstate:
+                        print("Q1 serial", name, keys.hex(), expected_line.hex(), flush=True)
+                    if case+1 < len(cases):
+                        bootstate["editor_case"] = case+1
+                        for flag in ("answered", "editor_start", "editor_sent"):
+                            bootstate.pop(flag, None)
+                        continue
+                    if "shell_start" not in bootstate:
+                        print("Q1_EDITOR_SERIAL_EDIT_OK", flush=True)
+                        bootstate["shell_start"] = len(bootlog)
+                        bootstate["editor_deadline"] = time.monotonic()+40
+                        guest.sendall(b"@{. /rc/lib/ryz-env; ryz start && ryzeditor=ansi ryz shell; echo Q1_RC_RETURN}\r")
+                        continue
+                    shell = bytes(bootlog[bootstate["shell_start"]:]).replace(b"\r", b"")
+                    # Native accepts ryz commands only. Select workflows inside
+                    # the live editor and recall the edited command across switches.
+                    steps = (
+                        (b"ryz env linux\r", None),
+                        (b"ryz workflow\r", b"linux"),
+                        (b"echo Q1_DXX\x08\r", b"Q1_DX"),
+                        (b"ryz env windows\r", None),
+                        (b"ryz workflow\r", b"windows"),
+                        (b"\x1b[A\x1b[A\x1b[A_OK\r", b"Q1_DX_OK"),
+                        (b"ryz env macos\r", None),
+                        (b"ryz workflow\r", b"macos"),
+                        (b"\x1b[A\x1b[A\x1b[A_MAC\r", b"Q1_DX_OK_MAC"),
+                        (b"exit\r", b"Q1_RC_RETURN"),
+                    )
+                    step = bootstate.get("shell_step", 0)
+                    if step:
+                        if shell.count(b"\x1b[?2004l") < step:
+                            continue
+                        result = steps[step-1][1]
+                        if result and b"\n"+result+b"\n" not in shell:
+                            continue
+                    if step < len(steps):
+                        if shell.count(b"\x1b[?2004h") <= step or b"ryz> " not in shell:
+                            continue
+                        for byte in steps[step][0]:
+                            guest.sendall(bytes([byte]))
+                            time.sleep(.04)
+                        bootstate["shell_step"] = step+1
+                        continue
+                    print("Q1_SHELL_RECALL_RC_OK", flush=True)
                     guest.sendall((runtime_commands[0]+"\r").encode())
                     bootstate["runtime_test"]=True
                     bootstate["runtime_stage"]=0
@@ -555,7 +667,8 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
         }
         tls_fixture.close()
         try:
-            c3_evidence = c3_transport(c3_route, SOURCE_SHA, bytes(bootlog))
+            if sys.exc_info()[0] is None:
+                c3_evidence = c3_transport(c3_route, SOURCE_SHA, bytes(bootlog))
         finally:
             c3_route.close()
 
@@ -651,6 +764,9 @@ process_evidence = inspect_process(bytes(raw), bytes(bootlog), SOURCE_SHA, proce
 print("NATIVE COMPILED LINUX PROCESS", process_evidence["passed"], flush=True)
 if not process_evidence["passed"] and shutil.which("objdump"):
     subprocess.run(["objdump", "-d", str(OUT / "process-compiled.elf")], check=False)
+if not re.search(rb"(?m)^Q1_EDITOR_REBOOT\r?$", bytes(bootlog)):
+    raise SystemExit("ryzline missing or changed after reboot")
+print("Q1_EDITOR_REBOOT")
 runtime_ok=all(re.search(rb"(?:\r?\n)"+v+rb"(?:\r?\n)", bytes(bootlog)) for v in (b"RYZOVA_PROC_OK", b"RYZOVA_NET_OK")) and bytes(bootlog).count(b"Ryzova Kernel 0.1.0-dev") >= 2
 # A failed output redirection causes Plan 9 rc to abort the current
 # command line. Probe it independently, then ensure a fresh subsequent
