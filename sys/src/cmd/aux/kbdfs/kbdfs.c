@@ -718,7 +718,7 @@ void
 consproc(void *)
 {
 	char *p, *e, *x, buf[64];
-	int n, cr;
+	int n, cr, width;
 	Rune r;
 
 	threadsetname("consproc");
@@ -734,10 +734,11 @@ consproc(void *)
 				memmove(buf, p, n);
 				break;
 			}
-			p += chartorune(&r, p);
+			width = chartorune(&r, p);
+			p += width;
 			if(r == 021 || r == 023)	/* XON/XOFF */
 				continue;
-			if(r == 0 || r == Runeerror){
+			if(r == 0 || (r == Runeerror && width == 1)){
 				cr = 0;
 				continue;
 			}

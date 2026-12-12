@@ -62,7 +62,7 @@ ARCHIVE = OUT / "kernel-source.tar.gz"
 GUEST_IMAGE = Path(sys.argv[1]).resolve()
 SOURCE_SHA = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
-subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
+subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
 (OUT / "source-provenance.txt").write_text(
     f"Ryzova source commit: {SOURCE_SHA}\nKernel and nusb source archive sha256: {archive_hash}\n"
@@ -154,6 +154,7 @@ stages = [
      "cd /; mkdir -p /sys/src/cmd/compact-linux; tar xzf /tmp/kernel-source.tar.gz; "
      "cd /sys/src/9/pc64; ls -l main.c mkfile; echo PHASE3_END_2"),
     ("native-amd64-mk",
+     "cd /sys/src/cmd/aux/kbdfs && mk install && sha1sum -2 256 /amd64/bin/aux/kbdfs && echo Q1_KBDFS_BUILT; "
      "cd /sys/src/9/pc64; mk > /tmp/ryzova-native-build.log >[2=1]; "
      "echo PHASE3_MK_STATUS_$status; tail -n 90 /tmp/ryzova-native-build.log; ls -l 9pc64; "
      "echo PHASE3_END_3"),
@@ -314,6 +315,8 @@ print("GUEST SERIAL TAIL:",text[-11000:],flush=True)
 if not marks.get("native-amd64-mk"):
     print("FAIL: native compilation stage not completed",file=sys.stderr)
     sys.exit(1)
+if not re.search(r"(?m)^Q1_KBDFS_BUILT\\r?$", text):
+    raise SystemExit("missing native kbdfs installation")
 editor_hash = re.search(r"(?m)^([a-f0-9]{64})[ \t]+/bin/ryzline\r?$", text)
 if not editor_hash:
     raise SystemExit("missing installed ryzline SHA-256")
@@ -659,7 +662,8 @@ with (OUT/"fresh-kernel-qemu-host.log").open("wb") as host:
         }
         tls_fixture.close()
         try:
-            c3_evidence = c3_transport(c3_route, SOURCE_SHA, bytes(bootlog))
+            if sys.exc_info()[0] is None:
+                c3_evidence = c3_transport(c3_route, SOURCE_SHA, bytes(bootlog))
         finally:
             c3_route.close()
 
