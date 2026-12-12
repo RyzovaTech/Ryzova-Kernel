@@ -135,8 +135,13 @@ static int signal_deliver(Jobs *jobs,Task *task)
 {
     unsigned int i,chosen=64,sig,pass;SignalEvent *selected=task->signals;uint64_t generated=task->process.generated_signals;
     SignalEvent event;
+    /* Every enqueue increments the owning task's sequence. A group leader
+       owns both queues and exec preserves the larger sequence on takeover.
+       The bounded job cannot wrap a 64-bit counter. */
+    if(!generated && !task->signal_sequence && task->process.ns.pid==task->process.tgid)
+        return 0;
     task->process.generated_signals=0;
-    for(i=0;i<64;i++)if((generated>>i)&1)signal_queue(jobs,task,i+1,task->process.ns.pid,0,0);
+    for(i=0;generated && i<64;i++)if((generated>>i)&1)signal_queue(jobs,task,i+1,task->process.ns.pid,0,0);
     for(pass=0;pass<2;pass++){
         SignalEvent *events=pass?group_leader(jobs,task)->process_signals:task->signals;
         if(pass && chosen!=64 && selected[chosen].sig!=9){
