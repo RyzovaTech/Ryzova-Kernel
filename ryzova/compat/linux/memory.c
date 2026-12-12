@@ -15,6 +15,10 @@ int ryz_memory_access(RyzLinuxMemory *m, uint64_t address, uint64_t size, unsign
         return 1;
     start = (address - m->base) / RYZ_PAGE;
     end = (address - m->base + size - 1) / RYZ_PAGE;
+    /* The common scalar access needs just one live permission check.
+       Mapped files still require refresh, write tracking and bus faults. */
+    if(start == end && !m->file_count)
+        return (m->pages[start] & (RYZ_MAP | access)) == (RYZ_MAP | access);
     for (i = start; i <= end; ++i)
         if ((m->pages[i] & (RYZ_MAP | access)) != (RYZ_MAP | access))
             return 0;

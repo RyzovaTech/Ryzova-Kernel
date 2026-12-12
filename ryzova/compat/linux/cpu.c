@@ -22,6 +22,17 @@ static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
     uint64_t v=0;
     unsigned int i;
     if(!ryz_memory_access(c->m,at,size,flags)){ c->fault=1; return 0; }
+    /* Decode common widths without a per-byte loop or unaligned casts. */
+    if(size==1 || size==2 || size==4 || size==8){
+        unsigned char *b=c->m->bytes+(size_t)(at-c->m->base);
+        if(size==1)return b[0];
+        v=b[0]|((uint64_t)b[1]<<8);
+        if(size==2)return v;
+        v|=((uint64_t)b[2]<<16)|((uint64_t)b[3]<<24);
+        if(size==4)return v;
+        return v|((uint64_t)b[4]<<32)|((uint64_t)b[5]<<40)|
+               ((uint64_t)b[6]<<48)|((uint64_t)b[7]<<56);
+    }
     for(i=0;i<size;i++) v|=(uint64_t)c->m->bytes[(size_t)(at-c->m->base)+i]<<(i*8);
     return v;
 }
@@ -30,11 +41,33 @@ static void store(Cpu *c,uint64_t at,unsigned int size,uint64_t v)
     unsigned int i;
     if(c->fault)return;
     if(!ryz_memory_access(c->m,at,size,RYZ_WRITE|256U)){ c->fault=1; return; }
+    if(size==1 || size==2 || size==4 || size==8){
+        unsigned char *b=c->m->bytes+(size_t)(at-c->m->base);
+        b[0]=(unsigned char)(v>>0);
+        if(size==1)return;
+        b[1]=(unsigned char)(v>>8);
+        if(size==2)return;
+        b[2]=(unsigned char)(v>>16);
+        b[3]=(unsigned char)(v>>24);
+        if(size==4)return;
+        b[4]=(unsigned char)(v>>32);
+        b[5]=(unsigned char)(v>>40);
+        b[6]=(unsigned char)(v>>48);
+        b[7]=(unsigned char)(v>>56);
+        return;
+    }
     for(i=0;i<size;i++) c->m->bytes[(size_t)(at-c->m->base)+i]=(unsigned char)(v>>(i*8));
 }
 static uint64_t fetch(Cpu *c,unsigned int n)
 {
-    uint64_t v=load(c,c->cur,n,RYZ_EXEC);
+    uint64_t v,off=c->cur-c->m->base;
+    /* Single-byte opcode fetch. Keep mapped-file refresh and fault handling
+       on the general path, and recheck page permissions on every byte. */
+    if(n==1 && !c->m->file_count && c->cur>=c->m->base && off<c->m->size &&
+       (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC))
+        v=c->m->bytes[(size_t)off];
+    else
+        v=load(c,c->cur,n,RYZ_EXEC);
     c->cur+=n;
     if(c->cur-c->ip>15) c->fault=1;
     return v;
@@ -42,7 +75,7 @@ static uint64_t fetch(Cpu *c,unsigned int n)
 static Operand regop(Cpu *c,unsigned int index,unsigned int size)
 {
     Operand o;
-    memset(&o,0,sizeof(o)); o.reg=(int)index;
+    o.high=o.rip=0;o.address=0; o.reg=(int)index;
     if(size==1 && !c->rex_present && index>=4 && index<8){ o.reg-=4; o.high=1; }
     return o;
 }
@@ -53,7 +86,7 @@ static Operand decode(Cpu *c,unsigned int *reg,unsigned int *group,unsigned int 
     *group=(b>>3)&7;
     *reg=*group+((c->rex&4)?8:0);
     if(mod==3) return regop(c,rm+((c->rex&1)?8:0),size);
-    memset(&o,0,sizeof(o)); o.reg=-1;
+    o.high=o.rip=0;o.address=0; o.reg=-1;
     if(rm==4){
         sib=(unsigned int)fetch(c,1); base=sib&7; index=(sib>>3)&7; scale=sib>>6;
         if(index!=4 || (c->rex&2)) o.address=c->r[index+((c->rex&2)?8:0)]<<scale;
@@ -196,12 +229,14 @@ static uint64_t scalar_arithmetic(unsigned int op,uint64_t a,uint64_t b)
 }
 static uint64_t resultflags(Cpu *c,uint64_t v,unsigned int size)
 {
-    unsigned int parity=0, i;
+    unsigned int parity;
     v&=mask(size);
     c->flags&=~(uint64_t)(CF|PF|AF|ZF|SF|OF);
     if(v==0) c->flags|=ZF;
     if((v>>(size*8-1))&1) c->flags|=SF;
-    for(i=0;i<8;i++) parity^=(unsigned int)((v>>i)&1);
+    /* XOR-fold the low byte, then look up odd parity for the nibble. */
+    parity=(unsigned int)v;
+    parity=(0x6996U>>((parity^(parity>>4))&15U))&1U;
     if(parity==0) c->flags|=PF;
     return v;
 }
@@ -286,16 +321,27 @@ static int divide(Cpu *c, uint64_t divisor, unsigned int size, int is_signed)
     else put(c,regop(c,2,size),size,r);
     return 1;
 }
-static int condition(Cpu *c,unsigned int n)
+static int condition(Cpu *c, unsigned int n)
 {
-    int cf=(c->flags&CF)!=0, z=(c->flags&ZF)!=0, s=(c->flags&SF)!=0;
-    int o=(c->flags&OF)!=0, p=(c->flags&PF)!=0;
-    switch(n&15){
-    case 0:return o; case 1:return !o; case 2:return cf; case 3:return !cf;
-    case 4:return z; case 5:return !z; case 6:return cf||z; case 7:return !cf&&!z;
-    case 8:return s; case 9:return !s; case 10:return p; case 11:return !p;
-    case 12:return s!=o; case 13:return s==o; case 14:return z||s!=o; default:return !z&&s==o;
+    unsigned int flags = (unsigned int)c->flags;
+    int value;
+
+    /* Paired conditions differ only by inversion. Read just the flags
+       required for the selected branch, SETcc or CMOVcc. */
+    switch((n & 15) >> 1){
+    case 0: value = (flags & OF) != 0; break;
+    case 1: value = (flags & CF) != 0; break;
+    case 2: value = (flags & ZF) != 0; break;
+    case 3: value = (flags & (CF | ZF)) != 0; break;
+    case 4: value = (flags & SF) != 0; break;
+    case 5: value = (flags & PF) != 0; break;
+    default:
+        value = ((flags & SF) != 0) != ((flags & OF) != 0);
+        if(n & 2)
+            value = value || (flags & ZF);
+        break;
     }
+    return value ^ (n & 1);
 }
 static void push(Cpu *c,uint64_t v){ store(c,c->r[4]-8,8,v); if(!c->fault)c->r[4]-=8; }
 static uint64_t pop(Cpu *c){ uint64_t v=load(c,c->r[4],8,RYZ_READ); if(!c->fault)c->r[4]+=8; return v; }
@@ -366,29 +412,44 @@ static void guest_cpuid(Cpu *c)
 static int step(Cpu *c)
 {
     unsigned int op, op2=0, n, reg=0, group=0, size, type, count;
-    uint64_t a,b,v=0,target=0,saved;
+    uint64_t a,b,v=0,target=0,saved,off,span;
     int jump=0, rv, locked=0, address32=0;
     Operand rm, rr;
     c->cur=c->ip; c->rex=c->rex_present=0; c->size=4;
     c->repeat=0;c->operand16=0; c->segment=0;
+    /* Reuse a checked executable span only while reading prefixes and
+       opcode. No guest writes or mapping changes occur in this loop. */
+    off=c->ip-c->m->base;
+    span=0;
+    if(!c->m->file_count && c->ip>=c->m->base && off<c->m->size &&
+       (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC)){
+        span=RYZ_PAGE-off%RYZ_PAGE;
+        if(span>15)span=15;
+        if(span>c->m->size-off)span=c->m->size-off;
+    }
     for(;;){
-        op=(unsigned int)fetch(c,1);
+        if(span){
+            op=c->m->bytes[(size_t)off++];
+            c->cur++;
+            span--;
+        }else
+            op=(unsigned int)fetch(c,1);
         if(c->fault)return RYZ_VM_MAP_ERROR;
         if(op>=0x40 && op<=0x4f){c->rex=op&15;c->rex_present=1;continue;}
-        if(op==0xf0 || op==0x67 || op==0x66 || op==0xf3 || op==0xf2 || op==0x2e || op==0x3e ||
-           op==0x26 || op==0x36 || op==0x64 || op==0x65){
-            c->rex=c->rex_present=0;
-            if(op==0xf0)locked=1;
-            if(op==0x67)address32=1;
-            if(op==0x66){c->size=2;c->operand16=1;}
-            if(op==0xf3 || op==0xf2)c->repeat=(int)op;
-            if(op==0x2e || op==0x3e || op==0x26 || op==0x36)c->segment=0;
-            if(op==0x64)c->segment=c->fsbase;
-            if(op==0x65)c->segment=c->gsbase;
-            continue;
+        switch(op){
+        case 0xf0: locked=1; break;
+        case 0x67: address32=1; break;
+        case 0x66: c->size=2; c->operand16=1; break;
+        case 0xf3: case 0xf2: c->repeat=(int)op; break;
+        case 0x2e: case 0x3e: case 0x26: case 0x36: c->segment=0; break;
+        case 0x64: c->segment=c->fsbase; break;
+        case 0x65: c->segment=c->gsbase; break;
+        default: goto opcode;
         }
-        break;
+        /* A legacy prefix supersedes any preceding REX prefix. */
+        c->rex=c->rex_present=0;
     }
+opcode:
     if(c->rex&8)c->size=8;
     if(c->fault) return RYZ_VM_MAP_ERROR;
     size=c->size;
@@ -398,14 +459,28 @@ static int step(Cpu *c)
     if(size==2 && ((op>=0x50 && op<=0x5f) || op==0x68 || op==0x6a ||
                    op==0xe8 || op==0xc3 || op==0xc9 || op==0x63))
         return RYZ_VM_OPCODE_UNSUPPORTED;
-    if(op==0xf8)c->flags&=~UINT64_C(1);
-    else if(op==0xf9)c->flags|=1;
-    else if(op==0xf5)c->flags^=1;
-    else if(op==0x9c)push(c,c->flags);
-    else if(op==0x9d){v=pop(c);if(!c->fault)c->flags=(v&UINT64_C(0x250dd5))|0x202;}
-    else if(op==0xfc)c->flags&=~UINT64_C(1024);
-    else if(op==0xfd)c->flags|=1024;
-    else if(op==0xaa || op==0xab || op==0xa4 || op==0xa5){
+    switch(op){
+    case 0xf8:
+        c->flags&=~UINT64_C(1);
+        break;
+    case 0xf9:
+        c->flags|=1;
+        break;
+    case 0xf5:
+        c->flags^=1;
+        break;
+    case 0x9c:
+        push(c,c->flags);
+        break;
+    case 0x9d: {v=pop(c);if(!c->fault)c->flags=(v&UINT64_C(0x250dd5))|0x202;}
+        break;
+    case 0xfc:
+        c->flags&=~UINT64_C(1024);
+        break;
+    case 0xfd:
+        c->flags|=1024;
+        break;
+    case 0xa4: case 0xa5: case 0xaa: case 0xab: {
         uint64_t iterations=c->repeat?c->r[1]:1, j, delta;
         if(op==0xaa || op==0xa4)size=1;
         if(iterations>cpu_limit(c)-c->result->executed_steps)
@@ -422,12 +497,23 @@ static int step(Cpu *c)
             c->extra_steps++;
         }
     }
-    else if(op>=0x50 && op<=0x57) push(c,c->r[op-0x50+((c->rex&1)?8:0)]);
-    else if(op>=0x58 && op<=0x5f){ v=pop(c); if(!c->fault)c->r[op-0x58+((c->rex&1)?8:0)]=v; }
-    else if(op==0x68 || op==0x6a){ v=fetch(c,op==0x68?4:1); v=op==0x68?(uint64_t)(int64_t)(int32_t)v:(uint64_t)(int64_t)(int8_t)v; push(c,v); }
-    else if(op>=0xb8 && op<=0xbf){ v=fetch(c,size); put(c,regop(c,op-0xb8+((c->rex&1)?8:0),size),size,v); }
-    else if(op>=0xb0 && op<=0xb7){ v=fetch(c,1); put(c,regop(c,op-0xb0+((c->rex&1)?8:0),1),1,v); }
-    else if(op==0x86 || op==0x87){
+        break;
+    case 0x50: case 0x51: case 0x52: case 0x53:
+    case 0x54: case 0x55: case 0x56: case 0x57:
+        push(c,c->r[op-0x50+((c->rex&1)?8:0)]);
+        break;
+    case 0x58: case 0x59: case 0x5a: case 0x5b:
+    case 0x5c: case 0x5d: case 0x5e: case 0x5f: { v=pop(c); if(!c->fault)c->r[op-0x58+((c->rex&1)?8:0)]=v; }
+        break;
+    case 0x68: case 0x6a: { v=fetch(c,op==0x68?4:1); v=op==0x68?(uint64_t)(int64_t)(int32_t)v:(uint64_t)(int64_t)(int8_t)v; push(c,v); }
+        break;
+    case 0xb8: case 0xb9: case 0xba: case 0xbb:
+    case 0xbc: case 0xbd: case 0xbe: case 0xbf: { v=fetch(c,size); put(c,regop(c,op-0xb8+((c->rex&1)?8:0),size),size,v); }
+        break;
+    case 0xb0: case 0xb1: case 0xb2: case 0xb3:
+    case 0xb4: case 0xb5: case 0xb6: case 0xb7: { v=fetch(c,1); put(c,regop(c,op-0xb0+((c->rex&1)?8:0),1),1,v); }
+        break;
+    case 0x86: case 0x87: {
         if(op==0x86)size=1;
         rm=decode(c,&reg,&group,size);rr=regop(c,reg,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
@@ -435,29 +521,47 @@ static int step(Cpu *c)
         a=get(c,rm,size);b=get(c,rr,size);
         if(!c->fault){put(c,rm,size,b);put(c,rr,size,a);}
     }
-    else if(op==0x88 || op==0x89 || op==0x8a || op==0x8b || op==0x8d){
+        break;
+    case 0x88: case 0x89: case 0x8a: case 0x8b:
+    case 0x8d: {
         if(op==0x88 || op==0x8a) size=1;
         rm=decode(c,&reg,&group,size); rr=regop(c,reg,size);
         if(locked && rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED;
         if(op==0x8d){ if(rm.reg>=0)return RYZ_VM_OPCODE_UNSUPPORTED; v=address(c,rm); put(c,rr,size,address32?(uint32_t)v:v); }
         else if(op==0x88 || op==0x89){ v=get(c,rr,size); if(!c->fault)put(c,rm,size,v); }
         else { v=get(c,rm,size); if(!c->fault)put(c,rr,size,v); }
-    }else if(op==0xc6 || op==0xc7){
+    }
+        break;
+    case 0xc6: case 0xc7: {
         if(op==0xc6)size=1;
         rm=decode(c,&reg,&group,size); if(group!=0)return RYZ_VM_OPCODE_UNSUPPORTED;
         v=fetch(c,size==8?4:size); if(size==8)v=(uint64_t)(int64_t)(int32_t)v;
         if(!c->fault)put(c,rm,size,v);
-    }else if(op==0x63){
+    }
+        break;
+    case 0x63: {
         rm=decode(c,&reg,&group,4); v=get(c,rm,4);
         if(!c->fault)put(c,regop(c,reg,size),size,(uint64_t)(int64_t)(int32_t)v);
-    }else if(op==0x69 || op==0x6b){
+    }
+        break;
+    case 0x69: case 0x6b: {
         rm=decode(c,&reg,&group,size);
         b=fetch(c,op==0x6b?1:(size==8?4:size));
         if(op==0x6b)b=(uint64_t)(int64_t)(int8_t)b;
         else if(size==8)b=(uint64_t)(int64_t)(int32_t)b;
         a=get(c,rm,size);
         if(!c->fault)put(c,regop(c,reg,size),size,multiply(c,a,b,size));
-    }else if((op<=0x3b && ((op&7)<=3)) || op==0x84 || op==0x85){
+    }
+        break;
+    case 0x00: case 0x01: case 0x02: case 0x03:
+    case 0x08: case 0x09: case 0x0a: case 0x0b:
+    case 0x10: case 0x11: case 0x12: case 0x13:
+    case 0x18: case 0x19: case 0x1a: case 0x1b:
+    case 0x20: case 0x21: case 0x22: case 0x23:
+    case 0x28: case 0x29: case 0x2a: case 0x2b:
+    case 0x30: case 0x31: case 0x32: case 0x33:
+    case 0x38: case 0x39: case 0x3a: case 0x3b:
+    case 0x84: case 0x85: {
         type=op==0x84 || op==0x85?8:op>>3;
         if((op&1)==0)size=1;
         rm=decode(c,&reg,&group,size); rr=regop(c,reg,size);
@@ -465,7 +569,9 @@ static int step(Cpu *c)
         if((op&2) && type!=8){ Operand tmp=rm; rm=rr; rr=tmp; }
         a=get(c,rm,size); b=get(c,rr,size);
         if(!c->fault){ v=arithmetic(c,type,a,b,size); if(type!=7 && type!=8)put(c,rm,size,v); }
-    }else if(op==0x80 || op==0x81 || op==0x83){
+    }
+        break;
+    case 0x80: case 0x81: case 0x83: {
         if(op==0x80)size=1;
         rm=decode(c,&reg,&group,size);
         if(locked && (rm.reg>=0 || group==7))return RYZ_VM_OPCODE_UNSUPPORTED;
@@ -474,14 +580,22 @@ static int step(Cpu *c)
         else if(size==8)b=(uint64_t)(int64_t)(int32_t)b;
         a=get(c,rm,size);
         if(!c->fault){ v=arithmetic(c,group,a,b,size); if(group!=7)put(c,rm,size,v); }
-    }else if(op==0x04 || op==0x05 || op==0x0c || op==0x0d || op==0x24 || op==0x25 ||
-             op==0x14 || op==0x15 || op==0x1c || op==0x1d || op==0x2c || op==0x2d || op==0x34 || op==0x35 || op==0x3c || op==0x3d || op==0xa8 || op==0xa9){
+    }
+        break;
+    case 0x04: case 0x05: case 0x0c: case 0x0d:
+    case 0x14: case 0x15: case 0x1c: case 0x1d:
+    case 0x24: case 0x25: case 0x2c: case 0x2d:
+    case 0x34: case 0x35: case 0x3c: case 0x3d:
+    case 0xa8: case 0xa9: {
         if((op&1)==0)size=1;
         type=(op==0xa8 || op==0xa9)?8:op>>3;
         b=fetch(c,size==8?4:size); if(size==8)b=(uint64_t)(int64_t)(int32_t)b;
         rr=regop(c,0,size); a=get(c,rr,size);
         if(!c->fault){ v=arithmetic(c,type,a,b,size); if(type!=7 && type!=8)put(c,rr,size,v); }
-    }else if(op==0xc0 || op==0xc1 || op==0xd0 || op==0xd1 || op==0xd2 || op==0xd3){
+    }
+        break;
+    case 0xc0: case 0xc1: case 0xd0: case 0xd1:
+    case 0xd2: case 0xd3: {
         if(op==0xc0 || op==0xd0 || op==0xd2)size=1;
         rm=decode(c,&reg,&group,size);
         if(group!=0 && group!=1 && group!=4 && group!=5 && group!=7)return RYZ_VM_OPCODE_UNSUPPORTED;
@@ -505,7 +619,9 @@ static int step(Cpu *c)
             if(count==1 && ((group==4 && (((v>>(n-1))&1)!=type)) || (group==5 && b)))c->flags|=OF;
             (void)saved; put(c,rm,size,v);
         }
-    }else if(op==0xfe || op==0xff){
+    }
+        break;
+    case 0xfe: case 0xff: {
         if(op==0xfe)size=1;
         rm=decode(c,&reg,&group,op==0xfe?1:8);
         if(locked && (group>1 || rm.reg>=0))return RYZ_VM_OPCODE_UNSUPPORTED;
@@ -514,7 +630,9 @@ static int step(Cpu *c)
         else if(group==2 || group==4){ if(size==2)return RYZ_VM_OPCODE_UNSUPPORTED; target=get(c,rm,8); if(group==2 && !c->fault)push(c,c->cur); jump=1; }
         else if(group==6){ if(size==2)return RYZ_VM_OPCODE_UNSUPPORTED; a=get(c,rm,8); if(!c->fault)push(c,a); }
         else return RYZ_VM_OPCODE_UNSUPPORTED;
-    }else if(op==0xf6 || op==0xf7){
+    }
+        break;
+    case 0xf6: case 0xf7: {
         if(op==0xf6)size=1;
         rm=decode(c,&reg,&group,size);
         if(group==0){ b=fetch(c,size==8?4:size); if(size==8)b=(uint64_t)(int64_t)(int32_t)b; a=get(c,rm,size); if(!c->fault)arithmetic(c,8,a,b,size); }
@@ -527,15 +645,28 @@ static int step(Cpu *c)
             if(!c->fault && !divide(c,a,size,group==7))return RYZ_VM_ARITHMETIC_ERROR;
         }
         else return RYZ_VM_OPCODE_UNSUPPORTED;
-    }else if(op==0xe8 || op==0xe9 || op==0xeb){
+    }
+        break;
+    case 0xe8: case 0xe9: case 0xeb: {
         v=fetch(c,op==0xeb?1:4); v=op==0xeb?(uint64_t)(int64_t)(int8_t)v:(uint64_t)(int64_t)(int32_t)v;
         target=c->cur+v; jump=1; if(op==0xe8 && !c->fault)push(c,c->cur);
-    }else if(op>=0x70 && op<=0x7f){ v=(uint64_t)(int64_t)(int8_t)fetch(c,1); target=c->cur+v; jump=condition(c,op); }
-    else if(op==0xc3){ target=pop(c); jump=1; }
-    else if(op==0xc9){ c->r[4]=c->r[5]; c->r[5]=pop(c); }
-    else if(op==0x98){ v=size==8?(uint64_t)(int64_t)(int32_t)c->r[0]:(size==4?(uint64_t)(int64_t)(int16_t)c->r[0]:(uint64_t)(int64_t)(int8_t)c->r[0]); put(c,regop(c,0,size),size,v); }
-    else if(op==0x99){ put(c,regop(c,2,size),size,(c->r[0]>>(size*8-1))&1?mask(size):0); }
-    else if(op>=0x90 && op<=0x97){
+    }
+        break;
+    case 0x70: case 0x71: case 0x72: case 0x73:
+    case 0x74: case 0x75: case 0x76: case 0x77:
+    case 0x78: case 0x79: case 0x7a: case 0x7b:
+    case 0x7c: case 0x7d: case 0x7e: case 0x7f: { v=(uint64_t)(int64_t)(int8_t)fetch(c,1); target=c->cur+v; jump=condition(c,op); }
+        break;
+    case 0xc3: { target=pop(c); jump=1; }
+        break;
+    case 0xc9: { c->r[4]=c->r[5]; c->r[5]=pop(c); }
+        break;
+    case 0x98: { v=size==8?(uint64_t)(int64_t)(int32_t)c->r[0]:(size==4?(uint64_t)(int64_t)(int16_t)c->r[0]:(uint64_t)(int64_t)(int8_t)c->r[0]); put(c,regop(c,0,size),size,v); }
+        break;
+    case 0x99: { put(c,regop(c,2,size),size,(c->r[0]>>(size*8-1))&1?mask(size):0); }
+        break;
+    case 0x90: case 0x91: case 0x92: case 0x93:
+    case 0x94: case 0x95: case 0x96: case 0x97: {
         reg=op-0x90+((c->rex&1)?8:0);
         if(reg){
             rr=regop(c,reg,size);
@@ -544,7 +675,8 @@ static int step(Cpu *c)
             put(c,rm,size,a);put(c,rr,size,b);
         }
     }
-    else if(op==0x0f){
+        break;
+    case 0x0f: {
         op2=(unsigned int)fetch(c,1);
         if(locked && op2!=0xc0 && op2!=0xc1 && op2!=0xb0 && op2!=0xb1)return RYZ_VM_OPCODE_UNSUPPORTED;
         if(op2==5){ if(c->fault)return RYZ_VM_MAP_ERROR; rv=guest_syscall(c); if(rv!=RYZ_VM_OK)return rv; }
@@ -779,7 +911,11 @@ static int step(Cpu *c)
         else if(op2>=0x40 && op2<=0x4f){ rm=decode(c,&reg,&group,size); v=get(c,rm,size); if(!c->fault){ if(condition(c,op2))put(c,regop(c,reg,size),size,v); else if(size==4)c->r[reg]&=mask(4); } }
         else if(op2==0x1f){ rm=decode(c,&reg,&group,size); (void)rm; if(group!=0)return RYZ_VM_OPCODE_UNSUPPORTED; }
         else return RYZ_VM_OPCODE_UNSUPPORTED;
-    }else return RYZ_VM_OPCODE_UNSUPPORTED;
+    }
+        break;
+    default:
+        return RYZ_VM_OPCODE_UNSUPPORTED;
+    }
     if(c->fault) return RYZ_VM_MAP_ERROR;
     c->ip=jump?target:c->cur;
     return RYZ_VM_OK;
@@ -792,10 +928,12 @@ int ryz_cpu_tick(RyzCpu *c)
 {
     int rv;
     if(c->result->executed_steps>=cpu_limit(c))return RYZ_VM_STEP_LIMIT;
-    ryz_memory_commit(c->m,1);c->m->bus_valid=0;
+    if(c->m->file_dirty)ryz_memory_commit(c->m,1);
+    c->m->bus_valid=0;
     c->result->last_rip=c->ip;c->result->executed_steps++;c->extra_steps=0;
     rv=step(c);if(rv==RYZ_CPU_MOVED)return rv;
-    ryz_memory_commit(c->m,1);
+    if(c->m->file_dirty)ryz_memory_commit(c->m,1);
+
     c->result->executed_steps+=c->extra_steps;return rv;
 }
 int ryz_cpu_run(RyzLinuxProcess *p,RyzLinuxMemory *m,uint64_t entry,uint64_t stack,RyzVmResult *result)

@@ -17,7 +17,7 @@ from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED
 from compact_c2_macos_fixture import fixture as mutation_fixture
 from compact_c3_remote import RESOURCE, SECONDARY_RESOURCE, mount_commands, payload, recovery_commands, route_fixture, transport_evidence
 from compact_macos_m8_jq import TARGETS, expected_cases, source_head, verified_image
-from compact_windows_w6_native import bootstrap_provenance, extract_kernel, session
+from compact_windows_w6_native import bootstrap_provenance, extract_kernel, session, summarize_warm
 
 
 GUEST_INPUT = f"/tmp/c2m/{INPUT_NAME}"
@@ -265,7 +265,23 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 commands.append(f'sha1sum -2 256 {GUEST_INPUT} {CANARY_PATH}')
             if sqlite:
                 commands.append('echo sync >> /srv/hjfs.cmd; sleep 3')
-                run = session(image, commands, output, 'fresh', 180, markers)
+                samples = output / 'fresh-samples.jsonl'
+                if samples.exists():
+                    raise ValueError('archive previous SQLite samples before running')
+                labels = {}
+                profiles = ('query', 'transactions')
+                for iteration in range(31):
+                    for case in ('control', *profiles):
+                        stage = len(commands)
+                        labels[stage] = ('warmup-' if iteration == 0 else '') + case
+                        markers[stage] = f'Q9_SQL_OK_{stage}'
+                        command = 'echo ok >/dev/null'
+                        if case != 'control':
+                            command = (f'rc /tmp/x86_64-{case}.rc >/tmp/q9.out >[2]/tmp/q9.err && '
+                                       f'cmp /tmp/q9.out /tmp/m8-x86_64-{case}.out && ! test -s /tmp/q9.err')
+                        commands.append(f'{command} && echo {markers[stage]}')
+                run = session(image, commands, output, 'fresh', 180, markers, trial_labels=labels)
+                summarize_warm(samples, labels, profiles)
                 reboot_commands = [setup, f'sha1sum -2 256 {program}']
                 required = {}
                 for arch, (name, _) in binaries.items():

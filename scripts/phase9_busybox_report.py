@@ -48,6 +48,9 @@ def main(image):
         expected = (Path(work) / 'report').read_bytes()
         reference_files = {name: digest((Path(work) / name).read_bytes())
                            for name in ('first', 'second', 'report')}
+        from q9_reference import measure
+        native = measure('busybox-read', [binary, 'cat', 'report'], expected, cwd=work)
+        (out/'q9-busybox-native.json').write_text(json.dumps(native))
         missing = subprocess.run([binary, 'cat', 'absent'], cwd=work,
                                  capture_output=True, timeout=15)
         if missing.returncode != 1 or missing.stdout or not missing.stderr:
@@ -95,7 +98,20 @@ def main(image):
     ):
         required[len(commands)] = marker
         commands.append(f'{command} && echo {marker}')
-    after = session(image, commands, out, 'busybox-report-read', 150, required=required)
+    # Reuse the verified post-reboot report and the same running guest.
+    labels = {}
+    read = '$runner -j -R $state/snapshot $state/busybox cat /tmp/report >/tmp/q9-read && cmp /tmp/report-read /tmp/q9-read'
+    for index in range(31):
+        for profile, command in [('control', 'echo ok >/dev/null'), ('busybox-read', read)]:
+            stage = len(commands)
+            marker = f'Q9_OK_{stage}'
+            labels[stage] = ('warmup-' if index == 0 else '') + profile
+            required[stage] = marker
+            commands.append(f'{command} && echo {marker}')
+    samples = out / 'busybox-report-read-samples.jsonl'
+    if samples.exists():
+        raise RuntimeError('retain previous samples and use a clean evidence directory')
+    after = session(image, commands, out, 'busybox-report-read', 150, required=required, trial_labels=labels)
     check_hash(after, STATE+'/busybox', DIGEST)
     check_hash(after, STATE+'/snapshot', snapshots[0].decode())
     check_hash(after, '/tmp/report-read', digest(expected))
@@ -107,6 +123,24 @@ def main(image):
                    snapshot_sha256=snapshots[0].decode(), reboot_verified=True)
     (out/'busybox-report.json').write_text(json.dumps(receipt, indent=2)+'\n')
     print(json.dumps(receipt))
+    summarize(samples, labels)
+
+
+def summarize(samples, labels):
+    import statistics
+    rows = [json.loads(line) for line in samples.read_text().splitlines()]
+    if [(r['stage'], r['profile']) for r in rows] != list(labels.items()) or not all(r['passed'] for r in rows):
+        raise ValueError('invalid Q9 trial receipts')
+    for profile in ('control', 'busybox-read'):
+        trials = [r for r in rows if r['profile'] == profile]
+        times = sorted(r['elapsed_ns'] for r in trials)
+        if len(times) != 30 or times[0] <= 0:
+            raise ValueError('incomplete warm trials')
+        peak_cpu = max(r['cpu_seconds'] for r in trials)
+        print(json.dumps(dict(profile=profile, count=len(times), median_ns=statistics.median(times),
+                              p95_ns=times[28], range_ns=times[-1]-times[0], max_cpu_s=peak_cpu)))
+        if profile == 'busybox-read' and (times[28] > 5_000_000_000 or peak_cpu > 8):
+            raise ValueError('Q9 BusyBox read budget exceeded')
 
 
 if __name__ == '__main__':

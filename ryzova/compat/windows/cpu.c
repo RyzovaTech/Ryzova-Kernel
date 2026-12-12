@@ -14,17 +14,21 @@ typedef struct Decode { CwMachine *m; uint64_t start,cur; unsigned int rex,prefi
 typedef struct Operand { int reg,high,rip;uint64_t at; } Operand;
 static uint64_t mask(unsigned int n) { return n==8?UINT64_MAX:(UINT64_C(1)<<(8*n))-1; }
 static uint64_t guest_read(Decode *d,uint64_t at,unsigned int n,unsigned int rights) {
-    unsigned char b[8];unsigned int i;uint64_t v=0;
+    const unsigned char *b;unsigned int i;uint64_t v=0;
     if(d->error)return 0;
-    if(cw_read(d->m,at,b,n,rights)){d->error=CW_MEMORY;return 0;}
+    /* Resolve the full span once. Never retain a pointer across accesses. */
+    b=(rights==CW_R || rights==CW_X)?cw_memory(d->m,at,n,rights):NULL;
+    if(!b){d->error=CW_MEMORY;return 0;}
+    if(n==1)return b[0];
     for(i=0;i<n;i++)v|=(uint64_t)b[i]<<(8*i);
     return v;
 }
 static void writen(Decode *d,uint64_t at,unsigned int n,uint64_t v) {
-    unsigned char b[8];unsigned int i;
+    unsigned char *b;unsigned int i;
     if(d->error)return;
+    b=cw_memory(d->m,at,n,CW_W);
+    if(!b){d->error=CW_MEMORY;return;}
     for(i=0;i<n;i++)b[i]=(unsigned char)(v>>(8*i));
-    if(cw_write(d->m,at,b,n))d->error=CW_MEMORY;
 }
 static uint64_t fetch(Decode *d,unsigned int n) {
     uint64_t v;
@@ -32,13 +36,13 @@ static uint64_t fetch(Decode *d,unsigned int n) {
     v=guest_read(d,d->cur,n,CW_X);d->cur+=n;return v;
 }
 static Operand regop(Decode *d,unsigned int reg,unsigned int n) {
-    Operand o;memset(&o,0,sizeof(o));o.reg=(int)reg;
+    Operand o;o.high=o.rip=0;o.at=0;o.reg=(int)reg;
     if(n==1 && !d->rex && reg>=4 && reg<8){o.reg-=4;o.high=1;}
     return o;
 }
 static Operand operand(Decode *d,unsigned int *reg,unsigned int *group,unsigned int n) {
     unsigned int b=(unsigned int)fetch(d,1),mod=b>>6,rm=b&7,sib,base,index;
-    Operand o;memset(&o,0,sizeof(o));o.reg=-1;
+    Operand o;o.high=o.rip=0;o.at=0;o.reg=-1;
     *group=(b>>3)&7;*reg=*group+((d->rex&4)?8:0);
     if(mod==3)return regop(d,rm+((d->rex&1)?8:0),n);
     if(rm==4) {
@@ -73,8 +77,10 @@ static void put(Decode *d,Operand o,unsigned int n,uint64_t v) {
     else d->m->r[o.reg]=(d->m->r[o.reg]&~(bits<<shift))|((v&bits)<<shift);
 }
 static void result_flags(Decode *d,uint64_t v,unsigned int n) {
-    unsigned int i,parity=0;uint64_t sign=UINT64_C(1)<<(8*n-1);
-    v&=mask(n);for(i=0;i<8;i++)parity^=(unsigned int)((v>>i)&1);
+    unsigned int parity;uint64_t sign=UINT64_C(1)<<(8*n-1);
+    v&=mask(n);/* XOR-fold the low byte, then look up odd parity for the nibble. */
+    parity=(unsigned int)v;
+    parity=(0x6996U>>((parity^(parity>>4))&15U))&1U;
     d->m->flags&=~(uint64_t)(ZF|SF|PF);
     d->m->flags|=(!v?ZF:0)|((v&sign)?SF:0)|(!parity?PF:0);
 }
@@ -402,7 +408,7 @@ static int packed_integer(Decode *d,unsigned int op,unsigned int reg,Operand o) 
 static int tick(CwMachine *m,int windows_bootstrap) {
     Decode d;Operand o,q;unsigned int op,n,reg=0,group=0,prefixes=0;
     uint64_t a,b,v,target=0;int jump=0;
-    memset(&d,0,sizeof(d));d.m=m;d.start=d.cur=m->ip;
+    d.rex=d.prefix=d.gs=d.addr32=d.locked=0;d.error=0;d.m=m;d.start=d.cur=m->ip;
     op=(unsigned int)fetch(&d,1);
     while((op>=0x40 && op<=0x4f) || op==0x66 || op==0xf2 || op==0xf3 || op==0x65 || op==0x67 || op==0x2e || op==0xf0) {
         if(++prefixes>14){d.error=CW_OPCODE;break;}

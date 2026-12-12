@@ -170,6 +170,12 @@ def reference(arch, out):
         results[case] = dict(argv=argv, exit_code=run.returncode, stdout_hex=run.stdout.hex(),
                              stderr_hex=run.stderr.hex())
     check_cases(results)
+    if arch == 'x86_64':
+        from q9_reference import measure
+        for name in ('query', 'transactions'):
+            timings = measure('sqlite-' + name, [binary, *CASES[name]],
+                              bytes.fromhex(results[name]['stdout_hex']), cwd=out, env={'LC_ALL': 'C'})
+            save_json(out/f'q9-{name}.json', timings)
     tool_hashes = {}
     for label, cmd in (('load-commands', ['otool', '-l']), ('imports', ['nm', '-m', '-u'])):
         output = subprocess.check_output([*cmd, binary], timeout=15)

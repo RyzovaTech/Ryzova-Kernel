@@ -1,0 +1,8 @@
+# Q9 initial engineering budgets
+
+Freeze this revision with the candidate manifest before measurement. Use the existing pc TCG qemu64 guest, two vCPUs, 2048 MiB, virtio SCSI and qcow2. Record host load, versions and hashes per Q0. These provisional engineering limits target usable interactive waits and bounded growth. Keep every failure and investigate misses.
+
+* Five separate QEMU processes with fresh overlays on the same stopped image. Host cache is uncontrolled. Each launch to first logged-in term% must take at most 120 seconds. Verify a standalone command receipt on every boot.
+* For each pinned jq, BusyBox report and in-memory SQLite profile run at least 30 warm trials. Require correct exits and byte comparisons every time. Budget nearest-rank p95 of 5 seconds per invocation including serial transport and 8 host QEMU CPU seconds per invocation. Retain transport-only control measurements separately.
+* Sample host RSS at 100 ms and guest memory and CPU at one-second intervals. Peak QEMU RSS limit is 3072 MiB. After warm-up, investigate any sustained positive growth. Fail if final idle guest used memory exceeds initial warmed idle usage by 32 MiB or any process or descriptor leaks persist. Budget 512 MiB allocated growth per warm workload excluding declared outputs. Record logical sizes and I/O counters separately.
+* Publish raw samples, median, nearest-rank p95, range, probe overhead and missing counters. Compare identical inputs and output semantics on named native hosts. Missing evidence leaves qualification open. Changes require a new prospective budget revision retaining all earlier results.

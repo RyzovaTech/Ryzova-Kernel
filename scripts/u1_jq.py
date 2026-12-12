@@ -22,7 +22,7 @@ from compact_macos_m8_jq import TARGETS
 from compact_windows_w7_jq import EXTRA_INPUTS, SHA as PE_SHA
 from compact_windows_w7_native import jq_case, JQ_ARGS
 from compact_windows_w7_trace import import_names
-from compact_windows_w6_native import session
+from compact_windows_w6_native import session, summarize_warm
 
 IMAGES = {'linux': ('jq-linux-amd64', ELF_SHA),
           'windows': ('jq-windows-amd64.exe', PE_SHA),
@@ -46,6 +46,7 @@ def main(image):
                'case windows', f"ryz run -stdio {windows['args']} /tmp/u1-windows",
                'case macos', f'ryz app drive macintosh --read-file input.json {ROOT}/input.json /tmp/u1-macos -c $q input.json',
                '}', '}']
+    jq_setup = script.copy()
     with tempfile.TemporaryDirectory() as temp:
         files = Path(temp)
         (files / 'ext-sum').write_bytes(Path('tests/fixtures/ext-sum').read_bytes())
@@ -248,8 +249,82 @@ def main(image):
             script.extend(lifecycle_commands(files, url))
             (files / 'exercise.rc').write_text('\n'.join(script) + '\n')
             commands.append(f'hget {url}/exercise.rc >/tmp/u1.rc && rc /tmp/u1.rc')
+            (files / 'q9-expected').write_bytes(QUERY_STDOUT)
+            (files / 'q9-jq.rc').write_text('\n'.join(jq_setup + [
+                'ryz env $1 || exit env',
+                'u1jq >/tmp/q9-jq.out >[2]/tmp/q9-jq.err || exit jq',
+                "if(~ $1 linux){grep -s '^COMPACT_LINUX_RESULT status=0 exited=1 exit=0 ' /tmp/q9-jq.err || exit status}",
+                'cmp /tmp/q9-jq.out /tmp/q9-expected || exit mismatch',
+                'cmp input.json /tmp/q9-valid || exit mutation',
+            ]) + '\n')
+            # Untimed by the qualification suite. Isolate shell setup and image read
+            # costs in the same guest, without subtracting them from measured trials.
+            (files / 'q9-setup.rc').write_text('\n'.join(jq_setup + ['ryz env $1 || exit env']) + '\n')
+            # Sample a separate Linux invocation after every timed workload.
+            # Use the same read-only grant and instruction limit as ryz app drive.
+            (files / 'q9-profile.rc').write_text('\n'.join([
+                f'cd {ROOT} || exit workspace',
+                f"q='{QUERY_ARGS[1]}'",
+                'echo Q9_PROFILE_BEGIN',
+                f"/amd64/bin/compact-linux --drive -r -b 16777216 -M 'r:/home/share={ROOT}' "
+                '/tmp/u1-linux -c $q /home/share/input.json >/tmp/q9-prof.out >[2]/tmp/q9-prof.err &',
+                'worker=$apid',
+                'sleep 1',
+                'if(echo profile >/proc/$worker/ctl){',
+                '    sleep 2',
+                '    tprof $worker || echo Q9_TPROF_UNAVAILABLE',
+                '}',
+                'wait $worker',
+                "grep -s '^COMPACT_LINUX_RESULT status=0 exited=1 exit=0 ' /tmp/q9-prof.err || exit status",
+                'cmp /tmp/q9-prof.out /tmp/q9-expected || exit mismatch',
+                'cmp input.json /tmp/q9-valid || exit mutation',
+                'echo Q9_PROFILE_END',
+            ]) + '\n')
+            labels = {}
+            required = {2: 'U1_LOADERS_READY', len(commands): 'Q9_JQ_READY'}
+            commands.append(f'hget {url}/q9-jq.rc >/tmp/q9-jq.rc && hget {url}/q9-expected >/tmp/q9-expected && '
+                            f'hget {url}/valid >/tmp/q9-valid && cp /tmp/q9-valid {ROOT}/input.json && echo Q9_JQ_READY')
+            required[len(commands)] = 'Q9_SETUP_READY'
+            commands.append(f'hget {url}/q9-setup.rc >/tmp/q9-setup.rc && echo Q9_SETUP_READY')
+            samples = out / 'u1-jq-samples.jsonl'
+            if samples.exists():
+                raise ValueError('archive previous Q9 samples before running')
+            # Collect diagnostics before warm-up so a slow guest cannot hide them.
+            # They are never included in or subtracted from the 30 timed trials.
+            for target in IMAGES:
+                for kind, probe in [('setup', f'rc /tmp/q9-setup.rc {target}'),
+                                    ('read', f'cat /tmp/u1-{target} >/dev/null'),
+                                    ('guest-time', f'time rc /tmp/q9-jq.rc {target} >/tmp/q9-time.out >[2]/tmp/q9-time.err && cat /tmp/q9-time.out /tmp/q9-time.err')]:
+                    stage = len(commands)
+                    labels[stage] = f'diagnostic-{target}-{kind}'
+                    required[stage] = f'Q9_PROBE_OK_{stage}'
+                    commands.append(f'{probe} && echo {required[stage]}')
+            for iteration in range(31):
+                for profile in ('control', *IMAGES):
+                    stage = len(commands)
+                    labels[stage] = ('warmup-' if iteration == 0 else '') + profile
+                    required[stage] = f'Q9_JQ_OK_{stage}'
+                    command = 'echo ok >/dev/null' if profile == 'control' else f'rc /tmp/q9-jq.rc {profile}'
+                    commands.append(f'{command} && echo {required[stage]}')
+            stage = len(commands)
+            labels[stage] = 'diagnostic-linux-tprof'
+            required[stage] = 'Q9_PROFILE_END'
+            commands.append(f'hget {url}/q9-profile.rc >/tmp/q9-profile.rc && rc /tmp/q9-profile.rc')
             try:
-                log = session(image, commands, out, 'u1-jq', 360, required={2: 'U1_LOADERS_READY'})
+                log = session(image, commands, out, 'u1-jq', 360, required=required, trial_labels=labels)
+                profile = log.replace(b'\r', b'').split(b'\nQ9_PROFILE_BEGIN\n')[-1].split(b'\nQ9_PROFILE_END')[0]
+                if b'Q9_PROFILE_BEGIN' in log and len(profile) < 65536:
+                    (out / 'q9-linux-tprof.txt').write_bytes(profile)
+                    print(profile.decode(errors='replace'), flush=True)
+                # Preserve the benchmark verdict while validating the same guest transcript.
+                budget_failure = None
+                try:
+                    summarize_warm(samples, labels, IMAGES)
+                except ValueError as error:
+                    if not str(error).startswith("Q9 budget exceeded "):
+                        raise
+                    budget_failure = error
+                    print(error, flush=True)
             finally:
                 server.shutdown()
     for marker in ['Q5_SDK_MACHINE_OK', 'S7_DENIED', 'S9_DIAGNOSTICS_OK', *(f'S8_CASE_{i}' for i in range(1, 8))]:
@@ -331,7 +406,11 @@ def main(image):
     (bundle / 'portable.json').write_text(json.dumps(observations, indent=2))
     print('U2 guest observations:', observations)
     (bundle / 'guest.json').write_text(json.dumps(report, indent=2))
+    (bundle / 'q9_reference.py').write_bytes(Path('scripts/q9_reference.py').read_bytes())
     (bundle / 'reference.py').write_bytes(Path('scripts/u1_jq_reference.py').read_bytes())
+
+    if budget_failure is not None:
+        raise budget_failure
 
 
 if __name__ == '__main__':

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compare an OS-native jq run to the receipt from the common guest session."""
+from q9_reference import measure
 import hashlib
 import json
 import subprocess
@@ -26,6 +27,9 @@ for name, expected in record['cases'].items():
         data = getattr(result, stream)
         assert hashlib.sha256(data).hexdigest() == expected[stream], (name, stream, data)
     print(target, name, result.returncode)
+    if name == 'valid':
+        timing = measure('jq-' + target, [*cmd, '-c', '{count: (.items | length), sum: (.items | add)}',
+                                          'input.json'], result.stdout)
 
 # Compare the same exported portable executable against its guest observation.
 portable = json.loads(Path('portable.json').read_text())[target]
@@ -40,5 +44,5 @@ if set(record['cases']) != {'valid', 'invalid'}:
 Path('qualified.json').write_text(json.dumps({
     'schema': 'ryzova-c8/v1', 'target': target,
     'portable_case': 'terminal-cli/v1', 'portable': portable,
-    'upstream_version': 'jq-1.8.1', 'jq': record,
+    'upstream_version': 'jq-1.8.1', 'jq': record, 'q9_native': timing,
 }, indent=2))

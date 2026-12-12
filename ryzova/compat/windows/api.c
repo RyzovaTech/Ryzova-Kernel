@@ -115,7 +115,8 @@ int cw_attach_services(CwMachine *m,CwServices *s,const CwLaunch *launch,unsigne
 unsigned char *cw_service_memory(CwMachine *m,uint64_t at,size_t n,unsigned int rights) {
     static unsigned char c_locale[2]={'C',0};
     CwServices *s=m->services;uint64_t off;size_t first,last,i;
-    if(!s || s->bound_machine!=m || !n)return NULL;
+    /* No service region permits instruction fetch. */
+    if(rights==CW_X || !s || s->bound_machine!=m || !n)return NULL;
     if(at>=s->command_base && span(sizeof(s->command_bytes),at-s->command_base,n))
         return rights==CW_R?s->command_bytes+(size_t)(at-s->command_base):NULL;
     if(at>=s->command_base+4096 && span(4,at-s->command_base-4096,n))
