@@ -436,20 +436,20 @@ static int step(Cpu *c)
             op=(unsigned int)fetch(c,1);
         if(c->fault)return RYZ_VM_MAP_ERROR;
         if(op>=0x40 && op<=0x4f){c->rex=op&15;c->rex_present=1;continue;}
-        if(op==0xf0 || op==0x67 || op==0x66 || op==0xf3 || op==0xf2 || op==0x2e || op==0x3e ||
-           op==0x26 || op==0x36 || op==0x64 || op==0x65){
-            c->rex=c->rex_present=0;
-            if(op==0xf0)locked=1;
-            if(op==0x67)address32=1;
-            if(op==0x66){c->size=2;c->operand16=1;}
-            if(op==0xf3 || op==0xf2)c->repeat=(int)op;
-            if(op==0x2e || op==0x3e || op==0x26 || op==0x36)c->segment=0;
-            if(op==0x64)c->segment=c->fsbase;
-            if(op==0x65)c->segment=c->gsbase;
-            continue;
+        switch(op){
+        case 0xf0: locked=1; break;
+        case 0x67: address32=1; break;
+        case 0x66: c->size=2; c->operand16=1; break;
+        case 0xf3: case 0xf2: c->repeat=(int)op; break;
+        case 0x2e: case 0x3e: case 0x26: case 0x36: c->segment=0; break;
+        case 0x64: c->segment=c->fsbase; break;
+        case 0x65: c->segment=c->gsbase; break;
+        default: goto opcode;
         }
-        break;
+        /* A legacy prefix supersedes any preceding REX prefix. */
+        c->rex=c->rex_present=0;
     }
+opcode:
     if(c->rex&8)c->size=8;
     if(c->fault) return RYZ_VM_MAP_ERROR;
     size=c->size;
