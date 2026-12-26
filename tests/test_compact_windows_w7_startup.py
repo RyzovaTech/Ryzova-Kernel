@@ -73,13 +73,15 @@ class WindowsW7StartupTests(unittest.TestCase):
             policy.api_mask_high[word] |= 0x80000000
             self.assertEqual(self.lib.cw_attach_services(C.byref(m), C.byref(services), C.byref(policy), heap, len(heap)), 10)
             self.assertFalse(m.services)
-        # W12 straddles words 3 and 4. All other high bits stay reserved.
+        # W14 appends six APIs in word 4. Higher bits stay reserved.
         extensions = (b'ReadConsoleW', b'WriteConsoleW', b'SetConsoleMode',
                       b'GetConsoleCP', b'GetConsoleOutputCP', b'abort', b'_open', b'_close',
-                      b'_fdopen', b'_fstat64', b'_stat64', b'_read')
-        self.assertEqual([self.lib.cw_api_id(name) for name in extensions], list(range(121, 133)))
+                      b'_fdopen', b'_fstat64', b'_stat64', b'_read', b'LoadLibraryA',
+                      b'LoadLibraryW', b'LoadLibraryExA', b'LoadLibraryExW', b'FreeLibrary',
+                      b'GetModuleHandleW')
+        self.assertEqual([self.lib.cw_api_id(name) for name in extensions], list(range(121, 139)))
         self.assertEqual([self.lib.cw_api_word_mask(i) for i in (*range(9), 0xffffffff)],
-                         [0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x1f, 0, 0, 0, 0, 0])
+                         [0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0x7ff, 0, 0, 0, 0, 0])
 
     def test_forged_high_thunk_does_not_bypass_declared_imports(self):
         ctx = self.context();_, m, services, arena, heap = ctx

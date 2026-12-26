@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 </$objtype/mkfile
 TARG=compact-windows
-OFILES=loader.$O cpu.$O api.$O crt.$O sync_objects.$O files.$O files_native.$O sync_protocol.$O native_runner.$O
-HFILES=win_gui.h /sys/include/ryzw11.h portable.h runtime.h api.h files.h files_native.h sync_protocol.h
+OFILES=loader.$O cpu.$O api.$O crt.$O sync_objects.$O files.$O files_native.$O sync_protocol.$O scale.$O native_runner.$O
+HFILES=scale_foundations.h scale_cli.h win_gui.h /sys/include/ryzw11.h portable.h runtime.h api.h files.h files_native.h sync_protocol.h
 HFILES=$HFILES demand.h /sys/include/ryzmem.h /sys/include/ryzpager.h /sys/include/ryzswap.h /sys/include/ryzexec.h /sys/include/ryzdemand.h /sys/include/ryzlink.h
 BIN=/$objtype/bin
 CFLAGS=$CFLAGS -DCW_PLAN9

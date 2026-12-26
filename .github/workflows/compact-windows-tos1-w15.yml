@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Compact Windows TOS1-W15 startup DLL imports
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/compact-windows-tos1-w15.yml'
+      - 'ryzova/compat/windows/**'
+      - 'scripts/compact_windows_w2.py'
+      - 'scripts/compact_windows_w3.py'
+      - 'scripts/compact_windows_w14_dll.py'
+      - 'tests/fixtures/windows_w14_tos1_calc.*'
+      - 'scripts/compact_windows_w15_link.py'
+      - 'tests/fixtures/windows_w15_tos1_*'
+      - 'tests/test_compact_windows_w15_tos1_link.py'
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      # Other tracked paths include DOS device names. Scope the Git setting
+      # to this sparse checkout on the ephemeral Windows runner.
+      - uses: actions/checkout@v4
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.protectNTFS
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/compact_windows_w2.py
+            /scripts/compact_windows_w3.py
+            /scripts/compact_windows_w14_dll.py
+            /scripts/compact_windows_w15_link.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Execute the generated EXE and both DLLs on Windows x64
+        shell: bash
+        run: |
+          python scripts/compact_windows_w15_link.py > reference.json
+          cat reference.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tos1-w15-windows
+          path: reference.json
+          if-no-files-found: error
+
+  interpreter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    needs: reference
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tos1-w15-windows
+
+      - name: Match all three Windows images, output and revision
+        run: |
+          PYTHONPATH=scripts python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from compact_windows_w15_link import OUTPUT, hashes
+          receipt = json.loads(Path('reference.json').read_text())
+          if (receipt['source'] != os.environ['GITHUB_SHA'] or receipt['sha256'] != hashes()
+                  or receipt['exit_code'] or receipt['stdout'].encode() != OUTPUT):
+              raise ValueError('Windows reference mismatch')
+          PY
+      - name: Exercise positive and negative loader cases with ASan and UBSan
+        run: |
+          cat > "$RUNNER_TEMP/checked-cc" <<'SH'
+          #!/bin/sh
+          exec cc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/checked-cc"
+          CC="$RUNNER_TEMP/checked-cc" ASAN_OPTIONS=detect_leaks=1 python3 -B -m unittest discover -s tests -p test_compact_windows_w15_tos1_link.py -v
+      - name: Install guest build tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends qemu-system-x86 qemu-utils mtools
+      - uses: actions/cache/restore@v4
+        with:
+          path: 9front.qcow2.gz
+          key: ryzova-9front-11952-amd64-qcow2-gz-3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c
+      - name: Build and reboot pc64, verify linked calls and strict admission
+        run: |
+          if ! test -f 9front.qcow2.gz; then
+            curl -fsSL --retry 3 --max-time 600 https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o 9front.qcow2.gz
+          fi
+          echo '3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c  9front.qcow2.gz' | sha256sum -c -
+          gzip -dc 9front.qcow2.gz > 9front.qcow2
+          python3 -B tests/fixtures/windows_w15_tos1_guest.py 9front.qcow2.gz 9front.qcow2 "$RUNNER_TEMP/w15"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tos1-w15-serial
+          path: ${{ runner.temp }}/w15/*.log
+          if-no-files-found: warn

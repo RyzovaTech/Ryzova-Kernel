@@ -131,7 +131,7 @@ class InputFiles(unittest.TestCase):
             masks[word] ^= 1 << bit
             cmd = self.command(files=[('a.txt', self.work/'absent')], masks=masks)
             self.assertEqual(self.result(cmd), (1, b'Windows admission: api-policy\n'))
-        self.assertEqual(self.result(self.command(masks=(*MASKS[:4], 63))), (64, b''))
+        self.assertEqual(self.result(self.command(masks=(*MASKS[:4], 0x81f))), (64, b''))
 
     def test_wrong_import_contract(self):
         imports = dict(IMPORTS)

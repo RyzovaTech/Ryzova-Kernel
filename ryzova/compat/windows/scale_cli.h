@@ -1,0 +1,615 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Single-process AMD64 terminal services. Guest handles and pointer values
+ * never designate a host address, path, library or process. */
+#define CliBase UINT64_C(0x700000000000)
+#define CliHeap UINT64_C(0x710000000000)
+enum { CliLimit=4*1024*1024,CliBlocks=8192,CliOutput=128*1024,CliHeapID=0x31000,CliKernel=0x34000 };
+typedef struct CliBlock CliBlock;
+struct CliBlock {
+    unsigned char *data;
+    unsigned length;
+};
+struct Cli {
+    CliBlock blocks[CliBlocks];
+    unsigned committed,peak,random_bytes,received,cost;
+    uint16_t available[CliBlocks];
+    unsigned unused;
+    unsigned char output[2][CliOutput];
+    int input;
+    ryz_w16_env_t fibers;
+    struct {uint64_t at;unsigned depth;} locks[128];
+    uint16_t command[CW_COMMAND_UNITS],module[260];
+    unsigned char narrow[CW_COMMAND_UNITS*3],environment[4];
+    uint64_t index,protected_page,filter,handler;
+    unsigned char tls[SPage];
+    unsigned char src[8192],dst[16384];
+};
+
+static int
+cli_metadata(Scale *s,uint32_t *dir,uint32_t *size)
+{
+    unsigned i;
+    unsigned char b[40];
+    uint64_t base=s->pe.image_base,start,end,list,off;
+    CwPlan *p=&s->machine.plan;
+    if(s->pe.image_base>CliBase-s->pe.size_of_image)return CW_MAPPING;
+    for(i=0;i<16;i++){
+        if(!size[i])continue;
+        switch(i){
+        case 1:case 12:break;
+        case 4:{
+            unsigned j;
+            for(j=0;j<s->pe.section_count;j++)
+                if(s->sec[j].raw_size && s->sec[j].raw_offset+s->sec[j].raw_size>dir[i])return CW_HEADER;
+            if((uint64_t)dir[i]+size[i]!=s->pe.file_size || (dir[i]&7) || size[i]<8 ||
+               pread_exact(s->fd,s->pe.file_size,dir[i],b,8,&s->pe.metadata_bytes_read) ||
+               rd_u32(b)<8 || ((rd_u32(b)+7ULL)&~7ULL)!=size[i] ||
+               rd_u16(b+4)!=0x200 || rd_u16(b+6)!=2)return CW_HEADER;
+            break;
+        }
+        case 2:case 3:case 5:case 6:case 9:case 10:
+            if(!section(s,dir[i],size[i],0x40000000U) ||
+               rva_to_offset(s->sec,s->pe.section_count,s->pe.size_of_headers,dir[i],size[i],&off))
+                return CW_MAPPING;
+            break;
+        default:return CW_UNSUPPORTED;
+        }
+    }
+    if(!size[9])return CW_OK;
+    if(size[9]!=40 || !metadata(s,dir[9],b,40))return CW_HEADER;
+    start=rd_u64(b);end=rd_u64(b+8);
+    s->cli->index=rd_u64(b+16);
+    list=rd_u64(b+24);
+    if(start<base || end<start || end-start>SPage || rd_u32(b+32)>SPage-(end-start) ||
+       (end>start && !metadata(s,start-base,s->cli->tls,(unsigned)(end-start))) ||
+       (s->cli->index&3) || !section(s,s->cli->index-base,4,0x80000000U))return CW_MAPPING;
+    if(!list)return CW_OK;
+    if(list<base || (list&7))return CW_MAPPING;
+    for(i=0;i<=CW_TLS_CALLBACKS;i++){
+        uint64_t target;
+        if(!metadata(s,list-base+i*8,b,8))return CW_HEADER;
+        target=rd_u64(b);
+        if(!target)return CW_OK;
+        if(i==CW_TLS_CALLBACKS || !section(s,target-base,1,IMAGE_SCN_MEM_EXECUTE))return CW_MAPPING;
+        p->tls_callbacks[p->tls_count++]=(uint32_t)(target-base);
+    }
+    return CW_HEADER;
+}
+
+static int
+cli_start(Scale *s)
+{
+    CwMachine *m=&s->machine;
+    unsigned char zero[4];
+    unsigned i;
+    for(i=0;i<CliBlocks;i++)s->cli->available[i]=(uint16_t)(CliBlocks-i-1);
+    s->cli->unused=CliBlocks;
+    for(i=0;s->cli->command[i];i++);
+    if(!cw_encode_wide((unsigned char *)s->cli->command,i+1,s->cli->narrow,1))return CW_API;
+    /* W16 supplies the PEB prefix. Supply the real x64 ProcessParameters
+     * pointer at +0x20 and the read-only UNICODE_STRING records it owns. */
+    {
+        unsigned char *pp=s->stack+SPage+512;
+        unsigned j;
+        uint64_t addr=m->stack_base+SPage+512;
+        putle(pp,152,4);putle(pp+4,152,4);putle(pp+8,1,4);
+        putle(pp+32,SStdin,8);putle(pp+40,SStdout,8);putle(pp+48,SStderr,8);
+        for(j=0;s->cli->module[j];j++);
+        putle(pp+96,j*2,2);putle(pp+98,j*2+2,2);
+        putle(pp+104,addr+160,8);
+        memcpy(pp+160,s->cli->module,2*j+2);
+        putle(pp+112,i*2,2);putle(pp+114,i*2+2,2);
+        putle(pp+120,CliBase+SPage,8);putle(pp+128,CliBase+3*SPage,8);
+        putle(s->stack+SPage+0x118,10,4);
+        putle(s->stack+SPage+32,addr,8);
+    }
+    m->plan.profile_flags=CW_PROFILE_CLI;
+    /* The W16 logical process_heap is at +0x18 (Ldr on x64).
+     * Leave Ldr null. The real x64 ProcessHeap field is at +0x30. */
+    putle(s->stack+SPage+0x30,CliHeapID,8);
+    m->stack=s->stack;
+    m->plan.entry=s->pe.entry_rva;
+    if(s->cli->index){
+        memset(zero,0,4);
+        if(!transfer(s,s->cli->index,zero,4,CW_W))return CW_MAPPING;
+        s->win.teb.reserved2[2]=m->stack_base+1024;
+        putle(s->stack+1024,CliBase,8);
+    }
+    if(m->plan.tls_count){
+        putle(s->stack+CW_STACK-40,CW_TLS_RETURN,8);
+        m->ip=m->plan.base+m->plan.tls_callbacks[m->tls_next++];
+        m->r[1]=m->plan.base;m->r[2]=1;
+    }
+    return CW_OK;
+}
+
+/* One fixed virtual slot per allocation, with storage only for live bytes. */
+static int
+cli_transfer(Scale *s,uint64_t at,unsigned char *buf,size_t n,unsigned right)
+{
+    uint64_t off=at-CliBase;
+    unsigned char *p=s->cli->tls;
+    size_t len=SPage;
+    if(right==CW_X)return 0;
+    if(at>=CliHeap){
+        uint64_t id=(at-CliHeap)/CliLimit;
+        if(id>=CliBlocks)return 0;
+        off=(at-CliHeap)%CliLimit;
+        p=s->cli->blocks[id].data;
+        len=s->cli->blocks[id].length;
+    }else if(off>=SPage){
+        if(right!=CW_R)return 0;
+        if(off<2*SPage){p=(unsigned char *)s->cli->command;len=sizeof s->cli->command;}
+        else if(off<3*SPage){p=s->cli->narrow;len=sizeof s->cli->narrow;}
+        else if(off<4*SPage){p=s->cli->environment;len=4;}
+        else return 0;
+        off%=SPage;
+    }
+    if(!p || n>len || off>len-n)return 0;
+    if(buf){
+        if(right==CW_W)memcpy(p+off,buf,n);
+        else memcpy(buf,p+off,n);
+    }
+    return 1;
+}
+
+static void
+cli_destroy(Cli *c)
+{
+    unsigned i;
+    if(!c)return;
+    for(i=0;i<CliBlocks;i++)free(c->blocks[i].data);
+    free(c);
+}
+
+static int
+cli_heap(Scale *s,char *name,uint64_t *a,uint64_t *result)
+{
+    unsigned i;
+    uint64_t n=a[3];
+    Cli *c=s->cli;
+    CliBlock *b;
+    unsigned char *p;
+    if(a[0]!=CliHeapID || ((uint32_t)a[1]&~9U))return CW_API;
+    if(!strcmp(name,"HeapAlloc")){
+        n=a[2];
+        if(!c->unused){*result=0;return CW_OK;}
+        i=c->available[c->unused-1];
+        b=&c->blocks[i];
+    }else{
+        uint64_t delta=a[2]-CliHeap;
+        if(delta%CliLimit || delta/CliLimit>=CliBlocks)return CW_API;
+        i=(uint32_t)(delta/CliLimit);
+        b=&c->blocks[i];
+        if(!b->data)return CW_API;
+        if(!strcmp(name,"HeapFree")){
+            free(b->data);
+            c->committed-=b->length;
+            c->available[c->unused++]=(uint16_t)i;
+            memset(b,0,sizeof *b);
+            return CW_OK;
+        }
+        if(!strcmp(name,"HeapSize")){*result=b->length;return CW_OK;}
+    }
+    *result=0;
+    if(n>CliLimit)return CW_OK;
+    n=n?((n+15)/16)*16:16;
+    if(n>CliLimit-(c->committed-b->length))return CW_OK;
+    /* Bound aggregate allocation work even if the guest frees every block. */
+    if(n>32U*1024*1024-c->cost)return CW_BOUNDS;
+    c->cost+=(unsigned)n;
+    p=realloc(b->data,(size_t)n);
+    if(!p)return CW_OK;
+    if(n>b->length)memset(p+b->length,0,(size_t)n-b->length);
+    c->committed=c->committed-b->length+(unsigned)n;
+    if(!b->length)c->unused--;
+    if(c->committed>c->peak)c->peak=c->committed;
+    b->data=p;b->length=(unsigned)n;
+    *result=CliHeap+(uint64_t)i*CliLimit;
+    return CW_OK;
+}
+
+static int
+cli_lock(Scale *s,char *f,uint64_t at)
+{
+    unsigned i,empty=128;
+    unsigned char b[40];
+    Cli *c=s->cli;
+    if(!at || (at&7) || !transfer(s,at,NULL,40,CW_W))return CW_MEMORY;
+    for(i=0;i<128;i++){
+        if(c->locks[i].at==at)break;
+        if(!c->locks[i].at)empty=i;
+    }
+    if(f[0]=='I'){
+        if(i!=128 || empty==128)return CW_API;
+        memset(b,0,sizeof b);
+        if(!transfer(s,at,b,sizeof b,CW_W))return CW_MEMORY;
+        c->locks[empty].at=at;
+    }else if(i==128)return CW_API;
+    else if(f[0]=='E')c->locks[i].depth++;
+    else if(f[0]=='L' && c->locks[i].depth)c->locks[i].depth--;
+    else if(f[0]=='D' && !c->locks[i].depth)c->locks[i].at=0;
+    else return CW_API;
+    return CW_OK;
+}
+
+static int
+cli_string(Scale *s,uint64_t at,char *out,unsigned limit,int wide)
+{
+    unsigned char b[2];
+    unsigned i;
+    for(i=0;i<limit;i++){
+        if(!transfer(s,at+i*(wide?2:1),b,wide?2:1,CW_R))return 0;
+        out[i]=(wide && b[1])?'?':(char)b[0];
+        if(!out[i])return 1;
+    }
+    return 0;
+}
+
+static int
+cli_args(Scale *s,uint64_t *args,unsigned n)
+{
+    unsigned char bytes[48];
+    unsigned i;
+    uint64_t sp=s->machine.r[4];
+    if(n>6 || sp>s->machine.stack_base+CW_STACK-40-8*n ||
+       !transfer(s,sp+40,bytes,8*n,CW_R))return 0;
+    for(i=0;i<n;i++)args[i]=rd_u64(bytes+8*i);
+    return 1;
+}
+
+static int
+cli_convert(Scale *s,uint64_t *a,uint64_t *result,int wide)
+{
+    uint64_t x[4];
+    unsigned char *src=s->cli->src,*dst=s->cli->dst;
+    unsigned units=(uint32_t)a[3],width=wide?2:1,needed=0,i,used,cp;
+    if(!cli_args(s,x,wide?4:2))return CW_ABI;
+    if((a[0] && a[0]!=65001) || (a[1]&~(uint64_t)(wide?128:8)) || !units ||
+       (wide && (x[2] || x[3])))return CW_API;
+    if(units==UINT32_MAX){
+        for(units=1;units<=4096;units++){
+            unsigned char *p=src+(units-1)*width;
+            if(!transfer(s,a[2]+(units-1)*width,p,width,CW_R))return CW_MEMORY;
+            if(!p[0] && (!wide || !p[1]))break;
+        }
+        if(units>4096)return CW_BOUNDS;
+    }else{
+        if(units>4096)return CW_BOUNDS;
+        if(!transfer(s,a[2],src,units*width,CW_R))return CW_MEMORY;
+    }
+    if(wide)needed=cw_encode_wide(src,units,dst,(a[1]&128)!=0);
+    else for(i=0;i<units;i+=used){
+        cp=cw_utf8_scalar(src+i,units-i,&used,NULL);
+        if(cp==UINT32_MAX){
+            if(a[1]&8){needed=0;break;}
+            cp=0xfffd;
+        }
+        if(cp>=65536){
+            cp-=65536;
+            putle(dst+2*needed++,0xd800+(cp>>10),2);
+            cp=0xdc00+(cp&1023);
+        }
+        putle(dst+2*needed++,cp,2);
+    }
+    *result=needed;
+    if(!needed)s->win.teb.last_error=1113;
+    else if((uint32_t)x[1]){
+        if((uint32_t)x[1]<needed){*result=0;s->win.teb.last_error=122;}
+        else if(!transfer(s,x[0],dst,needed*(wide?1:2),CW_W))return CW_MEMORY;
+    }
+    return CW_OK;
+}
+
+static int
+cli_output(Scale *s,unsigned fd,uint64_t at,unsigned n)
+{
+    unsigned done=0;
+    if(n>CliOutput-s->written[fd])return CW_BOUNDS;
+    while(done<n){
+        unsigned take=n-done;
+        if(take>65536)take=65536;
+        if(!transfer(s,at+done,s->cli->output[fd]+s->written[fd]+done,take,CW_R))return CW_MEMORY;
+        done+=take;
+    }
+    s->written[fd]+=n;
+    return CW_OK;
+}
+
+/* Short reads are reported to the guest. At the exact limit, a single
+ * EOF probe distinguishes a complete stream from an overlong one. */
+static int
+cli_read(Scale *s,uint64_t at,unsigned *bytes)
+{
+    unsigned n=*bytes;
+    long got;
+    Cli *c=s->cli;
+    if(!c->input || !(s->masks[0]&(1U<<CW_READ_FILE)))return CW_API;
+    if(!n)return CW_OK;
+    if(n>sizeof c->src)n=sizeof c->src;
+    if(n>CW_STDIN_LIMIT-c->received)n=CW_STDIN_LIMIT-c->received;
+    if(n && !transfer(s,at,NULL,n,CW_W))return CW_MEMORY;
+    got=read(0,c->src,n?n:1);
+    if(got<0)return CW_API;
+    if(!n && got)return CW_BOUNDS;
+    if(got && !transfer(s,at,c->src,(unsigned)got,CW_W))return CW_MEMORY;
+    *bytes=(unsigned)got;
+    c->received+=*bytes;
+    return CW_OK;
+}
+
+/* Synchronous NT standard handles only. No events, APC, offsets or keys. */
+static int
+cli_io(Scale *s,uint64_t *a,uint64_t *result,int writing)
+{
+    uint64_t x[5];
+    unsigned char iosb[16];
+    unsigned n,fd,code=0;
+    if(!cli_args(s,x,5))return CW_ABI;
+    if(a[1] || a[2] || a[3] || x[3] || x[4])return CW_API;
+    if(!transfer(s,x[0],NULL,16,CW_W))return CW_MEMORY;
+    n=(uint32_t)x[2];
+    if(writing){
+        if(!(s->masks[0]&(1U<<CW_WRITE_FILE)) || (a[0]!=SStdout && a[0]!=SStderr))return CW_API;
+        fd=(unsigned)(a[0]-SStdout);
+        {
+            int rc=cli_output(s,fd,x[1],n);
+            if(rc)return rc;
+        }
+    }else{
+        int rc;
+        if(a[0]!=SStdin)return CW_API;
+        rc=cli_read(s,x[1],&n);
+        if(rc)return rc;
+        if(!n && (uint32_t)x[2])code=0xc0000011U;
+    }
+    putle(iosb,code,8);putle(iosb+8,n,8);
+    if(!transfer(s,x[0],iosb,16,CW_W))return CW_MEMORY;
+    *result=code;
+    return CW_OK;
+}
+
+static int
+cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
+{
+    char *f=slot->name;
+    unsigned char b[128];
+    char name[260];
+    if(!strcmp(slot->module,"bcryptprimitives.dll") && !strcmp(f,"ProcessPrng")){
+        int fd;
+        unsigned n=0;
+        long got;
+        if(!a[1] || a[1]>sizeof b || a[1]>4096-s->cli->random_bytes ||
+           !transfer(s,a[0],NULL,(size_t)a[1],CW_W))return CW_API;
+#ifdef CW_PLAN9
+        fd=open("/dev/random",OREAD);
+#else
+        fd=open("/dev/urandom",O_RDONLY);
+#endif
+        if(fd<0)return CW_API;
+        while(n<a[1]){
+            got=read(fd,b+n,(unsigned)a[1]-n);
+            if(got<=0)break;
+            n+=(unsigned)got;
+        }
+        close(fd);
+        if(n!=a[1])return CW_API;
+        if(!transfer(s,a[0],b,n,CW_W))return CW_MEMORY;
+        s->cli->random_bytes+=n;
+        *result=1;
+        return CW_OK;
+    }
+    if(!strcmp(slot->module,"userenv.dll") && !strcmp(f,"GetUserProfileDirectoryW")){
+        *result=0;s->win.teb.last_error=5;return CW_OK;
+    }
+    if(!strcmp(slot->module,"ntdll.dll")){
+        if(!strcmp(f,"NtWriteFile") || !strcmp(f,"NtReadFile"))return cli_io(s,a,result,f[2]=='W');
+        if(!strcmp(f,"RtlNtStatusToDosError") && (uint32_t)a[0]==0xc0000011U){
+            *result=38;return CW_OK;
+        }
+    }
+    if(strcmp(slot->module,"kernel32.dll"))return CW_UNIMPLEMENTED;
+    *result=1;
+    if(!strcmp(f,"GetSystemTimeAsFileTime") || !strcmp(f,"QueryPerformanceCounter") ||
+       !strcmp(f,"QueryPerformanceFrequency")){
+        uint64_t t;
+#ifdef CW_PLAN9
+        t=nsec();
+#else
+        struct timespec ts;
+        if(clock_gettime(CLOCK_REALTIME,&ts))return CW_API;
+        t=(uint64_t)ts.tv_sec*1000000000+ts.tv_nsec;
+#endif
+        if(!strcmp(f,"GetSystemTimeAsFileTime"))t=t/100+UINT64_C(116444736000000000);
+        else if(!strcmp(f,"QueryPerformanceFrequency"))t=1000000000;
+        putle(b,t,8);
+        if(!transfer(s,a[0],b,8,CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"GetCurrentThreadId") || !strcmp(f,"GetCurrentProcessId"))*result=1;
+    else if(!strcmp(f,"GetCurrentProcess"))*result=UINT64_MAX;
+    else if(!strcmp(f,"GetCurrentThread"))*result=UINT64_MAX-1;
+    else if(!strcmp(f,"IsDebuggerPresent"))*result=0;
+    else if(!strcmp(f,"IsProcessorFeaturePresent"))*result=(a[0]==6 || a[0]==10);
+    else if(!strcmp(f,"GetStartupInfoW") || !strcmp(f,"InitializeSListHead")){
+        unsigned n=!strcmp(f,"GetStartupInfoW")?104:16;
+        memset(b,0,n);
+        if(n==104)b[0]=104;
+        if(!transfer(s,a[0],b,n,CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"LoadLibraryExW") || !strcmp(f,"LoadLibraryA") ||
+            !strcmp(f,"GetModuleHandleA") || !strcmp(f,"GetModuleHandleW")){
+        int wide=f[strlen(f)-1]=='W';
+        if(!a[0] && f[0]=='G')*result=s->pe.image_base;
+        else{
+            if(!cli_string(s,a[0],name,sizeof name,wide))return CW_MEMORY;
+            if(!strcasecmp(name,"kernel32") || !strcasecmp(name,"kernel32.dll"))*result=CliKernel;
+            else {*result=0;s->win.teb.last_error=126;}
+        }
+    }
+    else if(!strcmp(f,"GetProcAddress")){
+        unsigned i;
+        if(!cli_string(s,a[1],name,sizeof name,0))return CW_MEMORY;
+        *result=0;
+        if(a[0]==CliKernel)for(i=0;i<s->slots;i++){
+            if(!strcmp(s->imports[i].module,"kernel32.dll") && !strcmp(s->imports[i].name,name)){
+                *result=CW_THUNK_BASE+16U*i;
+                break;
+            }
+        }
+        if(!*result)s->win.teb.last_error=127;
+    }
+    else if(!strcmp(f,"FreeLibrary")){
+        if(a[0]!=CliKernel)return CW_API;
+    }
+    else if(!strcmp(f,"GetProcessHeap"))*result=CliHeapID;
+    else if(!strcmp(f,"HeapAlloc") || !strcmp(f,"HeapFree") ||
+            !strcmp(f,"HeapReAlloc") || !strcmp(f,"HeapSize"))
+        return cli_heap(s,f,a,result);
+    else if(!strcmp(f,"InitializeCriticalSectionEx") || !strcmp(f,"InitializeCriticalSectionAndSpinCount") ||
+            !strcmp(f,"EnterCriticalSection") || !strcmp(f,"LeaveCriticalSection") ||
+            !strcmp(f,"DeleteCriticalSection"))return cli_lock(s,f,a[0]);
+    else if(!strcmp(f,"FlsAlloc"))*result=ryz_w16_tls_alloc(&s->cli->fibers);
+    else if(!strcmp(f,"FlsGetValue"))*result=ryz_w16_tls_get(&s->cli->fibers,(uint32_t)a[0]);
+    else if(!strcmp(f,"FlsSetValue"))*result=ryz_w16_tls_set(&s->cli->fibers,(uint32_t)a[0],a[1]);
+    else if(!strcmp(f,"FlsFree"))*result=ryz_w16_tls_free(&s->cli->fibers,(uint32_t)a[0]);
+    else if(!strcmp(f,"VirtualProtect")){
+        uint64_t page=a[0]-(a[0]%SPage);
+        uint32_t prot=(uint32_t)a[2];
+        if(!a[1] || a[1]>SPage-(a[0]%SPage) || (prot!=2 && prot!=4) ||
+           (s->cli->protected_page && s->cli->protected_page!=page) ||
+           !section(s,a[0]-s->pe.image_base,(size_t)a[1],0x80000000U))return CW_API;
+        putle(b,s->cli->protected_page?2:4,4);
+        if(!transfer(s,a[3],b,4,CW_W))return CW_MEMORY;
+        s->cli->protected_page=prot==2?page:0;
+    }
+    else if(!strcmp(f,"GetFileType")){
+        if(a[0]<SStdin || a[0]>SStderr){s->win.teb.last_error=6;*result=0;}
+        else *result=3;
+    }
+    else if(!strcmp(f,"GetConsoleMode") || !strcmp(f,"GetConsoleScreenBufferInfo")){
+        *result=0;s->win.teb.last_error=6;
+    }
+    else if(!strcmp(f,"GetCommandLineW"))*result=CliBase+SPage;
+    else if(!strcmp(f,"GetCommandLineA"))*result=CliBase+2*SPage;
+    else if(!strcmp(f,"GetEnvironmentStringsW"))*result=CliBase+3*SPage;
+    else if(!strcmp(f,"FreeEnvironmentStringsW"))*result=a[0]==CliBase+3*SPage;
+    else if(!strcmp(f,"GetEnvironmentVariableW")){
+        if(!cli_string(s,a[0],name,sizeof name,1))return CW_MEMORY;
+        *result=0;s->win.teb.last_error=203;
+    }
+    else if(!strcmp(f,"GetACP") || !strcmp(f,"GetOEMCP"))*result=65001;
+    else if(!strcmp(f,"GetConsoleOutputCP"))*result=0;
+    else if(!strcmp(f,"IsValidCodePage"))*result=(uint32_t)a[0]==65001;
+    else if(!strcmp(f,"GetCPInfo")){
+        memset(b,0,20);
+        if(a[0] && a[0]!=65001){*result=0;s->win.teb.last_error=87;}
+        else{b[0]=4;b[4]='?';if(!transfer(s,a[1],b,20,CW_W))return CW_MEMORY;}
+    }
+    else if(!strcmp(f,"GetModuleFileNameW")){
+        unsigned i,cap=(uint32_t)a[2];
+        if(a[0] && a[0]!=s->pe.image_base)return CW_API;
+        for(i=0;s->cli->module[i];i++);
+        *result=i;
+        if(cap<=i){s->win.teb.last_error=122;*result=cap;}
+        if(cap && !transfer(s,a[1],(unsigned char *)s->cli->module,2*(cap<=i?cap:i+1),CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"WideCharToMultiByte"))return cli_convert(s,a,result,1);
+    else if(!strcmp(f,"MultiByteToWideChar"))return cli_convert(s,a,result,0);
+    else if(!strcmp(f,"SetUnhandledExceptionFilter")){
+        if(a[0] && !transfer(s,a[0],NULL,1,CW_X))return CW_MEMORY;
+        *result=s->cli->filter;s->cli->filter=a[0];
+    }
+    else if(!strcmp(f,"AddVectoredExceptionHandler")){
+        if(!transfer(s,a[1],NULL,1,CW_X) || s->cli->handler)return CW_API;
+        s->cli->handler=a[1];*result=0x35000;
+    }
+    else if(!strcmp(f,"SetThreadStackGuarantee")){
+        if(!transfer(s,a[0],b,4,CW_R))return CW_MEMORY;
+        *result=0;s->win.teb.last_error=50;
+    }
+    else if(!strcmp(f,"GetModuleHandleExW")){
+        uint64_t module=s->pe.image_base;
+        if(a[0])return CW_API;
+        if(a[1]){
+            if(!cli_string(s,a[1],name,sizeof name,1))return CW_MEMORY;
+            if(!strcasecmp(name,"kernel32") || !strcasecmp(name,"kernel32.dll"))module=CliKernel;
+            else{module=0;s->win.teb.last_error=126;*result=0;}
+        }
+        putle(b,module,8);
+        if(!transfer(s,a[2],b,8,CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"GetCurrentDirectoryW")){
+        *result=4;
+        if((uint32_t)a[0]>=4){
+            putle(b,0x005c003a0043ULL,8);
+            if(!transfer(s,a[1],b,8,CW_W))return CW_MEMORY;
+            *result=3;
+        }
+    }
+    else if(!strcmp(f,"GetFileInformationByHandleEx") || !strcmp(f,"GetFileInformationByHandle")){
+        *result=0;
+        s->win.teb.last_error=(a[0]>=SStdin && a[0]<=SStderr)?1:6;
+    }
+    else if(!strcmp(f,"GetFileAttributesW")){
+        if(!cli_string(s,a[0],name,sizeof name,1))return CW_MEMORY;
+        *result=UINT64_C(0xffffffff);s->win.teb.last_error=2;
+    }
+    else if(!strcmp(f,"GetSystemInfo")){
+        memset(b,0,48);b[0]=9;
+        putle(b+4,SPage,4);putle(b+8,65536,8);
+        putle(b+16,UINT64_C(0x7ffffffeffff),8);
+        putle(b+24,1,8);putle(b+32,1,4);putle(b+36,8664,4);
+        putle(b+40,65536,4);putle(b+44,6,2);
+        if(!transfer(s,a[0],b,48,CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"GetComputerNameExW")){
+        unsigned i;
+        char *host="ryzova";
+        if((uint32_t)a[0]>7 || !transfer(s,a[2],b,4,CW_R))return CW_API;
+        if(!a[1] || rd_u32(b)<7){
+            *result=0;s->win.teb.last_error=234;
+        }else{
+            for(i=0;i<7;i++)putle(b+2*i,host[i],2);
+            if(!transfer(s,a[1],b,14,CW_W))return CW_MEMORY;
+        }
+        putle(b,*result?6:7,4);
+        if(!transfer(s,a[2],b,4,CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"GetFullPathNameW")){
+        unsigned i,j=3;
+        unsigned char *out=s->cli->dst;
+        if(!cli_string(s,a[0],name,sizeof name,1) || a[3])return CW_API;
+        putle(out,0x005c003a0043ULL,8);
+        i=!strncmp(name,"C:\\",3)?3:0;
+        if(strcmp(name+i,"."))for(;name[i];i++){
+            if(name[i]=='?' || name[i]==':' || (name[i]=='.' && name[i+1]=='.')){
+                *result=0;s->win.teb.last_error=123;return CW_OK;
+            }
+            putle(out+2*j++,name[i]=='/'?'\\':(unsigned char)name[i],2);
+        }
+        putle(out+2*j,0,2);
+        *result=j+1;
+        if((uint32_t)a[1]>j){
+            if(!transfer(s,a[2],out,2*(j+1),CW_W))return CW_MEMORY;
+            *result=j;
+        }
+    }
+    else if(!strcmp(f,"CreateFileW") || !strcmp(f,"FindFirstFileExW")){
+        /* This profile grants only the three standard streams. */
+        if(!cli_string(s,a[0],name,sizeof name,1))return CW_MEMORY;
+        *result=UINT64_MAX;s->win.teb.last_error=5;
+    }
+    else if(!strcmp(f,"ReadFile")){
+        uint64_t extra;
+        unsigned n=(unsigned)a[2];
+        int rc;
+        if(!cli_args(s,&extra,1) || extra || a[0]!=SStdin)return CW_API;
+        if(!transfer(s,a[3],NULL,4,CW_W))return CW_MEMORY;
+        rc=cli_read(s,a[1],&n);
+        if(rc)return rc;
+        putle(b,n,4);
+        if(!transfer(s,a[3],b,4,CW_W))return CW_MEMORY;
+    }
+    else return CW_UNIMPLEMENTED;
+    return CW_OK;
+}
