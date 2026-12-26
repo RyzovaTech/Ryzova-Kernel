@@ -10,6 +10,7 @@
 #include "network_posix.h"
 #include "resource_posix.h"
 #include "resource_cli.h"
+#include "console.h"
 #include "segment_io.h"
 #include "paged_runner.h"
 static int64_t sink(void *context,int fd,const unsigned char *bytes,size_t size)
@@ -43,10 +44,15 @@ int main(int argc,char **argv)
         if(strcmp(argv[first],"-M")==0 && first+1<argc && resources.resources.count<RYZ_FS_MOUNTS){resources.mounts_text[resources.resources.count++]=argv[first+1];first+=2;}
         else if(strcmp(argv[first],"-A")==0 && first+1<argc && resources.resources.view_count<16){resources.views_text[resources.resources.view_count++]=argv[first+1];first+=2;}
         else if(strcmp(argv[first],"-K")==0 && first+1<argc && !resources.control){resources.control=argv[first+1];first+=2;}
+        else if(!strcmp(argv[first],"--console")){
+            if(config.terminal)return 64;
+            config.terminal=&console_port;config.console_echoed=1;first++;
+        }
         else if(strcmp(argv[first],"-r")==0){config.root_tree=1;first++;}
         else if(strcmp(argv[first],"-B")==0 && first+1<argc){char *end;unsigned long n=strtoul(argv[first+1],&end,10);if(!n || n>150994944 || *end)return 64;config.arena_bytes_max=n;first+=2;}
-        else if(strcmp(argv[first],"-b")==0 && first+1<argc){
-            char *end;unsigned long n=strtoul(argv[first+1],&end,10);if(!n || n>16777216 || *end)return 64;config.max_steps=(uint32_t)n;first+=2;
+        else if((!strcmp(argv[first],"-b") || !strcmp(argv[first],"--large")) && first+1<argc){
+            if(!ryz_job_budget(&config,argv[first+1],!strcmp(argv[first],"--large")))return 64;
+            first+=2;
         }else if(strcmp(argv[first],"-n")==0 && first+1<argc && network.count<RYZ_NETWORK_GRANTS){
             if(!network_parse(argv[first+1],&network_grants[network.count],&network_hosts[network.count]))return 64;
             network.count++;first+=2;
@@ -62,7 +68,7 @@ int main(int argc,char **argv)
             fclose(file);files.input=input;files.output=out;files.output_capacity=RYZ_LINUX_FILE_MAX;first+=2;
         }else break;
     }
-    if(first>=argc || (network.wall_milliseconds && !network.count))return 64;
+    if(first>=argc || (config.terminal && (!config.large || network.count)) || (network.wall_milliseconds && !network.count))return 64;
     if(network.count)config.network=&network;
     if(stateinpath || stateoutpath)config.filesystem=&fs;
     if(stateinpath){

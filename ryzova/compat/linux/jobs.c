@@ -368,6 +368,22 @@ static int valid_path(const char *path,size_t length)
     }
     return 1;
 }
+/* Both runners share one strict decimal parser, including on 32-bit ulong. */
+int ryz_job_budget(RyzJobConfig *config,const char *text,unsigned int large)
+{
+    uint32_t n=0,limit=large?RYZ_JOB_LARGE_STEPS:RYZ_JOB_STEPS;
+    if(!config || config->max_steps || !text || large>1)return 0;
+    while(*text){
+        unsigned int digit=(unsigned int)(*text++-'0');
+        if(digit>9 || n>(limit-digit)/10)return 0;
+        n=n*10+digit;
+    }
+    if(!n)return 0;
+    config->large=large;
+    config->max_steps=n;
+    return 1;
+}
+
 int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *arena,size_t capacity,
     RyzLinuxFiles *files,const RyzProcessArgs *args,const RyzJobConfig *config,RyzLinuxWrite output,void *opaque,RyzVmResult *result)
 {
@@ -382,7 +398,9 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
            files->output_capacity==0 || files->output_capacity>RYZ_LINUX_FILE_MAX)return RYZ_VM_BAD_INPUT;
         files->output_size=0;memset(files->output,0,files->output_capacity);
     }
-    if(!result || !config || config->root_tree>1 || config->max_steps>16777216U || config->exec_count>RYZ_PROCESS_ARGS || (config->exec_count && !config->execs))return RYZ_VM_BAD_INPUT;
+    if(!result || !config || config->root_tree>1 || config->large>1 || (config->large && !config->max_steps) ||
+       config->max_steps>(config->large?RYZ_JOB_LARGE_STEPS:RYZ_JOB_STEPS) ||
+       config->exec_count>RYZ_PROCESS_ARGS || (config->exec_count && !config->execs))return RYZ_VM_BAD_INPUT;
     if(config->terminal && (!config->terminal->next || !config->terminal->rows ||
        config->terminal->rows>65535 || !config->terminal->columns ||
        config->terminal->columns>65535 || !output))return RYZ_VM_BAD_INPUT;
@@ -413,12 +431,13 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     jobs->world.root_tree=config->root_tree;
     if(config->filesystem && config->filesystem->input && !fs_import(&jobs->world,config->filesystem->input,config->filesystem->input_size)){free(jobs);return RYZ_VM_BAD_INPUT;}
     jobs->world.resources=config->resources;
+    jobs->world.large_jobs=config->large;
     if(!ryz_resources_install(&jobs->world)){free(jobs);return RYZ_VM_BAD_INPUT;}
     jobs->world.network=config->network;
     if(config->network)jobs->world.network_start=jobs->world.network_last=config->network->now_ns(config->network->context);
     root=&jobs->tasks[0];root->mm_held=1;jobs->memories[0].used=1;jobs->memories[0].refs=1;root->cpu.m=&jobs->memories[0].memory;
     if(config->source){
-        status=ryz_prepare_segments(image,length,config->source,arena,capacity,args,root->cpu.m,&entry,&stack);
+        status=ryz_prepare_segments(image,length,config->source,config->large,arena,capacity,args,root->cpu.m,&entry,&stack);
         if(status==RYZ_VM_OK)root->cpu.m->world=&jobs->world;
     }else
         status=ryz_prepare_job(image,length,arena,capacity,args,&jobs->world,root->cpu.m,&entry,&stack);
@@ -430,6 +449,8 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     if(config->terminal){
         RyzTerminal *t=&jobs->terminal;
         ryz_terminal_init(t,config->terminal);
+        /* The cooked foreground console already echoed the input. */
+        if(config->console_echoed)t->settings[12]&=~8U; /* ECHO */
         t->session=root->process.session_pid;t->foreground=root->process.group_pid;
         t->group=terminal_group;t->jobs=jobs;jobs->world.terminal=t;
         for(i=0;i<3;i++){

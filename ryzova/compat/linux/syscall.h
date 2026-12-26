@@ -123,6 +123,7 @@ typedef struct RyzLinuxWorld {
     RyzFsOpen resource_open[RYZ_WORLD_DESCRIPTIONS];
     unsigned int resource_anchors[RYZ_FS_MOUNTS],resource_revoked,resource_calls,resource_creates;
     uint64_t resource_bytes;
+    unsigned int large_jobs;
     unsigned int root_tree; /* Explicit guest root profile; never host authority. */
     uint64_t next_inode, clock,random_bytes;
     unsigned int mapped_nodes[RYZ_VFS_NODES];

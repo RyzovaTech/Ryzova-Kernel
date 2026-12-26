@@ -6,6 +6,7 @@
 #define RYZ_PROCESS_MAX_SPAN (16U * 1024U * 1024U)
 #define RYZ_PROCESS_IMAGE_MAX (4U * 1024U * 1024U)
 #define RYZ_PROCESS_STACK 65536U
+#define RYZ_LARGE_STACK 524288U
 #define RYZ_PROCESS_STEPS 262144U
 #define RYZ_PROCESS_ARGS 16U
 #define RYZ_PAGE 4096U
@@ -93,7 +94,7 @@ int ryz_cpu_tick(RyzCpu *);
 int ryz_cpu_paged_child(RyzCpu *,unsigned,unsigned,int *,int *);
 int ryz_cpu_slice(RyzCpu *,unsigned int *,uint64_t *);
 int ryz_prepare_job(const unsigned char *,size_t,unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxWorld *,RyzLinuxMemory *,uint64_t *,uint64_t *);
-int ryz_prepare_segments(const unsigned char *,size_t,const RyzElf64Source *,
+int ryz_prepare_segments(const unsigned char *,size_t,const RyzElf64Source *,unsigned int,
     unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxMemory *,uint64_t *,uint64_t *);
 int ryz_prepare_process(const unsigned char *,size_t,unsigned char *,size_t,
     const RyzProcessArgs *,RyzLinuxMemory *,uint64_t *,uint64_t *);

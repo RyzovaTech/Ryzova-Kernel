@@ -9,6 +9,7 @@
 #include "network_plan9.h"
 #include "resource_plan9.h"
 #include "resource_cli.h"
+#include "console.h"
 #define IMAGE_LIMIT (1024U * 1024U)
 
 static unsigned char *
@@ -81,11 +82,16 @@ main(int argc, char **argv)
         else if(strcmp(argv[argi],"-M")==0 && argi+1<argc && resources->resources.count<RYZ_FS_MOUNTS){resources->mounts_text[resources->resources.count++]=argv[argi+1];argi+=2;}
         else if(strcmp(argv[argi],"-A")==0 && argi+1<argc && resources->resources.view_count<16){resources->views_text[resources->resources.view_count++]=argv[argi+1];argi+=2;}
         else if(strcmp(argv[argi],"-K")==0 && argi+1<argc && !resources->control){resources->control=argv[argi+1];argi+=2;}
+        else if(!strcmp(argv[argi],"--console")){
+            if(config.terminal)sysfatal("duplicate console option");
+            config.terminal=&console_port;config.console_echoed=1;argi++;
+        }
         else if(strcmp(argv[argi],"-r")==0){config.root_tree=1;jobsmode=processmode=1;argi++;}
         else if(strcmp(argv[argi],"-j")==0){jobsmode=processmode=1;argi++;}
         else if(strcmp(argv[argi],"-B")==0 && argi+1<argc){char *end;ulong n=strtoul(argv[argi+1],&end,10);if(!n || n>150994944 || *end)sysfatal("invalid aggregate arena budget");config.arena_bytes_max=n;argi+=2;}
-        else if(strcmp(argv[argi],"-b")==0 && argi+1<argc){
-            char *end;ulong n=strtoul(argv[argi+1],&end,10);if(!n || n>16777216 || *end)sysfatal("invalid instruction budget");config.max_steps=(uint32_t)n;argi+=2;
+        else if((!strcmp(argv[argi],"-b") || !strcmp(argv[argi],"--large")) && argi+1<argc){
+            if(!ryz_job_budget(&config,argv[argi+1],!strcmp(argv[argi],"--large")))sysfatal("invalid instruction budget");
+            argi+=2;
         }else if(strcmp(argv[argi],"-n")==0 && argi+1<argc && network.count<RYZ_NETWORK_GRANTS){
             if(!network_parse(argv[argi+1],&network_grants[network.count],&network_hosts[network.count]))sysfatal("invalid TCP resource grant");
             network.count++;argi+=2;
@@ -101,8 +107,12 @@ main(int argc, char **argv)
         }else if(strcmp(argv[argi],"--")==0){ argi++; break; }
         else break;
     }
-    if(argi>=argc || (network.wall_milliseconds && !network.count) || ((config.exec_count || config.max_steps || config.arena_bytes_max || stateinpath || stateoutpath || network.count || network.wall_milliseconds) && !jobsmode) || (!processmode && (argc-argi!=1 || args.envc!=0))){
-        fprint(2, "usage: compact-linux [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control]] [-p | -j [-x guest-path[=host-ELF]] [-B aggregate-arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
+    if(argi>=argc || (config.terminal && (!config.large || network.count || ryz_linux_present)) ||
+       (network.wall_milliseconds && !network.count) ||
+       ((config.exec_count || config.max_steps || config.arena_bytes_max || stateinpath ||
+         stateoutpath || network.count || network.wall_milliseconds) && !jobsmode) ||
+       (!processmode && (argc-argi!=1 || args.envc!=0))){
+        fprint(2, "usage: compact-linux [--drive] [-b steps | --large steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control]] [-p | -j [-x guest-path[=host-ELF]] [-B aggregate-arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
         exits("usage");
     }
     if(rfork(RFNAMEG|RFENVG) < 0)

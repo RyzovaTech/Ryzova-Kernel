@@ -24,11 +24,12 @@ static int string(RyzLinuxMemory *m, uint64_t *top, const char *s, uint64_t *add
     *address=*top;
     return 1;
 }
-int ryz_prepare_segments(const unsigned char *image,size_t length,const RyzElf64Source *source,
+int ryz_prepare_segments(const unsigned char *image,size_t length,const RyzElf64Source *source,unsigned int large,
     unsigned char *arena,size_t capacity,const RyzProcessArgs *args,
     RyzLinuxMemory *memory,uint64_t *entry,uint64_t *initial_stack)
 {
     RyzElf64Plan plan;
+    uint64_t stack_bytes=large?RYZ_LARGE_STACK:RYZ_PROCESS_STACK;
     uint64_t lowest=UINT64_MAX,highest=0,cap,top,stack,at,phdr=0,phoff;
     uint64_t av[RYZ_PROCESS_ARGS],ev[RYZ_PROCESS_ARGS],aux[20],phnum;
     size_t i,j,words;
@@ -36,7 +37,8 @@ int ryz_prepare_segments(const unsigned char *image,size_t length,const RyzElf64
        args->argc==0 || args->argc>RYZ_PROCESS_ARGS || args->envc>RYZ_PROCESS_ARGS ||
        args->argv==NULL || (args->envc!=0 && args->envp==NULL) ||
        (source && (!source->read || length>RYZ_PAGE)) ||
-       ryz_elf64_plan_window(image,length,source?source->length:length,&plan)!=RYZ_ELF_OK)
+       (source?ryz_elf64_plan_window(image,length,source->length,&plan):
+               ryz_elf64_plan(image,length,&plan))!=RYZ_ELF_OK)
         return RYZ_VM_BAD_INPUT;
     cap=capacity<RYZ_PROCESS_MAX_SPAN?capacity:RYZ_PROCESS_MAX_SPAN;
     cap &= ~(uint64_t)(RYZ_PAGE-1);
@@ -44,11 +46,11 @@ int ryz_prepare_segments(const unsigned char *image,size_t length,const RyzElf64
         if(plan.loads[i].map_start<lowest) lowest=plan.loads[i].map_start;
         if(plan.loads[i].map_end>highest) highest=plan.loads[i].map_end;
     }
-    if(cap<RYZ_PROCESS_STACK+2*RYZ_PAGE || highest-lowest>cap-RYZ_PROCESS_STACK-RYZ_PAGE || lowest>UINT64_MAX-cap || lowest>UINT64_C(0x0000800000000000)-cap)
+    if(cap<stack_bytes+2*RYZ_PAGE || highest-lowest>cap-stack_bytes-RYZ_PAGE || lowest>UINT64_MAX-cap || lowest>UINT64_C(0x0000800000000000)-cap)
         return RYZ_VM_MAP_ERROR;
     memset(memory,0,sizeof(*memory));
     memory->bytes=arena; memory->base=lowest; memory->size=cap;
-    memory->heap=memory->brk=highest; memory->stack=lowest+cap-RYZ_PROCESS_STACK;
+    memory->heap=memory->brk=highest; memory->stack=lowest+cap-stack_bytes;
     memset(arena,0,(size_t)cap);
     phoff=le(image+32,8); phnum=le(image+56,2);
     for(i=0;i<plan.load_count;i++) {
@@ -101,7 +103,7 @@ int ryz_prepare_process(const unsigned char *image,size_t length,
     unsigned char *arena,size_t capacity,const RyzProcessArgs *args,
     RyzLinuxMemory *memory,uint64_t *entry,uint64_t *initial_stack)
 {
-    return ryz_prepare_segments(image,length,NULL,arena,capacity,args,memory,entry,initial_stack);
+    return ryz_prepare_segments(image,length,NULL,0,arena,capacity,args,memory,entry,initial_stack);
 }
 
 int ryz_vm_run_process_elf(const unsigned char *image,size_t length,
@@ -136,7 +138,13 @@ int ryz_prepare_job(const unsigned char *image,size_t length,unsigned char *aren
     uint64_t bias,low=UINT64_MAX,high=0,main_high=0,phoff,phnum,phdr=0,interp_base=0,cap,top,stack,at;
     uint64_t av[RYZ_PROCESS_ARGS],ev[RYZ_PROCESS_ARGS],aux[28],random;
     const RyzLinuxExec *interpreter=NULL;const char *path=NULL;unsigned int found=0,x11=0;
-    if(ryz_elf64_plan(image,length,&strict)==RYZ_ELF_OK){int status=ryz_prepare_process(image,length,arena,capacity,args,m,entry,initial_stack);if(status==RYZ_VM_OK)m->world=world;return status;}
+    unsigned int large=world && world->large_jobs;
+    uint64_t stack_bytes=large?RYZ_LARGE_STACK:RYZ_PROCESS_STACK;
+    if(ryz_elf64_plan(image,length,&strict)==RYZ_ELF_OK){
+        int status=ryz_prepare_segments(image,length,NULL,large,arena,capacity,args,m,entry,initial_stack);
+        if(status==RYZ_VM_OK)m->world=world;
+        return status;
+    }
     if(!image || length<64 || length>RYZ_PROCESS_IMAGE_MAX || !arena || !args || !m || !world || !world->random ||
        !args->argc || args->argc>RYZ_PROCESS_ARGS || args->envc>RYZ_PROCESS_ARGS || !args->argv || (args->envc && !args->envp))return RYZ_VM_BAD_INPUT;
     bias=le(image+16,2)==3?UINT64_C(0x400000):0;
@@ -175,9 +183,9 @@ int ryz_prepare_job(const unsigned char *image,size_t length,unsigned char *aren
         if(k)for(j=0;j<plans[0].load_count;j++)if(s->map_start<plans[0].loads[j].map_end && plans[0].loads[j].map_start<s->map_end)return RYZ_VM_MAP_ERROR;
     }
     cap=(capacity<RYZ_PROCESS_MAX_SPAN?capacity:RYZ_PROCESS_MAX_SPAN)&~UINT64_C(4095);
-    if(cap<RYZ_PROCESS_STACK+2*RYZ_PAGE || high-low>cap-RYZ_PROCESS_STACK-RYZ_PAGE || low>UINT64_C(0x0000800000000000)-cap)return RYZ_VM_MAP_ERROR;
+    if(cap<stack_bytes+2*RYZ_PAGE || high-low>cap-stack_bytes-RYZ_PAGE || low>UINT64_C(0x0000800000000000)-cap)return RYZ_VM_MAP_ERROR;
     memset(m,0,sizeof(*m));memset(arena,0,(size_t)cap);m->bytes=arena;m->base=low;m->size=cap;m->dynamic=1;m->world=world;
-    m->heap=m->brk=main_high;m->stack=low+cap-RYZ_PROCESS_STACK;
+    m->heap=m->brk=main_high;m->stack=low+cap-stack_bytes;
     for(k=0;k<count;k++)for(i=0;i<plans[k].load_count;i++){
         RyzElf64Segment *s=&plans[k].loads[i];
         if(ryz_elf64_materialize(images[k],sizes[k],s,arena+(size_t)(s->address-low),(size_t)(cap-(s->address-low)))!=RYZ_ELF_OK)return RYZ_VM_MAP_ERROR;
