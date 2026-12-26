@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #endif
 #include "memory_files.h"
+#include "app_pages.h"
 
 int ryz_memory_access(RyzLinuxMemory *m, uint64_t address, uint64_t size, unsigned int flags)
 {
@@ -17,11 +18,15 @@ int ryz_memory_access(RyzLinuxMemory *m, uint64_t address, uint64_t size, unsign
     end = (address - m->base + size - 1) / RYZ_PAGE;
     /* The common scalar access needs just one live permission check.
        Mapped files still require refresh, write tracking and bus faults. */
-    if(start == end && !m->file_count)
-        return (m->pages[start] & (RYZ_MAP | access)) == (RYZ_MAP | access);
+    if(start == end && !m->file_count){
+        if((VM_PAGES(m)[start] & (RYZ_MAP | access)) != (RYZ_MAP | access))return 0;
+        return !m->vm || (m->vm->state[start]&RYZ_READY) || app_fault(m,(size_t)start);
+    }
     for (i = start; i <= end; ++i)
-        if ((m->pages[i] & (RYZ_MAP | access)) != (RYZ_MAP | access))
+        if ((VM_PAGES(m)[i] & (RYZ_MAP | access)) != (RYZ_MAP | access))
             return 0;
+    if(m->vm)for(i=start;i<=end;i++)
+        if(!app_fault(m,(size_t)i))return 0;
     return file_access(m,address,size,flags);
 }
 int ryz_memory_read(void *m, uint64_t address, uint64_t size)
@@ -39,14 +44,24 @@ static uint64_t alignpage(uint64_t x)
 static void mark(RyzLinuxMemory *m, uint64_t lo, uint64_t hi, unsigned int flags)
 {
     uint64_t i;
-    for (i = (lo - m->base) / RYZ_PAGE; i < (hi - m->base) / RYZ_PAGE; ++i)
-        m->pages[i] = (unsigned char)flags;
+    for (i = (lo - m->base) / RYZ_PAGE; i < (hi - m->base) / RYZ_PAGE; ++i){
+        if(m->tracked && ((VM_PAGES(m)[i]^flags)&RYZ_MAP)){
+            if(flags&RYZ_MAP)m->mapped_pages++;
+            else{
+                m->mapped_pages--;
+                m->world->unmapped_bytes+=RYZ_PAGE;
+            }
+        }
+        VM_PAGES(m)[i] = (unsigned char)flags;
+    }
+    if(m->tracked && m->mapped_pages*RYZ_PAGE>m->world->mapped_peak)
+        m->world->mapped_peak=m->mapped_pages*RYZ_PAGE;
 }
 static int freepages(RyzLinuxMemory *m, uint64_t lo, uint64_t hi)
 {
     uint64_t i;
     for (i = (lo - m->base) / RYZ_PAGE; i < (hi - m->base) / RYZ_PAGE; ++i)
-        if (m->pages[i] != 0)
+        if (VM_PAGES(m)[i] != 0)
             return 0;
     return 1;
 }
@@ -54,7 +69,14 @@ static int address_fits(RyzLinuxMemory *m,uint64_t lo,uint64_t hi,uint64_t total
 {
     uint64_t i;
     if(!m->process)return 1;
-    for(i=0;i<m->size/RYZ_PAGE;i++)if((m->pages[i]&RYZ_MAP) && (m->base+i*RYZ_PAGE<lo || m->base+i*RYZ_PAGE>=hi))total+=RYZ_PAGE;
+    if(m->tracked){
+        /* Charge the final state of MAP_FIXED and mremap exactly once. */
+        total+=m->mapped_pages*RYZ_PAGE;
+        for(i=(lo-m->base)/RYZ_PAGE;i<(hi-m->base)/RYZ_PAGE;i++)
+            if(VM_PAGES(m)[i]&RYZ_MAP)total-=RYZ_PAGE;
+        return total<=m->process->address_limit;
+    }
+    for(i=0;i<m->size/RYZ_PAGE;i++)if((VM_PAGES(m)[i]&RYZ_MAP) && (m->base+i*RYZ_PAGE<lo || m->base+i*RYZ_PAGE>=hi))total+=RYZ_PAGE;
     return total<=m->process->address_limit;
 }
 static int address_admit(RyzLinuxMemory *m,uint64_t lo,uint64_t hi)
@@ -65,7 +87,7 @@ static int address_admit(RyzLinuxMemory *m,uint64_t lo,uint64_t hi)
 
 static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
 {
-    uint64_t size,lo,hi,i,at,minimum,ceiling=m->stack-RYZ_PAGE,prot=r->rdx,offset=r->r9;
+    uint64_t size,lo,hi,i,minimum,ceiling=m->stack-RYZ_PAGE,prot=r->rdx,offset=r->r9;
     unsigned int flags,kept,free_shared=0;int fixed,anonymous,shared;const RyzLinuxExec *file=NULL;RyzVnode *node=NULL;unsigned int vnode=0;
     RyzLinuxProcess *p=m->process;
     if(r->rax==25)return vm_resize(m,r);
@@ -97,13 +119,12 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
         minimum=alignpage(m->brk);lo=r->rdi;
         if(fixed){
             if((lo & (RYZ_PAGE-1)) || lo<(anonymous?m->heap:minimum) || lo>=ceiling || size>ceiling-lo)return -22;
-            for(i=(lo-m->base)/RYZ_PAGE;i<(lo+size-m->base)/RYZ_PAGE;i++)if(!(m->pages[i]&16) && !(anonymous && lo>=m->heap && lo+size<=alignpage(m->brk)))return -1;
+            for(i=(lo-m->base)/RYZ_PAGE;i<(lo+size-m->base)/RYZ_PAGE;i++)if(!(VM_PAGES(m)[i]&16) && !(anonymous && lo>=m->heap && lo+size<=alignpage(m->brk)))return -1;
         }else{
             if(lo<minimum || lo>=ceiling || (lo & (RYZ_PAGE-1)) || size>ceiling-lo || !freepages(m,lo,lo+size)){
                 if(minimum>ceiling || size>ceiling-minimum)return -12;
-                at=ceiling-size;
-                for(;;){if(freepages(m,at,at+size))break;if(at==minimum)return -12;at-=RYZ_PAGE;}
-                lo=at;
+                lo=vm_gap(m,size);
+                if(!lo)return -12;
             }
         }
         hi=lo+size;
@@ -123,8 +144,14 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
         flags=RYZ_MAP|16|((prot&1)?RYZ_READ:0)|((prot&2)?RYZ_WRITE:0)|((prot&4)?RYZ_EXEC:0);
         if(file && !(prot&2))flags|=64;
         if(node || (anonymous && shared)){flags|=RYZ_SHARED_FILE;if(prot&2)flags|=RYZ_READ;}
-        memset(m->bytes+(size_t)(lo-m->base),0,(size_t)size);
-        if(file && offset<file->size){uint64_t n=file->size-offset;if(n>size)n=size;memcpy(m->bytes+(size_t)(lo-m->base),file->image+(size_t)offset,(size_t)n);}
+        app_reset(m,lo,hi);
+        if(m->vm && file && offset<file->size){
+            for(i=0;i<size && offset+i<file->size;i+=RYZ_PAGE){
+                size_t page=(size_t)((lo+i-m->base)/RYZ_PAGE);
+                m->vm->state[page]=(unsigned char)(RYZ_GRANT+p->fds[r->r8].vnode);
+                m->vm->offset[page]=(uint16_t)((offset+i)/RYZ_PAGE);
+            }
+        }else if(file && offset<file->size){uint64_t n=file->size-offset;if(n>size)n=size;memcpy(m->bytes+(size_t)(lo-m->base),file->image+(size_t)offset,(size_t)n);}
         mark(m,lo,hi,flags);
         if(node || (anonymous && shared))for(i=0;i<size;i+=RYZ_PAGE){
             RyzFilePage *binding=&m->filepages[m->file_count++];memset(binding,0,sizeof(*binding));
@@ -147,19 +174,19 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
     if((lo & (RYZ_PAGE-1)) || lo<m->base || lo>=m->base+m->size || size>m->base+m->size-lo)return -22;
     hi=lo+size;
     if(r->rax==26){
-        for(i=(lo-m->base)/RYZ_PAGE;i<(hi-m->base)/RYZ_PAGE;i++)if(!(m->pages[i]&RYZ_MAP))return -12;
+        for(i=(lo-m->base)/RYZ_PAGE;i<(hi-m->base)/RYZ_PAGE;i++)if(!(VM_PAGES(m)[i]&RYZ_MAP))return -12;
         ryz_memory_commit(m,1);return 0;
     }
-    if(r->rax==11){file_unbind(m,lo,hi);vm_region(m,lo,hi,0);mark(m,lo,hi,0);memset(m->bytes+(size_t)(lo-m->base),0,(size_t)size);return 0;}
+    if(r->rax==11){file_unbind(m,lo,hi);vm_region(m,lo,hi,0);mark(m,lo,hi,0);app_reset(m,lo,hi);return 0;}
     if((prot & ~UINT64_C(7)) || (prot&6)==6)return -1;
     for(i=(lo-m->base)/RYZ_PAGE;i<(hi-m->base)/RYZ_PAGE;i++){
-        if(!(m->pages[i]&RYZ_MAP))return -12;
-        if((prot&4) && !(m->pages[i]&64))return -1;
+        if(!(VM_PAGES(m)[i]&RYZ_MAP))return -12;
+        if((prot&4) && !(VM_PAGES(m)[i]&64))return -1;
     }
     if(prot&2)for(i=0;i<m->file_count;i++)if(m->filepages[i].page>=lo && m->filepages[i].page<hi && !m->filepages[i].maywrite)return -13;
     for(i=(lo-m->base)/RYZ_PAGE;i<(hi-m->base)/RYZ_PAGE;i++){
-        flags=m->pages[i] & (RYZ_MAP|16|64|RYZ_SHARED_FILE);if(prot&2){flags&=~64U;if(flags&RYZ_SHARED_FILE)flags|=RYZ_READ;}
-        m->pages[i]=(unsigned char)(flags|((prot&1)?RYZ_READ:0)|((prot&2)?RYZ_WRITE:0)|((prot&4)?RYZ_EXEC:0));
+        flags=VM_PAGES(m)[i] & (RYZ_MAP|16|64|RYZ_SHARED_FILE);if(prot&2){flags&=~64U;if(flags&RYZ_SHARED_FILE)flags|=RYZ_READ;}
+        VM_PAGES(m)[i]=(unsigned char)(flags|((prot&1)?RYZ_READ:0)|((prot&2)?RYZ_WRITE:0)|((prot&4)?RYZ_EXEC:0));
     }
     return 0;
 }
@@ -181,12 +208,12 @@ int64_t ryz_memory_call(void *context, const RyzLinuxRegs *r)
             if (!freepages(m,old,hi) || !address_admit(m,old,hi))
                 return (int64_t)m->brk;
             mark(m,old,hi,RYZ_MAP|RYZ_READ|RYZ_WRITE);
-            memset(m->bytes + (size_t)(old-m->base),0,(size_t)(hi-old));
+            app_reset(m,old,hi);
         } else if (hi < old) {
             file_unbind(m,hi,old);
             vm_region(m,hi,old,0);
             mark(m,hi,old,0);
-            memset(m->bytes + (size_t)(hi-m->base),0,(size_t)(old-hi));
+            app_reset(m,hi,old);
         }
         m->brk = lo;
         return (int64_t)lo;
@@ -233,7 +260,7 @@ int64_t ryz_memory_call(void *context, const RyzLinuxRegs *r)
         if ((r->rdx & ~UINT64_C(3)) != 0)
             return -1;
         for (i=(lo-m->base)/RYZ_PAGE;i<(hi-m->base)/RYZ_PAGE;++i)
-            if ((m->pages[i] & RYZ_MAP) == 0)
+            if ((VM_PAGES(m)[i] & RYZ_MAP) == 0)
                 return -12; /* Validate whole range before changing any page. */
         flags = RYZ_MAP | ((r->rdx&1) ? RYZ_READ:0) | ((r->rdx&2) ? RYZ_WRITE:0);
         mark(m,lo,hi,flags);

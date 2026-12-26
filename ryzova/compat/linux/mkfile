@@ -16,4 +16,6 @@ HFILES=$HFILES paged_shell.h paged_tasks.h
 </sys/src/cmd/mkone
 
 syscall.$O: syscall_events.h syscall_memfd.h
-memory.$O: memory_resize.h
+memory.$O: memory_resize.h app_pages.h
+native_runner.$O: console.h
+cpu.$O: app_exec.h

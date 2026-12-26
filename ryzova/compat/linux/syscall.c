@@ -53,13 +53,13 @@ static int guest_range(const RyzLinuxProcess *p, uint64_t address,
     *pointer = p->guest_bytes + (size_t)delta;
     return 1;
 }
-int ryz_linux_process_init(RyzLinuxProcess *p, uint32_t namespace_id,
+int ryz_linux_app_init(RyzLinuxProcess *p, uint32_t namespace_id,
     uint32_t pid, uint32_t uid, uint32_t gid, uint64_t guest_base,
     unsigned char *guest_bytes, size_t guest_size,
     RyzLinuxWrite write_output, void *write_context)
 {
     if (p == NULL || guest_bytes == NULL || guest_size == 0 ||
-        guest_size > 64U * 1024U * 1024U || pid == 0 || namespace_id == 0 ||
+        guest_size > RYZ_VM_SPAN || pid == 0 || namespace_id == 0 ||
         guest_base > UINT64_MAX - (uint64_t)guest_size)
         return -L_EINVAL;
     memset(p, 0, sizeof(*p));
@@ -82,6 +82,14 @@ int ryz_linux_process_init(RyzLinuxProcess *p, uint32_t namespace_id,
     p->fds[1].open = 1;
     p->fds[2].open = 1;
     return 0;
+}
+int ryz_linux_process_init(RyzLinuxProcess *p, uint32_t namespace_id,
+    uint32_t pid, uint32_t uid, uint32_t gid, uint64_t guest_base,
+    unsigned char *guest_bytes, size_t guest_size,
+    RyzLinuxWrite write_output, void *write_context)
+{
+    if(guest_size>64U*1024U*1024U)return -L_EINVAL;
+    return ryz_linux_app_init(p,namespace_id,pid,uid,gid,guest_base,guest_bytes,guest_size,write_output,write_context);
 }
 static void world_pull(RyzLinuxProcess *p)
 {

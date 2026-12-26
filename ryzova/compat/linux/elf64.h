@@ -44,6 +44,7 @@ typedef struct RyzElf64Source {
     void *context;
     int (*read)(void *,uint64_t,unsigned char *,size_t);
 } RyzElf64Source;
+int ryz_elf64_plan_app(const unsigned char *,size_t,uint64_t,uint64_t,RyzElf64Plan *);
 int ryz_elf64_plan_paged(const unsigned char *,size_t,uint64_t,RyzElf64Plan *);
 int ryz_elf64_plan_window(const unsigned char *,size_t,uint64_t,RyzElf64Plan *);
 int ryz_elf64_plan_relocated(const unsigned char *,size_t,uint64_t,int,RyzElf64Plan *);

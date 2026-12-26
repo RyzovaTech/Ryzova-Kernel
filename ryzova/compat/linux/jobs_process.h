@@ -17,8 +17,8 @@ static int process_call(Jobs *jobs,Task *task,const RyzLinuxRegs *r,int64_t *ans
         switch(resource){
         case 7:soft=p->file_limit;hard=p->file_hard;cap=RYZ_LINUX_FD_MAX;break;
         case 6:soft=p->nproc_limit;hard=p->nproc_hard;cap=RYZ_JOB_TASKS;break;
-        case 9:soft=p->address_limit;hard=p->address_hard;cap=RYZ_PROCESS_MAX_SPAN;break;
-        case 3:soft=hard=cap=RYZ_PROCESS_STACK;break;
+        case 9:soft=p->address_limit;hard=p->address_hard;cap=jobs->capacity;break;
+        case 3:soft=hard=cap=jobs->world.large_jobs?RYZ_LARGE_STACK:RYZ_PROCESS_STACK;break;
         case 4:soft=hard=cap=0;break;
         default:*answer=-22;return RYZ_VM_OK;
         }
