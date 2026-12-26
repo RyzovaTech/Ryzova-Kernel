@@ -34,12 +34,12 @@ h9parse(H8Device *out, int id, unsigned char *d, int nd,
 /* Only the first kernel-formatted line belongs to the port inventory.
  * The following device-provided strings may contain misleading text. */
 int
-h9match(char *line, int hub, int port, int pinned)
+h9location(char *line, int *hub, int *port, int *busy)
 {
 	char *s, *fields[32];
 	int n;
 
-	if(!line || hub < 1 || port < 1)
+	if(!line || !hub || !port || !busy)
 		return 0;
 	s = strchr(line, '\n');
 	if(!s)
@@ -58,7 +58,19 @@ h9match(char *line, int hub, int port, int pinned)
 	if(n != 26 || strcmp(fields[0], "enabled") || strcmp(fields[1], "control") ||
 	   strcmp(fields[2], "rw") || strcmp(fields[17], "hub") || strcmp(fields[19], "port") ||
 	   strcmp(fields[21], "rootport") || strcmp(fields[23], "addr") ||
-	   strcmp(fields[25], pinned ? "busy" : "idle"))
+	   (strcmp(fields[25], "busy") && strcmp(fields[25], "idle")))
 		return 0;
-	return h6address(fields[18]) == hub && h6address(fields[20]) == port;
+	*busy = !strcmp(fields[25], "busy");
+	*hub = h6address(fields[18]);
+	*port = h6address(fields[20]);
+	return (*hub && *port) || (!strcmp(fields[18], "0") && !strcmp(fields[20], "0"));
+}
+
+int
+h9match(char *line, int hub, int port, int pinned)
+{
+	int h, p, busy;
+
+	return hub > 0 && port > 0 && h9location(line, &h, &p, &busy) &&
+		h == hub && p == port && busy == (pinned != 0);
 }

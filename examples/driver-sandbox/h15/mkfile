@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# From the H2 build directory run mk -f ../h15/mkfile h15hw
+<../h13/mkfile
+H15=../h15
+H15FLAGS=$H13FLAGS -DH15_RUNTIME
+H15HEADERS=$H15/h15.h $H13HEADERS
+H15HW=$H13FILES h15framework.$O $H13COMMON h14partition.$O h15catalog.$O h15native.$O
+
+h15framework.$O: $H11/framework.c $H15HEADERS
+	$CC $H15FLAGS -o $target $H11/framework.c
+
+h15catalog.$O: $H15/catalog.c $H15HEADERS
+	$CC $H15FLAGS -o $target $H15/catalog.c
+
+h15native.$O: $H15/native.c $H15HEADERS
+	$CC $H15FLAGS -o $target $H15/native.c
+
+h15hw: h7worker h11worker h12worker h13worker $H15HW $H5COMMON
+	$LD -o $target $H15HW $H5COMMON
+
+clean15:V:
+	rm -f h15hw h15framework.$O h15catalog.$O h15native.$O

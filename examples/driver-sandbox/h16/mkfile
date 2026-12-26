@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Run from examples/driver-sandbox/h2
+<../h11/mkfile
+H16=../h16
+H16FLAGS=$H11FLAGS -DH16_RUNTIME
+H16HEADERS=$H16/h16.h $H11HEADERS
+H16COMMON=h11main.$O h16framework.$O h16drivers.$O h16broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h16framework.$O: $H11/framework.c $H16HEADERS
+	$CC $H16FLAGS -o $target $H11/framework.c
+
+h16broker.$O: $H8/broker.c $H16HEADERS
+	$CC $H16FLAGS -o $target $H8/broker.c
+
+h16control.$O: $H8/usb.c $H16HEADERS qemu.h $USB/usb.h
+	$CC $H16FLAGS -o $target $H8/usb.c
+
+h16guard.$O: $H16/guard.c $H16HEADERS
+	$CC $H16FLAGS -o $target $H16/guard.c
+
+h16drivers.$O: $H16/drivers.c $H16HEADERS
+	$CC $H16FLAGS -o $target $H16/drivers.c
+
+h16usb: h7worker h11worker h16guard.$O $H16COMMON $H5COMMON
+	$LD -o $target h16guard.$O $H16COMMON $H5COMMON
+
+h16exit.$O: $H16/guard.c $H16HEADERS
+	$CC $H16FLAGS -DH16_EXIT_TEST -o $target $H16/guard.c
+
+h16fault: h7worker h11worker h16exit.$O $H16COMMON $H5COMMON
+	$LD -o $target h16exit.$O $H16COMMON $H5COMMON
+
+clean16:V:
+	rm -f h16usb h16fault h16framework.$O h16broker.$O h16control.$O h16guard.$O h16drivers.$O h16exit.$O

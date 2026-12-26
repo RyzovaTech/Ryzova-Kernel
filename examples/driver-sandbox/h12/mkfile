@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# From the H2 build directory run mk -f ../h12/mkfile h12usb
+<../h11/mkfile
+H12=../h12
+H12FLAGS=$H11FLAGS -DH12_RUNTIME
+H12HEADERS=$H12/h12.h $H11HEADERS
+H12USB=h12main.$O h12framework.$O h12watch.$O h12read.$O h12status.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h11control.$O h9port.$O h9broker.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h12main.$O: native.c $H12HEADERS
+	$CC $H12FLAGS -DH2_QEMU -o $target native.c
+
+h12framework.$O: $H11/framework.c $H12HEADERS
+	$CC $H12FLAGS -o $target $H11/framework.c
+
+h12watch.$O: $H12/watch.c $H12HEADERS
+	$CC $H12FLAGS -o $target $H12/watch.c
+
+h12read.$O: $H12/read.c $H12HEADERS
+	$CC $H12FLAGS -o $target $H12/read.c
+
+h12status.$O: $H12/status.c $H12HEADERS
+	$CC $H12FLAGS -o $target $H12/status.c
+
+h12child.$O: native.c $H12HEADERS
+	$CC $CFLAGS -DH5_RUNTIME -DH12_CHILD -o $target native.c
+
+h12worker.$O: $H12/worker.c $H12HEADERS
+	$CC $H12FLAGS -o $target $H12/worker.c
+
+h12worker: h12child.$O h12worker.$O h12status.$O
+	$LD -o $target $prereq
+
+h12usb: h7worker h11worker h12worker $H12USB $H5COMMON
+	$LD -o $target $H12USB $H5COMMON
+
+clean12:V:
+	rm -f h12worker h12usb h12main.$O h12child.$O h12worker.$O h12status.$O h12framework.$O h12watch.$O h12read.$O

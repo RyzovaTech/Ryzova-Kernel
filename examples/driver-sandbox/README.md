@@ -20,6 +20,18 @@ The [H9 hotplug manager](h9/README.md) watches one USB port in the terminal,
 invalidates old approvals on detach and recovers after an interrupted batch.
 The [H10 multi-device manager](h10/README.md) runs two to four independent
 port brokers from a single foreground command.
+The [H11 USB class framework](h11/README.md) dispatches approved HID
+reports and read-only storage capacity queries from the same terminal tool.
+The [H12 block reader](h12/README.md) adds bounded storage reads,
+fresh approval after disconnect and emulated USB 2 and USB 3 recovery tests.
+The [H13 filesystem sandbox](h13/README.md) adds read-only FAT16 directory
+listing and bounded file display on the same foreground monitor.
+[H14 partition selection](h14/README.md) extends that monitor to FAT32 and
+primary MBR partitions on read-only USB media.
+[H15 hardware discovery](h15/README.md) lists PCI functions, finds USB
+interfaces by role and reviews driver candidates before explicit approval.
+The [H16 guard](h16/README.md) scopes one-use permissions and explicit
+worker recovery to individual USB ports.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It
