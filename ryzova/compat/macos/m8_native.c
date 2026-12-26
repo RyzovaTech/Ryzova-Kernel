@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-#include "../windows/demand.h"
+#include "m20_demand.h"
 #include "m8_start.h"
 #include "m8_stdin.h"
 #include "grant.h"
@@ -67,7 +67,7 @@ main(int argc, char **argv)
     const char *alias = nil, *error;
     char *image_path = nil, *input_path = nil;
     const char *const *guest_argv = nil;
-    int workers = 0;
+    int workers = 0, objc = 0;
     Mac14Input libs[Mac14Libraries];
     unsigned int count = 0, i, remaining;
     char *library[Mac14Libraries];
@@ -78,8 +78,7 @@ main(int argc, char **argv)
     char *database_dir = nil;
 
     if(argc>=2 && !strcmp(argv[1],"--demand")){
-        if(argc!=4 && argc!=6)sysfatal("expected --demand MIB [--swap MIB] IMAGE");
-        if(dm_run(1,argc-2,argv+2))exits("demand");
+        if(m20_run(argc-2,argv+2))exits("demand");
         exits(nil);
     }
     if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;argc--;argv++;}
@@ -99,7 +98,7 @@ main(int argc, char **argv)
         input_path = argv[3];
         guest_argc = nelem(query);
         guest_argv = query;
-    }else if(argc>=5 && (!strcmp(argv[1], "--run") || !strcmp(argv[1], "--stdin") ||
+    }else if(argc>=5 && (!strcmp(argv[1], "--objc") || !strcmp(argv[1], "--run") || !strcmp(argv[1], "--stdin") ||
                           !strcmp(argv[1], "--stream") || !strcmp(argv[1], "--parallel"))){
         if(!strcmp(argv[1], "--parallel")){
             if(argc<7 || argv[2][0]<'2' || argv[2][0]>'4' || argv[2][1] || strcmp(argv[3], "--stdin"))
@@ -110,17 +109,23 @@ main(int argc, char **argv)
         }
         at = 2;
         live = !strcmp(argv[1], "--stream");
+        objc = !strcmp(argv[1], "--objc");
+        if(objc && cw_present)sysfatal("objc requires terminal mode");
         if(live || !strcmp(argv[1], "--stdin")){
             if(cw_present)
                 sysfatal("stdin requires terminal mode");
             redirected = !live;
         }
-        else if(!strcmp(argv[at], "--dylib")){
+        else if(objc || !strcmp(argv[at], "--dylib")){
             while(at<argc && !strcmp(argv[at], "--dylib")){
                 if(cw_present || count>=Mac14Libraries || at+1>=argc)
                     sysfatal("dyld: expected one or two libraries in terminal mode");
                 library[count++] = argv[at+1];
                 at += 2;
+            }
+            if(objc && at<argc && !strcmp(argv[at],"--stdin")){
+                redirected=1;
+                at++;
             }
         }
         else if(argc>=8 && !strcmp(argv[at], "--read-only")){
@@ -147,7 +152,7 @@ main(int argc, char **argv)
         guest_argc = argc-at-2;
         guest_argv = (const char *const *)(argv+at+2);
     }else
-        sysfatal("usage: compact-macos-m8 [--memory MIB] (--stream | --stdin | --run [--dylib FILE ... | --read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
+        sysfatal("usage: compact-macos-m8 [--memory MIB] (--stream | --stdin | --objc [--dylib FILE ...] [--stdin] | --run [--dylib FILE ... | --read-only NAME FILE | --database NAME DIR | --database-journal NAME DIR BARRIER]) MACH-O|BUNDLE.app -- ARGV0 [ARG ...]");
     image = read_file(image_path, &image_bytes, Mac8Limit, 0);
     if(image_bytes<4 || memcmp(image,"\xcf\xfa\xed\xfe",4))
         sysfatal("expected 64-bit little-endian Mach-O");
@@ -208,7 +213,13 @@ main(int argc, char **argv)
             sysfatal("parallel batch stopped (%d)", status);
         exits(nil);
     }
-    if(count){
+    if(objc){
+        status = mac19_run(image, image_bytes, arena, Mac8ArenaBytes, guard,
+                           guest_argc, guest_argv, Mac8MaxBudget, libs, count,
+                           input, input_bytes, &error, &result);
+        if(error)
+            sysfatal("%s", error);
+    }else if(count){
         status = mac14_run(image, image_bytes, arena, Mac8ArenaBytes, guard, guest_argc,
                            guest_argv, Mac8MaxBudget, libs, count, &error, &result);
         if(error)

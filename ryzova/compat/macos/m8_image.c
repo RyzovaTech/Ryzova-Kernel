@@ -103,7 +103,7 @@ mac8_access(const Mac8Image *plan, U64 at, U32 bytes, U32 rights)
  * __PAGEZERO is a guard region and never consumes backing storage. */
 static int
 segment(const Byte *cmd, U32 size, U32 length, U32 i, U64 *preferred,
-        Mac8Image *plan, U32 *text_start, U32 *text_bytes, int sparse, int gui)
+        Mac8Image *plan, U32 *text_start, U32 *text_bytes, int sparse, int gui, Mac15Info *objc)
 {
     static const char *names[] = {"__PAGEZERO", "__TEXT", "__DATA_CONST", "__DATA", "__LINKEDIT"};
     static const U32 rights[] = {0, 5, 3, 3, 1};
@@ -157,12 +157,26 @@ segment(const Byte *cmd, U32 size, U32 length, U32 i, U64 *preferred,
         }else{
             if((i==3 && plan->bss_bytes) ||
                (flags!=0 && flags!=2 && flags!=6 && flags!=8 &&
-                !(gui && sparse && i==3 && flags==5 && fixed(sec,"__objc_selrefs")) &&
+                !(i==3 && flags==5 && (objc || (gui && sparse)) && fixed(sec,"__objc_selrefs")) &&
                 !(sparse && i==3 && flags==7 && fixed(sec,"__la_symbol_ptr")) &&
                 !(flags==11 && i==1 && fixed(sec,"__eh_frame"))) ||
                !within(va,file,start,bytes) || u32(sec+48)!=off+(start-va))
                 return 0;
         }
+        if(objc && (fixed(sec,"__objc_classlist") || fixed(sec,"__objc_selrefs"))){
+            if((i!=2 && i!=3) || start%8 || !bytes || bytes%8 || flags==1)return 0;
+            if(fixed(sec,"__objc_classlist")){
+                if(objc->classes || bytes/8>Mac15Classes)return 0;
+                objc->classes=start-*preferred;
+                objc->count=bytes/8;
+            }else{
+                if(objc->selectors || bytes/8>Mac15Selectors)return 0;
+                objc->selectors=start-*preferred;
+                objc->refs=bytes/8;
+            }
+        }
+        if(objc && (fixed(sec,"__objc_catlist") || fixed(sec,"__objc_nlclslist") ||
+                     fixed(sec,"__objc_nlcatlist")))return 0;
         if(i==1 && fixed(sec,"__text")){
             if(*text_bytes || flags || !bytes || (u32(sec+64)&0x80000000U)==0)
                 return 0;
@@ -190,7 +204,7 @@ walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *ar
     U32 previous, next, ordinal, bind_count=0, rebase_count=0, fixup_pages=0;
     U64 value, target, resolved;
     U32 segments=o?o->segments:Mac8Segments, header=4+4*segments, index;
-    U32 token=o?o->tokens:0, base=o?o->base:0;
+    U32 token=o?o->tokens:0, base=o?o->base:0, objc=o?o->objc.ordinal:0;
     Byte referenced[Mac8Imports];
     const Mac8Segment *s;
     unsigned int j;
@@ -206,11 +220,11 @@ walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *ar
     plan->imports=i;
     for(i=0; i<plan->imports; i++){
         name=u32(p+imports+4*i);
-        if(!(name&511) || ((name&511)!=system && (!zlib || (name&511)!=zlib) &&
+        if(!(name&511) || ((name&511)!=system && (name&511)!=objc && (!zlib || (name&511)!=zlib) &&
            (!o || (name&511)>o->dependencies || !o->provider[name&511])) ||
            !span(length-symbols,name>>9,2))
             return 0;
-        plan->system_import[i]=(name&511)==system;
+        plan->system_import[i]=(name&511)==objc?Mac15Import:(name&511)==system;
         at=symbols+(name>>9);
         if(p[at]!='_')
             return 0;
@@ -269,7 +283,7 @@ walk_chains(const Byte *image, U32 offset, U32 length, Mac8Image *plan, Byte *ar
                         target=private_bind(o,u32(p+imports+4*ordinal)&511,image+name);
                         if(!target)return 0;
                     }
-                    if(arena && bind && plan->system_import[ordinal]){
+                    if(arena && bind && plan->system_import[ordinal]==1){
                         resolved=bind((const char *)image+plan->names[ordinal]);
                         if(resolved)
                             target=resolved;
@@ -386,6 +400,7 @@ classic_stream(const Byte *image, U32 off, U32 bytes, int rebase,
                 if(!name || !ordinal || n>=Mac8Imports-token)return 0;
                 target=0;
                 if(ordinal==system)plan->system_import[n]=1;
+                else if(o && ordinal==o->objc.ordinal)plan->system_import[n]=Mac15Import;
                 else if(o){
                     target=private_bind(o,ordinal,image+name);
                     if(!target)return 0;
@@ -480,7 +495,8 @@ load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image
                 if(index<=last || (!last && index!=1))return 0;
             }
             if(!segment(cmd,size,length,index,&preferred,&plan,&text_start,&text_bytes,
-                        (flags&0x100000U)!=0,graphics!=0))return 0;
+                        (flags&0x100000U)!=0,graphics!=0,
+                        o && o->objc.enabled?&o->objc:0))return 0;
             if(o)o->index[nsegments]=index;
             last=index;
             nsegments++;
@@ -501,10 +517,13 @@ load_profile(const Byte *image, U32 length, Byte *arena, U32 capacity, Mac8Image
             bit=1;
             break;
         case Dylib:
-            if(size<24 || (o && libraries>=Mac14Libraries+1))return 0;
+            if(size<24 || (o && libraries>=Mac14Libraries+1+o->objc.enabled))return 0;
             if(load_path(cmd,size,24,"/usr/lib/libSystem.B.dylib")){
                 bit=2;
                 system=++libraries;
+            }else if(o && o->objc.enabled && load_path(cmd,size,24,"/usr/lib/libobjc.A.dylib")){
+                bit=65536;
+                o->objc.ordinal=++libraries;
             }else if(o){
                 const char *key=install_key(cmd,size);
                 if(!key)return 0;

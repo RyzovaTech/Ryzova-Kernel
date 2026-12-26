@@ -18,9 +18,16 @@ struct Mac14Symbol {
     unsigned int offset;
 };
 
+/* Extra validated section ranges for the explicit Objective-C entry. */
+enum { Mac15Import = 4, Mac15Classes = 16, Mac15Selectors = 128 };
+typedef struct Mac15Info Mac15Info;
+struct Mac15Info {
+    unsigned int enabled, ordinal, classes, count, selectors, refs;
+};
 typedef struct Mac14Object Mac14Object;
 struct Mac14Object {
     Mac8Image plan;
+    Mac15Info objc;
     Mac14Input file;
     unsigned long long preferred;
     unsigned int base, text, text_size, id, version, references;
@@ -29,9 +36,9 @@ struct Mac14Object {
     /* Match Mach-O segment indices even when a dylib omits data segments. */
     unsigned int segments, index[Mac8Segments];
     unsigned int dependencies, system, tokens;
-    const char *need[Mac14Libraries+2];
-    unsigned int minimum[Mac14Libraries+2];
-    Mac14Object *provider[Mac14Libraries+2];
+    const char *need[Mac14Libraries+3];
+    unsigned int minimum[Mac14Libraries+3];
+    Mac14Object *provider[Mac14Libraries+3];
     Mac14Symbol symbol[Mac14Exports];
 };
 

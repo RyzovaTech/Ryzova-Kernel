@@ -35,6 +35,7 @@ typedef struct ryz_objc_class {
     uint32_t                method_count;
     ryz_objc_method_t       methods[RYZ_OBJC_MAX_METHODS];
     ryz_objc_cache_entry_t  cache[RYZ_OBJC_CACHE_SIZE];
+    uint64_t                cache_generation;
     uint64_t                cache_hits;
     uint64_t                cache_misses;
 } ryz_objc_class_t;
@@ -68,6 +69,7 @@ typedef void (*ryz_gcd_block_t)(void *ctx);
 typedef struct ryz_gcd_queue ryz_gcd_queue_t;
 
 ryz_gcd_queue_t *ryz_gcd_create_queue(uint32_t worker_count); /* 1 => serial FIFO */
+/* Stop external submitters before destruction. Never wait or destroy from a queue worker. */
 void             ryz_gcd_destroy_queue(ryz_gcd_queue_t *q);
 int              ryz_gcd_async(ryz_gcd_queue_t *q, ryz_gcd_block_t fn, void *ctx);
 int              ryz_gcd_barrier_sync(ryz_gcd_queue_t *q, ryz_gcd_block_t fn, void *ctx);

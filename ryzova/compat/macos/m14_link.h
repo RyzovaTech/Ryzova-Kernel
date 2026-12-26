@@ -9,7 +9,7 @@ match_dependencies(Mac14Link *link)
     for(i=0;i<=link->count;i++){
         o=&link->object[i];
         for(j=1;j<=o->dependencies;j++){
-            if(j==o->system)continue;
+            if(j==o->system || j==o->objc.ordinal)continue;
             for(k=1;k<=link->count;k++){
                 p=&link->object[k];
                 if(strcmp(o->need[j],(const char *)p->file.bytes+p->id))continue;
@@ -57,7 +57,7 @@ mac14_link(Mac14Link *link, Byte *arena, U32 capacity, Mac8Image *out, Mac8Bind 
     U32 i, j, top=0, imports=0;
     const char *error;
     TrieNode *nodes;
-    if(!link || !link->count || link->count>Mac14Libraries || !arena || !out)
+    if(!link || (!link->count && !link->object[0].objc.enabled) || link->count>Mac14Libraries || !arena || !out)
         return "dyld: invalid input";
     if(capacity>Mac8Limit)capacity=Mac8Limit;
     ryzmem_space(&space,capacity);
@@ -65,6 +65,7 @@ mac14_link(Mac14Link *link, Byte *arena, U32 capacity, Mac8Image *out, Mac8Bind 
         o=&link->object[i];
         if(!load_profile(o->file.bytes,o->file.size,arena,capacity,&o->plan,0,0,o,i!=0))
             return "dyld: invalid Mach-O layout";
+        if(o->objc.enabled && !o->objc.ordinal)return "objc: libobjc.A.dylib required";
         if(o->plan.cpu!=link->object[0].plan.cpu)return "dyld: CPU mismatch";
         top=(top+o->plan.page-1)&~(o->plan.page-1);
         if(!span(capacity,top,o->plan.mapped_bytes))return "dyld: image limit exceeded";
