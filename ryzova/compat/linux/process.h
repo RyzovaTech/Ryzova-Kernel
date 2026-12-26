@@ -4,8 +4,10 @@
 #include "subset_vm.h"
 #include "elf64.h"
 #define RYZ_PROCESS_MAX_SPAN (16U * 1024U * 1024U)
+#define RYZ_APP_SPAN (48U * 1024U * 1024U)
 #define RYZ_PROCESS_IMAGE_MAX (4U * 1024U * 1024U)
 #define RYZ_PROCESS_STACK 65536U
+#define RYZ_LARGE_STACK 524288U
 #define RYZ_PROCESS_STEPS 262144U
 #define RYZ_PROCESS_ARGS 16U
 #define RYZ_PAGE 4096U
@@ -31,7 +33,31 @@ typedef struct RyzPagedInput {
     void *context;
     int finite; /* Source was already checked for EOF at or below the limit. */
 } RyzPagedInput;
+/* Only the demand-paged jobs profiles allocate this table. A page belongs to a load segment,
+ * a buffered executable grant or an anonymous mapping. */
+#define RYZ_VM_PAGES (RYZ_COW_SPAN/RYZ_PAGE)
+#define RYZ_READY 128U
+#define RYZ_GRANT 64U
+typedef struct RyzAppSpace {
+    const RyzElf64Source *source;
+    const unsigned char *images[2];
+    RyzElf64Plan plans[2];
+    unsigned char pages[RYZ_VM_PAGES],region[RYZ_VM_PAGES],state[RYZ_VM_PAGES];
+    uint16_t offset[RYZ_VM_PAGES];
+    unsigned int live,peak;
+    /* A loan always names the arena holding the original bytes, never
+     * a chain. Slot numbers are private to a family of fork snapshots. */
+    struct RyzAppSpace *peer[RYZ_COW_SLOTS];
+    unsigned char *cow_bytes;
+    unsigned int slot;
+    uint64_t shared,write_copies,read_copies,handoffs;
+    uint64_t faults,elf_faults,grant_faults,discarded,read_bytes;
+    void (*release)(unsigned char *,size_t);
+} RyzAppSpace;
+#define VM_PAGES(m) ((m)->vm?(m)->vm->pages:(m)->pages)
+#define VM_REGION(m) ((m)->vm?(m)->vm->region:(m)->region)
 typedef struct RyzLinuxMemory {
+    RyzAppSpace *vm;
     const RyzPagedInput *paged_input;
     unsigned char *bytes;
     uint64_t base, size, heap, brk, stack;
@@ -42,8 +68,9 @@ typedef struct RyzLinuxMemory {
     uint64_t file_dirty, bus_address;
     unsigned char *file_baseline;
     RyzLinuxProcess *process;
-    unsigned char pages[RYZ_PROCESS_MAX_SPAN / RYZ_PAGE];
-    unsigned char region[RYZ_PROCESS_MAX_SPAN / RYZ_PAGE];
+    unsigned int mapped_pages,tracked;
+    unsigned char pages[RYZ_APP_SPAN / RYZ_PAGE];
+    unsigned char region[RYZ_APP_SPAN / RYZ_PAGE];
     /* Optional sparse backend. No contiguous arena is exposed in this mode. */
     void *pager;
     /* A NULL buffer asks only for a permission check, including R|W. */
@@ -92,8 +119,10 @@ void ryz_cpu_init(RyzCpu *,RyzLinuxProcess *,RyzLinuxMemory *,uint64_t,uint64_t,
 int ryz_cpu_tick(RyzCpu *);
 int ryz_cpu_paged_child(RyzCpu *,unsigned,unsigned,int *,int *);
 int ryz_cpu_slice(RyzCpu *,unsigned int *,uint64_t *);
+int ryz_prepare_vm(const unsigned char *,size_t,unsigned char *,size_t,const RyzProcessArgs *,
+    RyzLinuxWorld *,RyzLinuxMemory *,uint64_t *,uint64_t *,RyzAppSpace *);
 int ryz_prepare_job(const unsigned char *,size_t,unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxWorld *,RyzLinuxMemory *,uint64_t *,uint64_t *);
-int ryz_prepare_segments(const unsigned char *,size_t,const RyzElf64Source *,
+int ryz_prepare_segments(const unsigned char *,size_t,const RyzElf64Source *,unsigned int,
     unsigned char *,size_t,const RyzProcessArgs *,RyzLinuxMemory *,uint64_t *,uint64_t *);
 int ryz_prepare_process(const unsigned char *,size_t,unsigned char *,size_t,
     const RyzProcessArgs *,RyzLinuxMemory *,uint64_t *,uint64_t *);

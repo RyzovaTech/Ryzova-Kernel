@@ -16,7 +16,9 @@ typedef struct RyzVmResult {
     uint32_t syscall_count;
     uint32_t forks,execs,peak_tasks,blocked_syscalls;
     uint64_t last_rip,pipe_bytes;
-    uint64_t arena_peak_bytes;
+    uint64_t vm_faults,vm_elf,vm_grants,vm_peak,vm_discarded,vm_reads,vm_copied;
+    uint64_t vm_shared,vm_write_copies,vm_read_copies,vm_handoffs;
+    uint64_t arena_peak_bytes,mapped_peak,unmapped_bytes;
     uint32_t shared_peak_pages;
     int exited;
     uint8_t exit_status;

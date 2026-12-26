@@ -6,6 +6,15 @@
 #include "namespace.h"
 #include "terminal.h"
 
+#define RYZ_APP_PROFILE 2U
+#define RYZ_VM_PROFILE 3U
+#define RYZ_FORK_PROFILE 4U
+#define RYZ_COW_PROFILE 5U
+#define RYZ_COW_SPAN (1024U*1024U*1024U)
+#define RYZ_COW_SLOTS 3U
+#define RYZ_PROFILE_SPAN(p) ((p)==RYZ_COW_PROFILE?RYZ_COW_SPAN:((p)==RYZ_FORK_PROFILE?RYZ_FORK_SPAN:RYZ_VM_SPAN))
+#define RYZ_FORK_SPAN (512U*1024U*1024U)
+#define RYZ_VM_SPAN (256U*1024U*1024U)
 #define RYZ_LINUX_FD_MAX 16U
 #define RYZ_EPOLL_WAIT(n) ((n)==232 || (n)==281)
 #define RYZ_LINUX_IO_MAX 65536U
@@ -123,6 +132,8 @@ typedef struct RyzLinuxWorld {
     RyzFsOpen resource_open[RYZ_WORLD_DESCRIPTIONS];
     unsigned int resource_anchors[RYZ_FS_MOUNTS],resource_revoked,resource_calls,resource_creates;
     uint64_t resource_bytes;
+    unsigned int large_jobs;
+    uint64_t mapped_peak,unmapped_bytes;
     unsigned int root_tree; /* Explicit guest root profile; never host authority. */
     uint64_t next_inode, clock,random_bytes;
     unsigned int mapped_nodes[RYZ_VFS_NODES];
@@ -182,6 +193,8 @@ int64_t ryz_world_random(RyzLinuxWorld *,unsigned char *,size_t);
 #define RYZ_ACTION(p,i) ((p)->action_owner?(p)->action_owner->signal_actions[(i)]:(p)->signal_actions[(i)])
 
 /* Isolated guest memory window, virtual file-descriptor table and namespace. */
+int ryz_linux_app_init(RyzLinuxProcess *, uint32_t, uint32_t, uint32_t, uint32_t,
+    uint64_t, unsigned char *, size_t, RyzLinuxWrite, void *);
 int ryz_linux_process_init(RyzLinuxProcess *p, uint32_t namespace_id,
     uint32_t pid, uint32_t uid, uint32_t gid, uint64_t guest_base,
     unsigned char *guest_bytes, size_t guest_size,

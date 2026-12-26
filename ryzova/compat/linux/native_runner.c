@@ -9,6 +9,15 @@
 #include "network_plan9.h"
 #include "resource_plan9.h"
 #include "resource_cli.h"
+#include "console.h"
+/* Release only whole interior pages. Never touch malloc metadata. */
+static void
+discard_pages(unsigned char *p,size_t bytes)
+{
+    size_t skip=(RYZ_PAGE-(uintptr)p%RYZ_PAGE)%RYZ_PAGE;
+    if(bytes>=skip+RYZ_PAGE)
+        segfree(p+skip,(bytes-skip)&~(size_t)(RYZ_PAGE-1));
+}
 #define IMAGE_LIMIT (1024U * 1024U)
 
 static unsigned char *
@@ -48,7 +57,7 @@ main(int argc, char **argv)
     const char *env[RYZ_PROCESS_ARGS];
     char *grant_text[RYZ_PROCESS_ARGS],*eq;
     RyzLinuxExec grants[RYZ_PROCESS_ARGS];
-    int drive=0, imagefd;
+    int drive=0, imagefd,profile;
     Dir *info;
     RyzElf64Source backing;
     size_t gi;
@@ -81,11 +90,16 @@ main(int argc, char **argv)
         else if(strcmp(argv[argi],"-M")==0 && argi+1<argc && resources->resources.count<RYZ_FS_MOUNTS){resources->mounts_text[resources->resources.count++]=argv[argi+1];argi+=2;}
         else if(strcmp(argv[argi],"-A")==0 && argi+1<argc && resources->resources.view_count<16){resources->views_text[resources->resources.view_count++]=argv[argi+1];argi+=2;}
         else if(strcmp(argv[argi],"-K")==0 && argi+1<argc && !resources->control){resources->control=argv[argi+1];argi+=2;}
+        else if(!strcmp(argv[argi],"--console")){
+            if(config.terminal)sysfatal("duplicate console option");
+            config.terminal=&console_port;config.console_echoed=1;argi++;
+        }
         else if(strcmp(argv[argi],"-r")==0){config.root_tree=1;jobsmode=processmode=1;argi++;}
         else if(strcmp(argv[argi],"-j")==0){jobsmode=processmode=1;argi++;}
-        else if(strcmp(argv[argi],"-B")==0 && argi+1<argc){char *end;ulong n=strtoul(argv[argi+1],&end,10);if(!n || n>150994944 || *end)sysfatal("invalid aggregate arena budget");config.arena_bytes_max=n;argi+=2;}
-        else if(strcmp(argv[argi],"-b")==0 && argi+1<argc){
-            char *end;ulong n=strtoul(argv[argi+1],&end,10);if(!n || n>16777216 || *end)sysfatal("invalid instruction budget");config.max_steps=(uint32_t)n;argi+=2;
+        else if(strcmp(argv[argi],"-B")==0 && argi+1<argc){if(!ryz_job_arena(&config,argv[argi+1]))sysfatal("invalid aggregate arena budget");argi+=2;}
+        else if(argi+1<argc && (profile=ryz_job_profile(argv[argi]))>=0){
+            if(!ryz_job_budget(&config,argv[argi+1],(unsigned int)profile))sysfatal("invalid instruction budget");
+            argi+=2;
         }else if(strcmp(argv[argi],"-n")==0 && argi+1<argc && network.count<RYZ_NETWORK_GRANTS){
             if(!network_parse(argv[argi+1],&network_grants[network.count],&network_hosts[network.count]))sysfatal("invalid TCP resource grant");
             network.count++;argi+=2;
@@ -101,8 +115,14 @@ main(int argc, char **argv)
         }else if(strcmp(argv[argi],"--")==0){ argi++; break; }
         else break;
     }
-    if(argi>=argc || (network.wall_milliseconds && !network.count) || ((config.exec_count || config.max_steps || config.arena_bytes_max || stateinpath || stateoutpath || network.count || network.wall_milliseconds) && !jobsmode) || (!processmode && (argc-argi!=1 || args.envc!=0))){
-        fprint(2, "usage: compact-linux [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control]] [-p | -j [-x guest-path[=host-ELF]] [-B aggregate-arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
+    if(config.arena_bytes_max>(config.large>=RYZ_VM_PROFILE?RYZ_PROFILE_SPAN(config.large):150994944U))sysfatal("invalid aggregate arena budget");
+    if(config.large>=RYZ_VM_PROFILE)config.release=discard_pages;
+    if(argi>=argc || (config.terminal && (!config.large || network.count || ryz_linux_present)) ||
+       (network.wall_milliseconds && !network.count) ||
+       ((config.exec_count || config.max_steps || config.arena_bytes_max || stateinpath ||
+         stateoutpath || network.count || network.wall_milliseconds) && !jobsmode) ||
+       (!processmode && (argc-argi!=1 || args.envc!=0))){
+        fprint(2, "usage: compact-linux [--drive] [-b steps | (--large | --app | --vm | --vm-fork | --vm-cow) steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control]] [-p | -j [-x guest-path[=host-ELF]] [-B arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
         exits("usage");
     }
     if(rfork(RFNAMEG|RFENVG) < 0)
@@ -119,12 +139,14 @@ main(int argc, char **argv)
     input = fileout = nil;
     memset(&files, 0, sizeof files);
     image_limit=processmode?RYZ_PROCESS_IMAGE_MAX:IMAGE_LIMIT;
-    arena_limit=processmode?RYZ_PROCESS_MAX_SPAN:RYZ_VM_MAX_SPAN;
+    arena_limit=processmode?ryz_job_span(&config):RYZ_VM_MAX_SPAN;
     imagefd=open(imagepath,OREAD);
     if(imagefd<0)sysfatal("open executable grant: %r");
     info=drive && jobsmode?dirfstat(imagefd):nil;
     if(info && info->length>image_limit && info->length>0){
-        if(config.exec_count)sysfatal("large ELF cannot be reused as an exec grant");
+        for(gi=0;gi<config.exec_count;gi++)
+            if(config.large<RYZ_APP_PROFILE || !strchr(grant_text[gi],'='))
+                sysfatal("large ELF cannot be reused as an exec grant");
         backing.length=info->length;
         backing.context=&imagefd;
         backing.read=read_segment;
@@ -142,7 +164,7 @@ main(int argc, char **argv)
             sysfatal("expected little-endian AMD64 ELF64");
         if(image[18]!=62 || image[19]!=0)sysfatal("unsupported ELF machine: expected AMD64");
     }
-    arena=malloc(arena_limit);
+    arena=config.large>=RYZ_VM_PROFILE?mallocalign(arena_limit,RYZ_PAGE,0,0):malloc(arena_limit);
     if(arena==nil)sysfatal("allocate bounded runtime: %r");
     for(gi=0;gi<config.exec_count;gi++){
         grants[gi].path=grant_text[gi];eq=strchr(grant_text[gi],'=');
@@ -207,6 +229,17 @@ main(int argc, char **argv)
         (uint)result.executed_steps, (uint)result.syscall_count);
     if(jobsmode)fprint(2,"COMPACT_JOBS_STATS forks=%ud execs=%ud peak=%ud blocked=%ud pipebytes=%llud\n",(uint)result.forks,(uint)result.execs,(uint)result.peak_tasks,(uint)result.blocked_syscalls,(uvlong)result.pipe_bytes);
     if(jobsmode)fprint(2,"COMPACT_RESOURCE_STATS arena_peak=%llud shared_peak=%ud\n",(uvlong)result.arena_peak_bytes,(uint)result.shared_peak_pages);
+    if(jobsmode && config.large>=RYZ_APP_PROFILE)
+        fprint(2,"COMPACT_APP_STATS span=%llud mapped_peak=%llud unmapped=%llud\n",
+            (uvlong)arena_limit,(uvlong)result.mapped_peak,(uvlong)result.unmapped_bytes);
+    if(jobsmode && config.large>=RYZ_VM_PROFILE)
+        fprint(2,"COMPACT_VM_STATS faults=%llud elf=%llud grants=%llud peak_pages=%llud discarded=%llud file_bytes=%llud copied_pages=%llud\n",
+            (uvlong)result.vm_faults,(uvlong)result.vm_elf,(uvlong)result.vm_grants,
+            (uvlong)result.vm_peak,(uvlong)result.vm_discarded,(uvlong)result.vm_reads,(uvlong)result.vm_copied);
+    if(config.large==RYZ_COW_PROFILE)
+        fprint(2,"COMPACT_COW_STATS shared_pages=%llud write_copies=%llud read_copies=%llud handoffs=%llud\n",
+            (uvlong)result.vm_shared,(uvlong)result.vm_write_copies,
+            (uvlong)result.vm_read_copies,(uvlong)result.vm_handoffs);
     if(processmode && status != RYZ_VM_OK)
         fprint(2,"COMPACT_PROCESS_FAULT rip=%llux\n",result.last_rip);
     resource_cli_close(resources);free(resources);

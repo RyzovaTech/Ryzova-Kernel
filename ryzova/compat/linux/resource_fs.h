@@ -8,6 +8,8 @@
 #define RYZ_FS_READ 1U
 #define RYZ_FS_WRITE 2U
 #define RYZ_FS_TRAFFIC (4U*1024U*1024U)
+#define RYZ_FS_LARGE_READ (1024U*1024U)
+#define RYZ_FS_APP_ENTRIES 128U
 #define RYZ_FS_CALLS 65536U
 #define RYZ_FS_RESTRICT UINT64_C(0x46534e53)
 enum RyzFsOperation { RYZ_FS_OPEN=1, RYZ_FS_CLOSE, RYZ_FS_STAT, RYZ_FS_READ_OP,
@@ -15,7 +17,7 @@ enum RyzFsOperation { RYZ_FS_OPEN=1, RYZ_FS_CLOSE, RYZ_FS_STAT, RYZ_FS_READ_OP,
     RYZ_FS_RENAME, RYZ_FS_CHMOD, RYZ_FS_TRUNCATE, RYZ_FS_SYNC };
 typedef struct RyzFsStat { uint64_t inode,size,mtime;unsigned int mode; } RyzFsStat;
 typedef struct RyzFsCall {
-    unsigned int operation,flags,mode;
+    unsigned int operation,flags,mode,file_limit,entry_limit;
     const char *path,*other;
     int64_t handle;
     uint64_t offset;
