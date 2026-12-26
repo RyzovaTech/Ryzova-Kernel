@@ -195,6 +195,18 @@ static int process_admit(Jobs *jobs,Task *task)
     for(i=0;i<RYZ_JOB_TASKS;i++)if(jobs->tasks[i].state!=FREE)count++;
     return count<task->process.nproc_limit;
 }
+/* Track the largest single address space, independent of the arena ledger.
+ * A fork copies the count, whereas CLONE_VM shares the same counter. */
+static void track_maps(RyzLinuxMemory *m)
+{
+    size_t i;
+    if(m->world->large_jobs!=RYZ_APP_PROFILE)return;
+    for(i=0;i<m->size/RYZ_PAGE;i++)if(m->pages[i]&RYZ_MAP)m->mapped_pages++;
+    m->tracked=1;
+    if(m->mapped_pages*RYZ_PAGE>m->world->mapped_peak)
+        m->world->mapped_peak=m->mapped_pages*RYZ_PAGE;
+}
+
 static int64_t fork_task(Jobs *jobs,Task *parent,int vfork)
 {
     Task *child;unsigned int i;int memory_slot;unsigned char *bytes=NULL;
@@ -314,6 +326,7 @@ static int exec_task(Jobs *jobs,Task *task,const RyzLinuxRegs *r,int64_t *answer
     jobs->memories[task->mm].used=jobs->memories[task->mm].owned=1;jobs->memories[task->mm].refs=1;
     jobs->memories[task->mm].memory=*next;free(next);
     task->cpu.m=&jobs->memories[task->mm].memory;task->cpu.m->process=&task->process;
+    track_maps(task->cpu.m);
     task->process.guest_base=task->cpu.m->base;task->process.guest_bytes=bytes;task->process.guest_size=(size_t)task->cpu.m->size;
     task->process.memory_context=task->cpu.m;
     for(i=0;i<64;i++)if(little(RYZ_ACTION(&task->process,i),8)!=1)memset(RYZ_ACTION(&task->process,i),0,32);
@@ -368,6 +381,40 @@ static int valid_path(const char *path,size_t length)
     }
     return 1;
 }
+/* Leave room for the parent, a fork and atomic exec staging when
+ * possible. The aggregate ledger remains authoritative for every allocation. */
+size_t ryz_job_span(const RyzJobConfig *config)
+{
+    uint64_t share;
+    if(config->large!=RYZ_APP_PROFILE)return RYZ_PROCESS_MAX_SPAN;
+    if(!config->arena_bytes_max)return RYZ_APP_SPAN;
+    share=(config->arena_bytes_max/3)&~UINT64_C(4095);
+    if(share<RYZ_PROCESS_MAX_SPAN)return RYZ_PROCESS_MAX_SPAN;
+    return share<RYZ_APP_SPAN?(size_t)share:RYZ_APP_SPAN;
+}
+
+static uint32_t job_limit(unsigned int profile)
+{
+    if(profile==RYZ_APP_PROFILE)return RYZ_JOB_APP_STEPS;
+    return profile?RYZ_JOB_LARGE_STEPS:RYZ_JOB_STEPS;
+}
+
+/* Both runners share one strict decimal parser, including on 32-bit ulong. */
+int ryz_job_budget(RyzJobConfig *config,const char *text,unsigned int large)
+{
+    uint32_t n=0,limit=job_limit(large);
+    if(!config || config->max_steps || !text || large>RYZ_APP_PROFILE)return 0;
+    while(*text){
+        unsigned int digit=(unsigned int)(*text++-'0');
+        if(digit>9 || n>(limit-digit)/10)return 0;
+        n=n*10+digit;
+    }
+    if(!n)return 0;
+    config->large=large;
+    config->max_steps=n;
+    return 1;
+}
+
 int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *arena,size_t capacity,
     RyzLinuxFiles *files,const RyzProcessArgs *args,const RyzJobConfig *config,RyzLinuxWrite output,void *opaque,RyzVmResult *result)
 {
@@ -382,7 +429,9 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
            files->output_capacity==0 || files->output_capacity>RYZ_LINUX_FILE_MAX)return RYZ_VM_BAD_INPUT;
         files->output_size=0;memset(files->output,0,files->output_capacity);
     }
-    if(!result || !config || config->root_tree>1 || config->max_steps>16777216U || config->exec_count>RYZ_PROCESS_ARGS || (config->exec_count && !config->execs))return RYZ_VM_BAD_INPUT;
+    if(!result || !config || config->root_tree>1 || config->large>RYZ_APP_PROFILE || (config->large && !config->max_steps) ||
+       config->max_steps>job_limit(config->large) ||
+       config->exec_count>RYZ_PROCESS_ARGS || (config->exec_count && !config->execs))return RYZ_VM_BAD_INPUT;
     if(config->terminal && (!config->terminal->next || !config->terminal->rows ||
        config->terminal->rows>65535 || !config->terminal->columns ||
        config->terminal->columns>65535 || !output))return RYZ_VM_BAD_INPUT;
@@ -404,7 +453,8 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     result->instruction_limit=config->max_steps;
     jobs=malloc(sizeof(*jobs));if(!jobs)return RYZ_VM_BAD_INPUT;memset(jobs,0,sizeof(*jobs));
     for(i=0;i<RYZ_JOB_TASKS;i++)jobs->tasks[i].vfork_parent=-1;
-    jobs->capacity=capacity<RYZ_PROCESS_MAX_SPAN?capacity:RYZ_PROCESS_MAX_SPAN;
+    jobs->capacity=ryz_job_span(config);
+    if(capacity<jobs->capacity)jobs->capacity=capacity;
     jobs->capacity &= ~(size_t)(RYZ_PAGE-1);
     ryzmem_init(&jobs->arenas,config->arena_bytes_max?config->arena_bytes_max:9U*(uint64_t)RYZ_PROCESS_MAX_SPAN);
     if(jobs->arenas.limit>9U*(uint64_t)RYZ_PROCESS_MAX_SPAN ||
@@ -413,23 +463,30 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     jobs->world.root_tree=config->root_tree;
     if(config->filesystem && config->filesystem->input && !fs_import(&jobs->world,config->filesystem->input,config->filesystem->input_size)){free(jobs);return RYZ_VM_BAD_INPUT;}
     jobs->world.resources=config->resources;
+    jobs->world.large_jobs=config->large;
     if(!ryz_resources_install(&jobs->world)){free(jobs);return RYZ_VM_BAD_INPUT;}
     jobs->world.network=config->network;
     if(config->network)jobs->world.network_start=jobs->world.network_last=config->network->now_ns(config->network->context);
     root=&jobs->tasks[0];root->mm_held=1;jobs->memories[0].used=1;jobs->memories[0].refs=1;root->cpu.m=&jobs->memories[0].memory;
+    capacity=jobs->capacity;
     if(config->source){
-        status=ryz_prepare_segments(image,length,config->source,arena,capacity,args,root->cpu.m,&entry,&stack);
+        status=ryz_prepare_segments(image,length,config->source,config->large,arena,capacity,args,root->cpu.m,&entry,&stack);
         if(status==RYZ_VM_OK)root->cpu.m->world=&jobs->world;
     }else
         status=ryz_prepare_job(image,length,arena,capacity,args,&jobs->world,root->cpu.m,&entry,&stack);
     if(status!=RYZ_VM_OK){free(jobs);return status;}
     if(ryz_linux_process_init(&root->process,1,1000,1000,1000,root->cpu.m->base,arena,(size_t)root->cpu.m->size,output,opaque)!=0){free(jobs);return RYZ_VM_BAD_INPUT;}
+    track_maps(root->cpu.m);
+    if(config->large==RYZ_APP_PROFILE)
+        root->process.address_limit=root->process.address_hard=jobs->capacity;
     root->process.parent_pid=1;root->process.files=files;
     root->cpu.m->process=&root->process;root->process.memory_context=root->cpu.m;root->process.memory_read=ryz_memory_read;root->process.memory_write=ryz_memory_write;root->process.memory_call=ryz_memory_call;
     root->process.job_call=job_call;root->process.job_context=jobs;
     if(config->terminal){
         RyzTerminal *t=&jobs->terminal;
         ryz_terminal_init(t,config->terminal);
+        /* The cooked foreground console already echoed the input. */
+        if(config->console_echoed)t->settings[12]&=~8U; /* ECHO */
         t->session=root->process.session_pid;t->foreground=root->process.group_pid;
         t->group=terminal_group;t->jobs=jobs;jobs->world.terminal=t;
         for(i=0;i<3;i++){
@@ -510,6 +567,7 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
  done:
     if(jobs->world.network_failed)status=RYZ_JOB_NETWORK_LIMIT;
     result->pipe_bytes=jobs->world.pipe_bytes;
+    result->mapped_peak=jobs->world.mapped_peak;result->unmapped_bytes=jobs->world.unmapped_bytes;
     result->arena_peak_bytes=jobs->arenas.peak;result->shared_peak_pages=jobs->world.shared_peak;
     for(i=0;i<RYZ_JOB_TASKS;i++)if(jobs->tasks[i].state!=FREE){futex_clear(&jobs->tasks[i]);ryz_world_close(&jobs->tasks[i].process,0);}
     for(i=0;i<RYZ_JOB_TASKS;i++)mm_release(jobs,&jobs->tasks[i]);

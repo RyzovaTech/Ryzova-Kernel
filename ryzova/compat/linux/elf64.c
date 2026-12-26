@@ -36,13 +36,14 @@ static int power2(uint64_t value)
 }
 
 static int plan_image(const unsigned char *image,size_t length,uint64_t file_length,
-                      uint64_t bias,int dynamic,uint64_t ceiling,RyzElf64Plan *out)
+                      uint64_t bias,int dynamic,int static_tls,uint64_t ceiling,RyzElf64Plan *out)
 {
     RyzElf64Plan plan;
     RyzMemSpace space;
     uint64_t phoff, entry;
     unsigned int phnum, i;
     int has_entry = 0;
+    const unsigned char *tls=NULL;
 
     if (out != NULL)
         memset(out, 0, sizeof(*out));
@@ -91,6 +92,16 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
         uint64_t end, start, map_end;
         RyzElf64Segment *seg;
 
+        /* Static libc builds its own thread pointer from AT_PHDR.
+         * The template is data inside an existing load, not a new map. */
+        if(static_tls && type==PT_TLS){
+            if(tls || flags!=4 || !memory_size || memory_size>1048576 ||
+               file_size>memory_size || !span(file_length,offset,file_size) ||
+               alignment>4096 || (alignment>1 && (!power2(alignment) ||
+               vaddr%alignment!=offset%alignment)))return RYZ_ELF_POLICY;
+            tls=p;
+            continue;
+        }
         if(type==PT_DYNAMIC || type==PT_INTERP || type==PT_TLS){
             if(!dynamic)return RYZ_ELF_UNSUPPORTED;
             if(!span(length,offset,file_size) || file_size>memory_size || memory_size>RYZ_ELF64_MAX_MAPPED)return RYZ_ELF_BOUNDS;
@@ -149,6 +160,17 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
 
     if (!has_entry || !ryzmem_access(&space, entry, 1, RyzMemExec))
         return RYZ_ELF_NO_ENTRY;
+    if(tls){
+        uint64_t addr=le64(tls+16),off=le64(tls+8),bytes=le64(tls+32),delta;
+        for(i=0;i<plan.load_count;i++){
+            RyzElf64Segment *s=&plan.loads[i];
+            if(!(s->flags&4) || addr<s->address || off<s->file_offset)continue;
+            delta=addr-s->address;
+            if(delta==off-s->file_offset && delta<=s->file_bytes &&
+               bytes<=s->file_bytes-delta && le64(tls+40)<=s->memory_bytes-delta)break;
+        }
+        if(i==plan.load_count)return RYZ_ELF_POLICY;
+    }
     plan.mapped_bytes = space.mapped.used;
     *out = plan;
     return RYZ_ELF_OK;
@@ -157,18 +179,19 @@ static int plan_image(const unsigned char *image,size_t length,uint64_t file_len
 int ryz_elf64_plan_paged(const unsigned char *image,size_t length,uint64_t file_length,RyzElf64Plan *out)
 {
     if(length>4096)return RYZ_ELF_BAD_ARG;
-    return plan_image(image,length,file_length,0,0,UINT64_C(4112)*1024*1024,out);
+    return plan_image(image,length,file_length,0,0,0,UINT64_C(4112)*1024*1024,out);
 }
 
 int ryz_elf64_plan_window(const unsigned char *image,size_t length,uint64_t file_length,RyzElf64Plan *out)
 {
-    /* Only the header/table are resident. All dynamic metadata is forbidden. */
-    return plan_image(image,length,file_length,0,0,RYZ_ELF64_MAX_MAPPED,out);
+    /* File-backed jobs can inspect static TLS in the first-page table. */
+    if(length>4096)return RYZ_ELF_BAD_ARG;
+    return plan_image(image,length,file_length,0,0,1,RYZ_ELF64_MAX_MAPPED,out);
 }
 
 int ryz_elf64_plan_relocated(const unsigned char *image,size_t length,uint64_t bias,int dynamic,RyzElf64Plan *out)
 {
-    return plan_image(image,length,length,bias,dynamic,RYZ_ELF64_MAX_MAPPED,out);
+    return plan_image(image,length,length,bias,dynamic,0,RYZ_ELF64_MAX_MAPPED,out);
 }
 
 int ryz_elf64_plan(const unsigned char *image,size_t length,RyzElf64Plan *out)

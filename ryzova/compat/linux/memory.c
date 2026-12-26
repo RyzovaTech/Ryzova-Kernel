@@ -39,8 +39,18 @@ static uint64_t alignpage(uint64_t x)
 static void mark(RyzLinuxMemory *m, uint64_t lo, uint64_t hi, unsigned int flags)
 {
     uint64_t i;
-    for (i = (lo - m->base) / RYZ_PAGE; i < (hi - m->base) / RYZ_PAGE; ++i)
+    for (i = (lo - m->base) / RYZ_PAGE; i < (hi - m->base) / RYZ_PAGE; ++i){
+        if(m->tracked && ((m->pages[i]^flags)&RYZ_MAP)){
+            if(flags&RYZ_MAP)m->mapped_pages++;
+            else{
+                m->mapped_pages--;
+                m->world->unmapped_bytes+=RYZ_PAGE;
+            }
+        }
         m->pages[i] = (unsigned char)flags;
+    }
+    if(m->tracked && m->mapped_pages*RYZ_PAGE>m->world->mapped_peak)
+        m->world->mapped_peak=m->mapped_pages*RYZ_PAGE;
 }
 static int freepages(RyzLinuxMemory *m, uint64_t lo, uint64_t hi)
 {
@@ -54,6 +64,13 @@ static int address_fits(RyzLinuxMemory *m,uint64_t lo,uint64_t hi,uint64_t total
 {
     uint64_t i;
     if(!m->process)return 1;
+    if(m->tracked){
+        /* Charge the final state of MAP_FIXED and mremap exactly once. */
+        total+=m->mapped_pages*RYZ_PAGE;
+        for(i=(lo-m->base)/RYZ_PAGE;i<(hi-m->base)/RYZ_PAGE;i++)
+            if(m->pages[i]&RYZ_MAP)total-=RYZ_PAGE;
+        return total<=m->process->address_limit;
+    }
     for(i=0;i<m->size/RYZ_PAGE;i++)if((m->pages[i]&RYZ_MAP) && (m->base+i*RYZ_PAGE<lo || m->base+i*RYZ_PAGE>=hi))total+=RYZ_PAGE;
     return total<=m->process->address_limit;
 }
@@ -65,7 +82,7 @@ static int address_admit(RyzLinuxMemory *m,uint64_t lo,uint64_t hi)
 
 static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
 {
-    uint64_t size,lo,hi,i,at,minimum,ceiling=m->stack-RYZ_PAGE,prot=r->rdx,offset=r->r9;
+    uint64_t size,lo,hi,i,minimum,ceiling=m->stack-RYZ_PAGE,prot=r->rdx,offset=r->r9;
     unsigned int flags,kept,free_shared=0;int fixed,anonymous,shared;const RyzLinuxExec *file=NULL;RyzVnode *node=NULL;unsigned int vnode=0;
     RyzLinuxProcess *p=m->process;
     if(r->rax==25)return vm_resize(m,r);
@@ -101,9 +118,8 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
         }else{
             if(lo<minimum || lo>=ceiling || (lo & (RYZ_PAGE-1)) || size>ceiling-lo || !freepages(m,lo,lo+size)){
                 if(minimum>ceiling || size>ceiling-minimum)return -12;
-                at=ceiling-size;
-                for(;;){if(freepages(m,at,at+size))break;if(at==minimum)return -12;at-=RYZ_PAGE;}
-                lo=at;
+                lo=vm_gap(m,size);
+                if(!lo)return -12;
             }
         }
         hi=lo+size;

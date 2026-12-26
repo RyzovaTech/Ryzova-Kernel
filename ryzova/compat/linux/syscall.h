@@ -6,6 +6,7 @@
 #include "namespace.h"
 #include "terminal.h"
 
+#define RYZ_APP_PROFILE 2U
 #define RYZ_LINUX_FD_MAX 16U
 #define RYZ_EPOLL_WAIT(n) ((n)==232 || (n)==281)
 #define RYZ_LINUX_IO_MAX 65536U
@@ -123,6 +124,8 @@ typedef struct RyzLinuxWorld {
     RyzFsOpen resource_open[RYZ_WORLD_DESCRIPTIONS];
     unsigned int resource_anchors[RYZ_FS_MOUNTS],resource_revoked,resource_calls,resource_creates;
     uint64_t resource_bytes;
+    unsigned int large_jobs;
+    uint64_t mapped_peak,unmapped_bytes;
     unsigned int root_tree; /* Explicit guest root profile; never host authority. */
     uint64_t next_inode, clock,random_bytes;
     unsigned int mapped_nodes[RYZ_VFS_NODES];
