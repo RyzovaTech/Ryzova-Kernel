@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 
+from core_bundle import work_sources as bundle_sources
 from m2_qemu_probe import run_probe
 from qemu_control import control_socket, control_address, serial_option, monitor_option
 from phase4_1_stability import STAGES as PHASE41_STAGES, check_stability_serial
@@ -74,10 +75,7 @@ if blocker:
     print(f"C3 BLOCKED: {blocker} Continuing only through native build verification.", flush=True)
 
 # Reuse the same bounded plist and directory resolver as compact-macos-m8.
-work_sources = ["ryzova/compat/macos/" + name for name in (
-    "universal.h", "bundle.c", "bundle_native.c", "bundle.h", "bundle_xml.h",
-    "bundle_text.h", "bundle_utf8.h", "bundle_unicode.h",
-    "bundle_binary.h", "bundle_graph.h")]
+work_sources = bundle_sources(ROOT)
 subprocess.run(["tar", "--format=ustar", "--transform=s,^ryzova/compat/linux,sys/src/cmd/compact-linux,", "--transform=s,^ryzova/compat/macos/,sys/src/cmd/ryzwork/,", "-czf", str(ARCHIVE), "-C", str(ROOT), "sys/src/9", "sys/include", "amd64/include", "arm64/include", "sys/src/cmd/aux/kbdfs", "sys/src/cmd/nusb", "sys/src/cmd/ryzpkg", "sys/src/cmd/ryzsvc", "sys/src/cmd/ryzctl", "sys/src/cmd/ryzline", "sys/src/libdraw", "sys/src/cmd/ryzgui", "sys/src/cmd/ryzwork", *work_sources, "rc/lib/ryz-run-package", "rc/bin/ryzrestore", "ryzova/compat/linux", "rc/lib/rcmain", "rc/lib/ryz-env", "rc/lib/ryz-translate.awk"], check=True)
 archive_hash = subprocess.check_output(["sha256sum", str(ARCHIVE)], text=True).split()[0]
 (OUT / "source-provenance.txt").write_text(
