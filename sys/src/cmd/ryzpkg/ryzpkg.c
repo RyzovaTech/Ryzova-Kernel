@@ -175,13 +175,67 @@ verify(char *dir, char *pin)
 	free(msg);
 }
 
+static void
+vaultoperator(void)
+{
+	Dir *d;
+
+	d = dirstat(vaultroot);
+	if(d == nil || (d->mode & (DMDIR|0777)) != (DMDIR|0700) || strcmp(d->uid, getuser()) != 0)
+		sysfatal("vault operator required");
+	free(d);
+}
+
+/* Complete the paired recovery disk's writeback after hjfs has drained.
+ * Only the guest's secondary virtio unit is qualified. No caller-supplied
+ * device or command. The raw device returns a separate readnum status. */
+static void
+recoverysync(void)
+{
+	uchar cdb[10] = {0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+	char buf[4096];
+	int fd, n, i;
+
+	fd = open("/dev/sdctl", OREAD);
+	if(fd < 0)
+		sysfatal("storage controller: %r");
+	n = read(fd, buf, sizeof(buf)-1);
+	close(fd);
+	if(n <= 0)
+		sysfatal("missing storage controller");
+	buf[n] = 0;
+	if(strncmp(buf, "sd0 virtio ", 11) != 0 && strstr(buf, "\nsd0 virtio ") == nil)
+		sysfatal("unsupported recovery controller");
+	fd = open("/dev/sd01/raw", ORDWR);
+	if(fd < 0)
+		sysfatal("open recovery disk: %r");
+	/* SYNCHRONIZE CACHE(10), IMMED clear. Consume the no-data phase
+	 * before checking GOOD. A successful write alone is insufficient. */
+	if(write(fd, cdb, sizeof cdb) != sizeof cdb || read(fd, buf, 1) < 0)
+		sysfatal("recovery disk sync: %r");
+	n = read(fd, buf, sizeof buf);
+	close(fd);
+	for(i = 0; i < n && buf[i] == ' '; i++)
+		;
+	if(i >= n || buf[i++] != '0')
+		sysfatal("recovery disk sync failed");
+	for(; i < n; i++)
+		if(buf[i] != ' ')
+			sysfatal("invalid recovery disk status");
+}
+
 void
 main(int argc, char **argv)
 {
 	char *home, *root, *pin, *final, *tmp;
 	int installing, fd, i, attempt;
-	Dir rename, *d;
+	Dir rename;
 
+	if(argc == 2 && strcmp(argv[1], "recovery-sync") == 0){
+		vaultoperator();
+		recoverysync();
+		exits(nil);
+	}
 	vault = argc >= 2 && (strcmp(argv[1], "vault-accept") == 0 || strcmp(argv[1], "vault-check") == 0);
 	installing = argc == 4 && strcmp(argv[1], vault ? "vault-accept" : "install") == 0;
 	if(!installing && !(argc == 3 && strcmp(argv[1], vault ? "vault-check" : "path") == 0))
@@ -193,10 +247,7 @@ main(int argc, char **argv)
 	if(home == nil || home[0] != '/')
 		sysfatal("absolute home directory required");
 	if(vault){
-		d = dirstat(vaultroot);
-		if(d == nil || (d->mode & (DMDIR|0777)) != (DMDIR|0700) || strcmp(d->uid, getuser()) != 0)
-			sysfatal("vault operator required");
-		free(d);
+		vaultoperator();
 		root = vaultroot;
 	}else
 		root = join(home, "ryz-packages");
