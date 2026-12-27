@@ -24,13 +24,28 @@
 #include "../../../sys/include/ryzlink.h"
 #endif
 
+#ifdef MAC_PLAN9
+#define K13_MACH
+#include "../macos/universal.h"
+#include "../macos/bundle.h"
+#endif
+
+/* Keep all offsets relative to the selected image, including refaults. */
+typedef struct DmSource DmSource;
+struct DmSource {
+    int fd;
+    RyzMemWord base,length;
+};
+
 static int
 dm_read(void *context,uint64_t off,unsigned char *buf,size_t bytes)
 {
-    int fd=*(int *)context;
+    DmSource *s=context;
     long n;
+
+    if(off>s->length || bytes>s->length-off)return 0;
     while(bytes){
-        n=pread(fd,buf,bytes,off);
+        n=pread(s->fd,buf,bytes,s->base+off);
         if(n<=0)return 0;
         buf+=n;
         off+=n;
@@ -47,21 +62,26 @@ dm_linkread(void *context,uint64_t tag,unsigned char *buf,size_t bytes)
     K9Link *g=context;
     K9Module *m;
     RyzMemWord off=tag&0xffffffffULL,at,end,v;
-    unsigned i;
+    K13Table *t;
+    unsigned i,k;
 
     if((tag>>32)>=g->count || bytes>PgSize)return 0;
     m=&g->files[tag>>32];
     if(!k9readfile(m,off,buf,(unsigned)bytes))return 0;
-    at=m->iatfile;
-    end=at+m->iatbytes;
-    if(off>=end || off+bytes<=at)return 1;
-    if(at<off)at=off;
-    if(end>off+bytes)end=off+bytes;
-    if(at%8 || end%8)return 0;
-    g->fills++;
-    for(;at<end;at+=8){
-        v=g->targets[m->first+(at-m->iatfile)/8];
-        for(i=0;i<8;i++)buf[at-off+i]=(unsigned char)(v>>(8*i));
+    for(k=0;k<m->tables;k++){
+        t=&m->table[k];
+        at=t->file;
+        end=at+8*t->slots;
+        if(!t->slots || off>=end || off+bytes<=at)continue;
+        if(at<off)at=off;
+        if(end>off+bytes)end=off+bytes;
+        if(at%8 || end%8)return 0;
+        if(k)g->delayfills++;
+        else g->fills++;
+        for(;at<end;at+=8){
+            v=g->targets[t->first+(at-t->file)/8];
+            for(i=0;i<8;i++)buf[at-off+i]=(unsigned char)(v>>(8*i));
+        }
     }
     return 1;
 }
@@ -85,6 +105,10 @@ dm_run(int mac,int argc,char **argv)
     int swapmib=0;
     PgSpace space;
     DemandImage image;
+    DmSource source;
+#ifdef K13_MACH
+    FatOffset base,slice;
+#endif
     CwMachine *m;
     CwPageIO io;
     unsigned char header[PgSize];
@@ -95,6 +119,9 @@ dm_run(int mac,int argc,char **argv)
     Dir *d;
 #else
     struct stat st;
+#ifdef K13_MACH
+    const char *error;
+#endif
 #endif
     if(argc<2)return 64;
     limit=ryzmem_mib(argv[0]);
@@ -117,15 +144,36 @@ dm_run(int mac,int argc,char **argv)
     fd=open(path,OREAD);
     if(fd<0)return 66;
     d=dirfstat(fd);
+#ifdef MAC_PLAN9
+    if(mac && d && (d->mode&DMDIR)){
+        mac_bundle_select(path,fd,d);
+        free(d);
+        d=dirfstat(fd);
+    }
+#endif
     if(!d || (d->mode&DMDIR) || d->length<32){free(d);close(fd);return 66;}
     length=d->length;
     free(d);
 #else
-    fd=open(path,O_RDONLY);
+#ifdef K13_MACH
+    if(mac)fd=mac_bundle_open(path,&error);
+    else
+#endif
+        fd=open(path,O_RDONLY);
     if(fd<0)return 66;
     if(fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_size<32){close(fd);return 66;}
     length=st.st_size;
 #endif
+    source.fd=fd;
+    source.base=0;
+#ifdef K13_MACH
+    if(mac){
+        if(fat_select(fd,length,length,&base,&slice)<0){close(fd);return 65;}
+        source.base=base;
+        length=slice;
+    }
+#endif
+    source.length=length;
     memset(&pool,0,sizeof pool);
     pool.limit=limit*(RyzMemMiB/PgSize);
     pool.demand=1;
@@ -135,9 +183,9 @@ dm_run(int mac,int argc,char **argv)
         ready=g && pg_start(&space,&pool,g->loads,g->segments,g,dm_linkread,0);
         if(ready)image.entry=g->files[0].image.entry;
     }else{
-        ready=dm_read(&fd,0,header,length<PgSize?(size_t)length:PgSize) &&
+        ready=dm_read(&source,0,header,length<PgSize?(size_t)length:PgSize) &&
               dm_plan(&image,mac,header,length) &&
-              pg_start(&space,&pool,image.loads,image.count,&fd,dm_read,0);
+              pg_start(&space,&pool,image.loads,image.count,&source,dm_read,0);
     }
     if(ready){
         status=CW_MEMORY;
@@ -176,6 +224,14 @@ dm_run(int mac,int argc,char **argv)
         fprintf(stderr,"K9_LINK libs=%u imports=%u metadata_reads=%u metadata_bytes=%u iat_fills=%u\n",
 #endif
                n,g->imports,g->reads,g->bytes,g->fills);
+        if(g->delayed){
+#ifdef CW_PLAN9
+            fprint(2,"K13_DELAY ordinary=%ud delayed=%ud patch_fills=%ud\n",
+#else
+            fprintf(stderr,"K13_DELAY ordinary=%u delayed=%u patch_fills=%u\n",
+#endif
+                   g->imports-g->delayed,g->delayed,g->delayfills);
+        }
     }
     k9drop(g);
     close(fd);

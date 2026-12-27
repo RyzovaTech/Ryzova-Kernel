@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""K3/K8/K9 AMD64 demand execution, with a hard host address-space ceiling."""
+"""K3/K8/K9/K11/K13 AMD64 demand execution, with a hard host address-space ceiling."""
 from pathlib import Path
+import os
+import plistlib
 import re
+import shutil
 import resource
 import struct
 import subprocess
@@ -12,7 +15,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'scripts'))
 import core_link as link
-from core_demand import DATA, SIZE, entry, guest_images, macos, swap_images, windows
+from core_demand import DATA, SIZE, entry, fat_header, guest_images, macos, swap_images, windows
 from work_pages import build
 
 
@@ -130,6 +133,193 @@ class DemandTest(unittest.TestCase):
                 (self.d/'small-app').write_bytes(make(code))
                 result = self.invoke('foreign', kind, '4', 'small-app')
                 self.assertGreater(self.receipt(result, 4)['restored'], 130000)
+
+    def test_k13_mixed_private_delay_imports_and_refaults(self):
+        link.images(self.d)
+        path = self.d/'mixed.exe'
+        before = path.read_bytes()
+        args = ['1', '--swap', '2', '--dll', 'leaf.dll', '--dll', 'bridge.dll', path.name]
+        info = self.invoke('work', 'inspect', '--large', path.name).stdout
+        self.assertIn(b'imports=537 delay=735 ', info)
+        plan = self.invoke('work', 'plan', 'auto', '--memory', '1', '--demand', *args)
+        self.assertIn(b'mode=demand-delay', plan.stdout)
+        self.assertNotIn(b'bridge.dll', plan.stdout)
+        result = self.invoke('foreign', 'pe', *args)
+        fields = self.receipt(result, 1, packed=False)
+        # Also count the ordinary bridge -> leaf import.
+        self.assertEqual((fields['ordinary'], fields['delayed'], fields['imports']), (538, 735, 1273))
+        self.assertGreater(fields['evictions'], 1000)
+        self.assertGreaterEqual(fields['patch_fills'], 6)  # handle and two IAT pages, twice
+        self.assertLess(fields['metadata_bytes'], 128 << 10)
+        self.assertEqual(fields['remaining_slots'], 0)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_k13_delay_rejections_and_combined_budget(self):
+        link.images(self.d, pressure=False)
+        path = self.d/'mixed.exe'
+        original = path.read_bytes()
+        args = ['--dll', 'leaf.dll', '--dll', 'bridge.dll', path.name]
+
+        def denied(*argv):
+            self.invoke('vector', 'auto', '--demand', '1', *argv, status=1)
+            result = self.invoke('foreign', 'pe', '1', *argv, status=65)
+            self.assertIn(b'peak_pages=0', result.stderr)
+            self.assertIn(b'remaining=0 steps=0', result.stderr)
+
+        denied(path.name)
+        denied(*args[2:])
+        d = link.RAW+256
+        handle, slots, names = struct.unpack_from('<III', original, d+8)
+        raw = link.RAW-link.DATA
+        end = 8*link.DELAYED
+        for offset, fmt, value in [
+                (link.OPT+220, 'I', 32), (d, 'I', 0), (d+4, 'I', link.DATA+161),
+                (d+8, 'I', slots), (d+8, 'I', link.IAT), (d+8, 'I', d+32-raw),
+                (d+12, 'I', slots+1), (d+16, 'I', slots), (d+16, 'I', 0xfffffff8),
+                (d+20, 'I', 1), (d+24, 'I', 1), (d+28, 'I', 1), (d+32, 'I', 1),
+                (raw+handle, 'Q', 1), (raw+slots, 'Q', link.PREFERRED+link.DATA),
+                (raw+slots, 'Q', 0), (raw+slots+end, 'Q', 1),
+                (raw+names, 'Q', (1 << 63) | 65536), (raw+names, 'Q', handle),
+                (raw+names+end, 'Q', 1), (0x188+40+36, 'I', 0x40000040)]:
+            with self.subTest(offset=offset, value=value):
+                data = bytearray(original)
+                struct.pack_into('<'+fmt, data, offset, value)
+                path.write_bytes(data)
+                denied(*args)
+        for count in (1511, 1510):
+            path.write_bytes(link.image(link.PREFERRED, dep='bridge.dll', imports=537, delayed=count))
+            if count == 1511:
+                denied(*args)
+            else:
+                self.assertIn(b'imports=2048 ', self.invoke('foreign', 'pe', '1', *args).stderr)
+
+    def test_k13_delay_only_and_unwind_bounds(self):
+        link.images(self.d, pressure=False)
+        path = self.d/'mixed.exe'
+        data = bytearray(path.read_bytes())
+        # Remove ordinary imports and the first call. Only the delay edge
+        # makes bridge.dll and its transitive dependency reachable.
+        for directory in (1, 12):
+            struct.pack_into('<II', data, link.OPT+112+directory*8, 0, 0)
+        data[516:522] = bytes.fromhex('b82a000000 90')
+        struct.pack_into('<II', data, link.OPT+136, link.DATA+384, 12)
+        struct.pack_into('<III', data, link.RAW+384, 0x1000, 0x1004, link.DATA+400)
+        data[link.RAW+400] = 1
+        args = ['--dll', 'bridge.dll', '--dll', 'leaf.dll', path.name]
+        for offset, value in [(384, 0x1004), (388, link.DATA), (392, link.DATA+401),
+                              (400, 9), (400, 0x501)]:
+            bad = bytearray(data)
+            struct.pack_into('<I', bad, link.RAW+offset, value)
+            path.write_bytes(bad)
+            self.invoke('vector', 'auto', '--demand', '1', *args, status=1)
+            self.assertIn(b'steps=0', self.invoke('foreign', 'pe', '1', *args, status=65).stderr)
+        path.write_bytes(data)
+        self.invoke('vector', 'auto', '--demand', '1', *args)
+        self.assertIn(b'ordinary=1 delayed=735 ', self.invoke('foreign', 'pe', '1', *args).stderr)
+        self.invoke('foreign', 'pe', '1', path.name, status=65)
+
+    def test_k13_lld_delay_helper(self):
+        linker = os.environ.get('LLD_LINK') or shutil.which('lld-link')
+        if not linker:
+            self.skipTest('set LLD_LINK to the LLVM lld-link executable')
+        link.lld_images(self.d, os.path.abspath(linker))
+        args = ['--dll', 'real.dll', 'real.exe']
+        self.invoke('vector', 'auto', '--demand', '1', *args)
+        result = self.invoke('foreign', 'pe', '1', *args)
+        self.assertIn(b'ordinary=0 delayed=1 patch_fills=2', result.stderr)
+        self.assertIn(b'remaining=0 steps=8 code=0', result.stderr)
+
+    def test_k13_two_delay_descriptors_and_duplicate(self):
+        link.images(self.d, pressure=False)
+        path = self.d/'mixed.exe'
+        data = bytearray(path.read_bytes())
+        # Add an independent ordinal reference to leaf.dll on a different
+        # IAT page. The original bridge descriptor still binds all 735 slots.
+        struct.pack_into('<I', data, link.OPT+220, 96)
+        struct.pack_into('<8I', data, link.RAW+288, 1, link.DATA+192, link.DATA+512,
+                         link.DATA+520, link.DATA+536, 0, 0, 0)
+        data[link.RAW+192:link.RAW+201] = b'leaf.dll\0'
+        struct.pack_into('<Q', data, link.RAW+520, link.PREFERRED+0x1000)
+        struct.pack_into('<Q', data, link.RAW+536, (1 << 63) | 1)
+        # Call both providers. The leaf returns 41, the bridge returns 42.
+        code = bytearray(bytes.fromhex('4883ec28'))
+        link.call(code, (link.DATA+520-link.IAT)//8)
+        code.extend(bytes.fromhex('83f829 7401 cc'))
+        slot, = struct.unpack_from('<I', data, link.RAW+268)
+        link.call(code, (slot-link.IAT)//8)
+        code.extend(bytes.fromhex('4883c428 83e82a c3'))
+        data[512:512+len(code)] = code
+        path.write_bytes(data)
+        args = ['--dll', 'leaf.dll', '--dll', 'bridge.dll', path.name]
+        self.invoke('vector', 'auto', '--demand', '1', *args)
+        self.assertIn(b'ordinary=538 delayed=736 ', self.invoke('foreign', 'pe', '1', *args).stderr)
+        for name in (b'BRIDGE.DLL\0', b'absent.dll\0'):
+            data[link.RAW+192:link.RAW+192+len(name)] = name
+            path.write_bytes(data)
+            self.invoke('vector', 'auto', '--demand', '1', *args, status=1)
+            self.assertIn(b'steps=0', self.invoke('foreign', 'pe', '1', *args, status=65).stderr)
+
+    def test_k13_universal_prefers_amd64_and_revalidates(self):
+        path = self.d/'universal'
+        arm = bytearray((self.d/'k3-mach').read_bytes())
+        struct.pack_into('<I', arm, 4, 0x0100000c)
+        amd = (self.d/'k11-mach').read_bytes()
+        head = struct.pack('>II', 0xcafebabf, 2)
+        head += struct.pack('>IIQQII', 0x0100000c, 0, 4096, len(arm), 12, 0)
+        head += fat_header(len(amd), 8192)[8:]
+        data = bytearray(head.ljust(4096, b'\0')+arm+amd)
+        path.write_bytes(data)
+        args = ['1', '--swap', '2', path.name]
+        self.invoke('vector', 'auto', '--demand', *args)
+        fields = self.receipt(self.invoke('foreign', 'mach', *args), 1)
+        self.assertGreater(fields['reads'], 0)
+        self.assertEqual(fields['remaining_slots'], 0)
+        # ARM only, duplicate CPU, overlapping slices, reserved field, mismatched header.
+        for offset, value in [(7, 1), (43, 12), (54, 16), (71, 1), (8196, 12)]:
+            bad = data[:]
+            bad[offset] = value
+            path.write_bytes(bad)
+            self.invoke('vector', 'auto', '--demand', *args, status=1)
+            self.invoke('foreign', 'mach', *args, status=65)
+
+    def test_k13_sparse_universal_bundle_and_file_backing(self):
+        app = self.d/'Large.app'
+        program = app/'Contents/MacOS/Filter'
+        program.parent.mkdir(parents=True)
+        plist = app/'Contents/Info.plist'
+        plist.write_bytes(plistlib.dumps({'CFBundleExecutable': program.name}))
+        thin = (self.d/'k3-mach').read_bytes()
+        opts = ['auto', '--memory', '1', '--demand', '1']
+        program.write_bytes(thin)
+        self.assertIn(b'mode=demand-bundle ', self.invoke('work', 'plan', *opts, app.name).stdout)
+        self.receipt(self.invoke('foreign', 'mach', '1', app.name), 1)
+        for wide, base in [(False, 4096), (True, 5 << 30)]:
+            offset = 5 << 30 if wide else 4096
+            with program.open('wb') as f:
+                f.write(fat_header(SIZE+offset, base, wide))
+                f.seek(base)
+                f.write(macos(entry(1 << 20, from_file=True), offset))
+                f.seek(base+offset+SIZE-(1 << 20))
+                f.write(struct.pack('<I', 42))
+                f.truncate(base+offset+SIZE)
+            self.invoke('work', 'plan', 'auto', app.name, status=1)
+            plan = self.invoke('work', 'plan', *opts, app.name)
+            self.assertIn(b'mode=demand-bundle-universal ', plan.stdout)
+            self.assertIn(b'mode=demand-universal ', self.invoke('work', 'plan', *opts, program).stdout)
+            args = self.invoke('vector', *opts, app.name).stdout.split(b'\0')
+            self.assertEqual(args[1:], [b'--demand', b'1', b'./Large.app', b''])
+            self.receipt(self.invoke('foreign', 'mach', '1', app.name), 1, packed=False)
+            # Keep the bytes in the container, exclude one from this slice.
+            with program.open('r+b') as f:
+                f.write(fat_header(SIZE+offset-1, base, wide))
+            self.invoke('vector', *opts, app.name, status=1)
+            self.invoke('foreign', 'mach', '1', app.name, status=65)
+        program.write_bytes(fat_header(4096).ljust(4096, b'\0')+thin)
+        self.invoke('vector', *opts, '--stdin', app.name, status=1)
+        plist.write_bytes(plistlib.dumps({'CFBundleExecutable': '../Filter'}))
+        self.invoke('vector', *opts, app.name, status=1)
+        self.invoke('foreign', 'mach', '1', app.name, status=66)
+        self.receipt(self.invoke('foreign', 'mach', '1', program), 1)
 
     def test_k9_gnu_linker(self):
         link.gnu_images(self.d)

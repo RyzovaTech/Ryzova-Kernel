@@ -69,9 +69,10 @@ are absent. Passing this audit does not authorize a release.
 
 ## Remaining engineering
 
-The other foundations remain isolated host experiments. The JIT benchmark
+[K13](TOS1-K13.md) adds eager private delay binding and demand-paged
+Mach-O bundle selection. The other foundations remain isolated host experiments. The JIT benchmark
 matches exactly one loop. General translation, production paging and swap,
-Windows delay binding, Electron and V8, full macOS frameworks, Objective-C
+general Windows dynamic loading, Electron and V8, full macOS frameworks, Objective-C
 runtime integration, graphics, codecs and hardware qualification remain open.
 A future application claim needs the real binary, a reproducible workload
 and verified output, resource limits and recovery.

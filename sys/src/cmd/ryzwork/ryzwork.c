@@ -120,7 +120,7 @@ inspect(WorkImage *w)
 	Offset off;
 
 	w->mode = "buffer";
-	if(fat_select(w->fd,w->bytes,SmallImage,&w->base,&w->bytes)<0)
+	if(fat_select(w->fd,w->bytes,w->demand ? w->bytes : SmallImage,&w->base,&w->bytes)<0)
 		return "invalid or unsupported universal Mach-O";
 	if(w->base)w->mode="universal";
 	w->cpu = "amd64";

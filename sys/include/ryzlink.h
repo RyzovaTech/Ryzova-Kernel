@@ -7,17 +7,27 @@
 enum {
     K9Libraries=4, K9Imports=2048, K9Exports=2048, K9Name=96,
     K9Pages=8, K9Reads=4096,
-    /* One terminating null per dependency edge. */
-    K9Slots=K9Imports+(K9Libraries+1)*K9Libraries
+    /* Each edge may need ordinary and delay terminators plus a handle. */
+    K13Tables=1+2*K9Libraries,
+    K9Slots=K9Imports+3*(K9Libraries+1)*K9Libraries
 };
 typedef struct K9Module K9Module;
 typedef struct K9Link K9Link;
 typedef struct K9Index K9Index;
 
+/* Contiguous file-backed guest words to replace on a clean page fill.
+ * Table zero is the ordinary IAT, followed by handle and delay IAT pairs. */
+typedef struct K13Table K13Table;
+struct K13Table {
+    RyzMemWord file;
+    unsigned rva,first,slots;
+};
 struct K9Module {
     int fd;
-    RyzMemWord length,base,end,iatfile;
-    unsigned id,edges,first,slots;
+    RyzMemWord length,base,end;
+    unsigned id,edges,delay,delbytes,unwind,unbytes;
+    K13Table table[K13Tables];
+    unsigned tables;
     unsigned exports,exbytes,imports,imbytes,iat,iatbytes;
     unsigned start,symbols,ordinal;
     char name[K9Name];
@@ -25,7 +35,7 @@ struct K9Module {
 };
 struct K9Link {
     K9Module files[K9Libraries+1];
-    unsigned count,segments,imports,slots,reads,bytes,fills;
+    unsigned count,segments,imports,slots,reads,bytes,fills,delayed,delayfills;
     PgSegment loads[RyzMemRegions];
     RyzMemWord targets[K9Slots];
 };
@@ -91,9 +101,22 @@ k9offset(K9Module *m,RyzMemWord rva,unsigned n,unsigned rights,RyzMemWord *off)
         s=&m->image.loads[i];
         start=s->address-m->base;
         if(rva<start || n>s->file_bytes || rva-start>s->file_bytes-n)continue;
-        if((s->flags&(PgR|PgX))!=rights)return 0;
+        if((s->flags&(PgR|PgX|(rights&PgW)))!=rights)return 0;
         *off=s->file_offset+(rva-start);
         return 1;
+    }
+    return 0;
+}
+
+static int
+k13overlap(K9Module *m,RyzMemWord rva,unsigned n)
+{
+    K13Table *t;
+    unsigned i;
+
+    for(i=0;i<m->tables;i++){
+        t=&m->table[i];
+        if(t->slots && rva<(RyzMemWord)t->rva+8*t->slots && t->rva<rva+n)return 1;
     }
     return 0;
 }
@@ -105,8 +128,7 @@ k9meta(K9Index *x,K9Module *m,RyzMemWord rva,unsigned char *p,unsigned n)
     unsigned char *page;
     unsigned part;
 
-    if((rva<(RyzMemWord)m->iat+m->iatbytes && m->iat<rva+n) ||
-       !k9offset(m,rva,n,PgR,&off))return 0;
+    if(k13overlap(m,rva,n) || !k9offset(m,rva,n,PgR,&off))return 0;
     while(n){
         page=k9page(x,m,off);
         if(!page)return 0;
@@ -223,21 +245,158 @@ k9resolve(K9Index *x,K9Module *m,K9Module *dep,RyzMemWord value)
     return 0;
 }
 
+/* Reserve every patch before reading any symbol or export. Metadata cannot
+ * borrow a slot that will later change meaning. No patch crosses sections. */
+static int
+k13reserve(K9Link *g,K9Module *m,unsigned rva,unsigned slots,unsigned rights)
+{
+    K13Table *t;
+
+    if(m->tables>=K13Tables || !slots || slots>K9Slots-g->slots || rva%8 ||
+       k13overlap(m,rva,8*slots))return 0;
+    t=&m->table[m->tables];
+    if(!k9offset(m,rva,8*slots,rights,&t->file) || t->file%8)return 0;
+    t->rva=rva;
+    t->slots=slots;
+    t->first=g->slots;
+    g->slots+=slots;
+    m->tables++;
+    return 1;
+}
+
+/* LLD emits AMD64 runtime function records for its delay helper. Accept
+ * bounded, sorted ranges and version-one headers without handlers or
+ * chained records. They are inert data. No exception dispatch is enabled. */
+static int
+k13unwind(K9Index *x,K9Module *m)
+{
+    RyzMemWord off;
+    unsigned char rec[12],h[4];
+    unsigned i,start,end=0,info,n;
+
+    if(!m->unwind)return 1;
+    if(!m->delay || m->unwind%4 || m->unbytes%12 || m->unbytes>4096*12 ||
+       !k9offset(m,m->unwind,m->unbytes,PgR,&off))return 0;
+    for(i=0;i<m->unbytes;i+=12){
+        if(!k9meta(x,m,(RyzMemWord)m->unwind+i,rec,12))return 0;
+        start=dm32(rec);
+        if(start<end)return 0;
+        end=dm32(rec+4);
+        info=dm32(rec+8);
+        if(end<=start || !k9offset(m,start,end-start,PgR|PgX,&off) ||
+           info%4 || !k9meta(x,m,info,h,4) || h[0]!=1 || h[1]>end-start)return 0;
+        n=4+4*((h[2]+1)/2);
+        if(k13overlap(m,info,n) || !k9offset(m,info,n,PgR,&off))return 0;
+    }
+    return 1;
+}
+
+static int
+k13layout(K9Index *x,K9Module *m)
+{
+    K9Link *g=x->link;
+    unsigned char h[32],b[8];
+    unsigned i,j,handle,iat,list;
+    RyzMemWord off,thunk;
+
+    if(m->iat){
+        if(!m->imports || m->iatbytes%8 ||
+           !k13reserve(g,m,m->iat,m->iatbytes/8,PgR))return 0;
+    }else m->tables=1;
+    if(!m->delay)return 1;
+    if(m->delay%4 || m->delbytes<64 || m->delbytes%32 ||
+       m->delbytes>(K9Libraries+1)*32 ||
+       !k9offset(m,m->delay,m->delbytes,PgR,&off))return 0;
+    for(i=0;i<m->delbytes;i+=32){
+        if(!k9meta(x,m,(RyzMemWord)m->delay+i,h,32))return 0;
+        if(i+32==m->delbytes){
+            for(j=0;j<32;j++)if(h[j])return 0;
+            break;
+        }
+        /* RVA descriptors only. No bound/unload tables or timestamps. */
+        if(dm32(h)!=1 || dm32(h+20) || dm32(h+24) || dm32(h+28))return 0;
+        handle=dm32(h+8);
+        iat=dm32(h+12);
+        list=dm32(h+16);
+        if(iat%8 || list%8 || !k9meta(x,m,handle,b,8) || dm64(b) ||
+           !k13reserve(g,m,handle,1,PgR|PgW))return 0;
+        /* Every nonzero initial slot must point at backed local RX code.
+         * Resolve it eagerly instead of calling the delay helper. */
+        for(j=0;j<=K9Imports;j++){
+            if(!k9meta(x,m,(RyzMemWord)iat+8*j,b,8))return 0;
+            thunk=dm64(b);
+            if(!thunk)break;
+            if(thunk<m->base || !k9offset(m,thunk-m->base,1,PgR|PgX,&off))return 0;
+        }
+        if(!j || j>K9Imports || !k13reserve(g,m,iat,j+1,PgR|PgW) ||
+           !k9offset(m,list,8*(j+1),PgR,&off))return 0;
+    }
+    return !k13overlap(m,m->delay,m->delbytes) && k13unwind(x,m);
+}
+
+static K9Module*
+k13provider(K9Index *x,K9Module *m,unsigned rva,unsigned *seen)
+{
+    unsigned i;
+    char name[K9Name];
+
+    if(!k9string(x,m,rva,name) || !k9basename(name))return 0;
+    for(i=1;i<x->link->count;i++){
+        if(strcmp(name,x->link->files[i].name))continue;
+        if(*seen&(1U<<i))return 0;
+        *seen|=1U<<i;
+        m->edges|=1U<<i;
+        return &x->link->files[i];
+    }
+    return 0;
+}
+
+static int
+k13delay(K9Index *x,K9Module *m)
+{
+    K9Link *g=x->link;
+    K9Module *dep;
+    K13Table *t;
+    unsigned i,j,seen=0;
+    unsigned char h[32],b[8];
+    RyzMemWord list,v,va;
+
+    for(i=1;i<m->tables;i+=2){
+        if(!k9meta(x,m,(RyzMemWord)m->delay+32*((i-1)/2),h,32))return 0;
+        dep=k13provider(x,m,dm32(h+4),&seen);
+        if(!dep)return 0;
+        g->targets[m->table[i].first]=dep->base;
+        list=dm32(h+16);
+        t=&m->table[i+1];
+        for(j=0;j<t->slots;j++){
+            if(!k9meta(x,m,list+8*j,b,8))return 0;
+            v=dm64(b);
+            if(j+1==t->slots){
+                if(v)return 0;
+                break;
+            }
+            if(!v || g->imports>=K9Imports || !(va=k9resolve(x,m,dep,v)))return 0;
+            g->targets[t->first+j]=va;
+            g->imports++;
+            g->delayed++;
+        }
+    }
+    return 1;
+}
+
 static int
 k9imports(K9Index *x,K9Module *m)
 {
     K9Link *g=x->link;
+    K13Table *t=&m->table[0];
     unsigned char h[20],b[8],*page;
-    unsigned i,j;
+    unsigned i,j,seen=0,used=0;
     RyzMemWord list,slot,off,v,va;
     K9Module *dep;
-    char name[K9Name];
 
+    if(!k13delay(x,m))return 0;
     if(!m->imports)return !m->iat;
     if(m->imbytes<20 || !k9offset(m,m->imports,m->imbytes,PgR,&off))return 0;
-    if(m->iat && (m->iat%8 || m->iatbytes%8 || m->iatbytes/8>K9Slots-g->slots ||
-       !k9offset(m,m->iat,m->iatbytes,PgR,&m->iatfile)))return 0;
-    m->first=g->slots;
     /* GNU ld includes the rest of .idata in the directory size. Scan only
      * the bounded descriptor prefix, including its mandatory null record. */
     for(i=0;i<=K9Libraries*20 && i+20<=m->imbytes;i+=20){
@@ -245,30 +404,25 @@ k9imports(K9Index *x,K9Module *m)
         list=dm32(h);
         if(!list){
             for(j=0;j<20;j++)if(h[j])return 0;
-            return (i || m->id) && m->slots*8==m->iatbytes;
+            return (i || m->id) && used==t->slots;
         }
         if(!m->iat || list%8 || dm32(h+4) || dm32(h+8) ||
-           dm32(h+16)!=(RyzMemWord)m->iat+m->slots*8 ||
-           !k9string(x,m,dm32(h+12),name) || !k9basename(name))return 0;
-        for(j=1;j<g->count;j++)if(!strcmp(name,g->files[j].name))break;
-        if(j==g->count || (m->edges&(1U<<j)))return 0;
-        dep=&g->files[j];
-        m->edges|=1U<<j;
+           dm32(h+16)!=(RyzMemWord)m->iat+used*8)return 0;
+        dep=k13provider(x,m,dm32(h+12),&seen);
+        if(!dep)return 0;
         for(j=0;;j++){
-            if(m->slots>=m->iatbytes/8 || !k9meta(x,m,list+8*j,b,8))return 0;
+            if(used>=t->slots || !k9meta(x,m,list+8*j,b,8))return 0;
             v=dm64(b);
-            /* Raw offsets and slots are 8-aligned. No slot straddles a page. */
-            slot=m->iatfile+8*m->slots;
+            slot=t->file+8*used;
             page=k9page(x,m,slot);
             if(!page || dm64(page+slot%PgSize)!=v)return 0;
-            m->slots++;
-            g->slots++;
+            used++;
             if(!v){
                 if(!j)return 0;
                 break;
             }
             if(g->imports>=K9Imports || !(va=k9resolve(x,m,dep,v)))return 0;
-            g->targets[g->slots-1]=va;
+            g->targets[t->first+used-1]=va;
             g->imports++;
         }
     }
@@ -330,6 +484,11 @@ k9build(K9Index *x,unsigned n,char **paths)
         m->imbytes=dm32(o+124);
         m->iat=dm32(o+208);
         m->iatbytes=dm32(o+212);
+        m->delay=dm32(o+216);
+        m->delbytes=dm32(o+220);
+        m->unwind=dm32(o+136);
+        m->unbytes=dm32(o+140);
+        if(!k13layout(x,m))return 0;
         if(i && !k9exports(x,m,paths[i-1]))return 0;
         for(j=0;j<m->image.count;j++){
             s=&g->loads[g->segments++];

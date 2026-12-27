@@ -22,6 +22,8 @@ See [K11](TOS1-K11.md) for private swap, repeated-word compression and parallel 
 
 See [K12](TOS1-K12.md) for bounded AMD64 loop translation and native host tests.
 
+See [K13](TOS1-K13.md) for private delay imports and demand-paged Mach-O bundles.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

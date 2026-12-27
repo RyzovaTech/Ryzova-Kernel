@@ -59,3 +59,10 @@ def swap_images(files):
     (files/'k11-pe').write_bytes(windows(code))
     (files/'k11-mach').write_bytes(macos(code))
     build_elf(files/'k11-elf', 4096, 8 << 20, swap=True)
+
+
+def fat_header(length, offset=4096, wide=True):
+    """Canonical single-slice header. The payload can be sparse."""
+    if wide:
+        return struct.pack('>IIIIQQII', 0xcafebabf, 1, 0x01000007, 3, offset, length, 12, 0)
+    return struct.pack('>7I', 0xcafebabe, 1, 0x01000007, 3, offset, length, 12)

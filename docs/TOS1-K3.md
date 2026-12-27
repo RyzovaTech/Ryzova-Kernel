@@ -25,9 +25,11 @@ ryz open --demand 32 ./standalone-macho
 The PE and Mach-O paths use the existing AMD64 instruction interpreter,
 a 64 KiB non-executable guest stack and a checked top-level return. They
 execute freestanding programs without arguments or API dispatch. The
-regular launchers handle their existing imported applications. The new
-mode excludes GUI, stdin, stream, directory, environment, bundle and
-library grants. The existing `--paged` and `--paged-stdin` Linux modes
+regular launchers handle their existing imported applications. Demand
+mode excludes GUI, stdin, stream, directory and environment grants.
+[K9](TOS1-K9.md) adds explicit private PE libraries. [K13](TOS1-K13.md)
+adds private delay imports and AMD64 Mach-O bundle and slice selection.
+The existing `--paged` and `--paged-stdin` Linux modes
 retain their own limits, snapshot behavior and clone support.
 
 ## What the budget covers

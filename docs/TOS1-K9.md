@@ -5,6 +5,9 @@ small graph of private DLLs. The executable, libraries and stack share a
 single K3/K8 guest page budget. The default freestanding PE and Mach-O
 paths and the static Linux runner keep their previous admission rules.
 
+[K13](TOS1-K13.md) extends this ordinary-import profile with eager
+binding of private delay imports under the same aggregate limits.
+
 ## Launch
 
 Supply each DLL explicitly, including dependencies of dependencies. Grant
