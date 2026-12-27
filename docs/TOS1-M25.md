@@ -68,3 +68,5 @@ release, sync, once and apply. The timer probe cancels its source in the
 event handler, waits for cancellation and then runs delayed work. The M8
 native job checks image and output digests, callback counts and cleanup
 on a fresh boot. Its results are in tos1_m25 in qualification.json.
+
+[M26](TOS1-M26.md) adds the optional CoreFoundation and Foundation runtime.

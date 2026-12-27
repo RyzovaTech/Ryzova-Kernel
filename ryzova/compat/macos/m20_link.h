@@ -27,6 +27,10 @@ m20_dependencies(M20Graph *g,int inspect)
                 kind="objc";
                 d->provider=M20Files;
                 g->runtime=1;
+            }else if(!i && g->posix && g->posix->options.foundation &&
+                     (d->provider=m26_framework(d->key))!=0){
+                kind=d->provider==M26CF?"CoreFoundation":"Foundation";
+                g->frameworks++;
             }else if(m20_private(d->key)){
                 for(k=1;k<g->files;k++)if(!strcmp(g->file[k].id,d->key))break;
                 if(k==g->files)kind=reason="missing-library";
@@ -57,7 +61,9 @@ m20_dependencies(M20Graph *g,int inspect)
         if(reach[i]&(1U<<i))reason="cycle";
         if(!reason && !(reach[0]&(1U<<i)))reason="unused-library";
     }
-    if(!reason && g->objc && !g->runtime)reason="missing-objc";
+    if(!reason && g->objc && !g->runtime &&
+       !(g->posix && g->posix->options.foundation && !g->io.refs && !g->io.count))
+        reason="missing-objc";
     if(reason)g->error=reason;
     return !reason;
 }
@@ -83,7 +89,12 @@ m20_symbol(M20Graph *g,unsigned provider,const char *name)
 {
     M20File *f;
     unsigned i;
+    if(provider==M26CF || provider==M26NS)return m26_bind(g->posix,provider,name);
     if(provider==M20Files){
+        if(g->posix && g->posix->options.foundation){
+            uint64_t address=m26_bind(g->posix,provider,name);
+            if(address)return address;
+        }
         if(!strcmp(name,"__objc_empty_cache"))return MAC21_SERVICE+4096;
         for(i=0;i<M21_NAMES;i++){
             if(strcmp(name,m21_names[i]))continue;

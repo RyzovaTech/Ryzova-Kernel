@@ -33,6 +33,9 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
         /* Data imports need the guest arena chosen after link planning. */
         if(g->posix && g->posix->options.ipc && (target==M24Global || target==M24Global+16))
             target=g->posix->base+40+(target-M24Global)/4;
+        if(g->posix && g->posix->options.foundation &&
+           (target==M26False || target==M26True))
+            target=g->posix->base+48+(target-M26False)/2;
         for(j=0;j<8;j++)buf[p->tag-tag+j]=(unsigned char)(target>>(8*j));
         g->applied++;
     }
@@ -144,6 +147,7 @@ m20_launch(int argc,char **argv,Mac23Task *task)
     if(argc>=3 && !strcmp(argv[1],"--posix")){
         if(!m22_parse(&opts,&argc,&argv,inspect))return 64;
     }
+    if(opts.foundation)objc=1;
     if(argc>=3 && !strcmp(argv[1],"--objc")){objc=1;argc--;argv++;}
     while(argc>2){
         if(argc<4 || files==M20Files || strcmp(argv[1],"--dylib") || !*argv[2])return 64;
@@ -165,6 +169,7 @@ m20_launch(int argc,char **argv,Mac23Task *task)
     }
     g->files=files;
     g->objc=objc;
+    g->io.framework=opts.foundation;
     for(i=0;i<files;i++)g->file[i].fd=-1;
     memset(&pool,0,sizeof pool);
     pool.limit=limit*(RyzMemMiB/PgSize);
@@ -175,7 +180,8 @@ m20_launch(int argc,char **argv,Mac23Task *task)
         else if(swapmib && !pg_swap_open(&store,&pool,swapmib))g->error="swap-open";
         else if(pg_start(&space,&pool,g->image.loads,g->image.count,g,m20_fill,
                          (objc?Mac21Storage:0)+(g->posix?M22Storage:0)+(opts.vfs?M23DirBytes:0)+
-                         (opts.ipc?M24Storage:0)+(opts.dispatch?M25Storage:0))){
+                         (opts.ipc?M24Storage:0)+(opts.dispatch?M25Storage:0)+
+                         (opts.foundation?M26Storage:0))){
             if(!m21_prepare(g,&space)){
                 if(!g->error)g->error="objc-metadata";
             }else if(g->page==16384)

@@ -54,6 +54,12 @@ mac21_register(Mac21IO *io)
     return 1;
 }
 
+const char *
+mac26_selector(Mac21IO *io,Word key)
+{
+    return io->objc?oc_string(io->objc,key):0;
+}
+
 int
 mac21_call(Mac21IO *io,const char *name,Word *args,Word *result)
 {

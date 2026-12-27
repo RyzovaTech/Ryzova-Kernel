@@ -148,7 +148,12 @@ m21_section(Mac21IO *io,const unsigned char *p,const unsigned char *q,
 {
     if(!io || kind==1 || kind==12 || m20_fixed(q,"__objc_catlist") ||
        m20_fixed(q,"__objc_nlcatlist") || m20_fixed(q,"__objc_nlclslist"))return 0;
-    if(m20_fixed(q,"__objc_classlist")){
+    if(io->framework && m20_fixed(q,"__objc_intobj")){
+        if(io->integers || at%8 || size%24 || size/24>4096 || kind ||
+           !m20_fixed(p+8,"__DATA_CONST"))return 0;
+        io->integers=at;
+        io->intcount=(unsigned)(size/24);
+    }else if(m20_fixed(q,"__objc_classlist")){
         if(io->classes || !size || at%8 || size%8 || size/8>Mac15Classes ||
            (!m20_fixed(p+8,"__DATA_CONST") && !m20_fixed(p+8,"__DATA")))return 0;
         io->classes=at;
@@ -185,6 +190,12 @@ m20_sections(M20File *f,const unsigned char *p,unsigned count,int text,unsigned 
         if(kind==1 || kind==12){
             if(text || dm32(q+48))return 0;
         }else if(size>raw || at-va>raw-size || off+at-va!=dm32(q+48))return 0;
+        if(io && io->framework && m20_fixed(q,"__cfstring")){
+            if(io->cfstrings || at%8 || size%32 || size/32>4096 || kind ||
+               (!m20_fixed(p+8,"__DATA_CONST") && !m20_fixed(p+8,"__DATA")))return 0;
+            io->cfstrings=at;
+            io->literals=(unsigned)(size/32);
+        }
         if(m20_fixed(q,"__text")){
             if(!text || f->bytes || !size || size>UINT32_MAX ||
                at-va<header || at-va>UINT32_MAX)return 0;

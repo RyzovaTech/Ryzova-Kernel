@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Compile the same Foundation program on each Mac and verify native guest results."""
+import json
 from pathlib import Path
+import re
 import struct
 import subprocess
 import tempfile
@@ -41,3 +43,71 @@ def capture(arch, out):
         proof['cases'][key] = dict(code=run.returncode, stdout=run.stdout.hex(), stderr=run.stderr.hex())
     verify(arch, out, proof)
     return proof
+
+
+def guest_checks(commands, markers, output, url, references):
+    expected, cases = {}, {}
+    commands.append('f26=($m --demand 1 --posix --vfs --ipc --dispatch --foundation)')
+    for arch in CPUS:
+        directory = references/f'macos-m8-jq-{arch}'
+        ref = json.loads((directory/'reference.json').read_text())
+        data = verify(arch, directory, ref['paged_foundation'])
+        name = 'foundation26-'+arch
+        (output/name).write_bytes(data)
+        exe = '/tmp/'+name
+        commands.append(f'hget {url}/{name} >{exe} && sha1sum -2 256 {exe}')
+        expected[exe] = digest(data)
+        for key, stdout in OUTPUT.items():
+            name = key+'26-'+arch
+            path = '/tmp/'+name
+            marker = 'TOS1_M26_OK_'+name
+            markers[len(commands)] = marker
+            launch = f'$f26 {exe} -- probe {key} >{path}.out >[2]/tmp/e26'
+            commands.append(f'if({launch}) echo {marker}; if not cat /tmp/e26')
+            commands.append(f'cat /tmp/e26; sha1sum -2 256 {path}.out')
+            expected[path+'.out'] = digest(stdout)
+            cases[name] = arch
+    return expected, cases
+
+
+def guest_receipt(run, checks, digest_line):
+    expected, cases = checks
+    for path, value in expected.items():
+        if digest_line(run, path) != value:
+            raise ValueError(f'M26 digest mismatch for {path}')
+    lines = run.splitlines()
+    results = {}
+    for name, arch in cases.items():
+        marker = ('TOS1_M26_OK_'+name).encode()
+        if lines.count(marker) != 1:
+            raise ValueError(f'M26 marker mismatch for {name}')
+        start = lines.index(marker)+1
+        path = '/tmp/'+name+'.out'
+        end, = [i for i, line in enumerate(lines) if line.endswith(path.encode()) and
+                line.startswith(expected[path].encode())]
+        stats = {}
+        keys = ['M26_FOUNDATION', 'M25_DISPATCH', 'M24_MACH', 'M24_XPC', 'M23_VFS', 'M22_POSIX', 'M20_LINK', 'M20_IO', 'M20_PAGES']
+        keys.append('M21_RUN')
+        for key in keys:
+            rows = [line for line in lines[start:end] if line.startswith((key+' ').encode())]
+            if len(rows) != 1:
+                raise ValueError(f'M26 unexpected {key} count')
+            for k, v in re.findall(r'(\w+)=([\w-]+)', rows[0].decode('ascii')):
+                if k in stats:
+                    raise ValueError(f'M26 repeated field {k}')
+                stats[k] = int(v) if v.isdigit() else v
+        plist = name.startswith('plist')
+        zeros = ('status', 'code', 'remaining', 'blocks_left', 'live_blocks', 'errors',
+                 'ports_left', 'pending', 'dropped', 'objects_left', 'reclaimed', 'queued',
+                 'held', 'owned', 'deferred')
+        if (stats['reason'] != 'ok' or any(stats[k] for k in zeros)
+                or not 0 < stats['peak'] <= stats['charged'] <= 256
+                or stats['cpu'] != arch or stats['objc'] != 1 or stats['frameworks'] != 2
+                or not stats['cf_calls'] or not stats['ns_messages'] or not stats['literals']
+                or stats['pools'] != stats['drains'] or stats['pools'] != (1 if plist else 2)
+                or stats['invoked'] != stats['completed'] or stats['completed'] != int(not plist)
+                or stats['encoded'] != int(plist) or stats['decoded'] != int(plist)
+                or stats['file_ops'] != 2*plist or stats['output'] != len(OUTPUT['plist' if plist else 'bridge'])):
+            raise ValueError(f'M26 execution mismatch for {name}')
+        results[name] = stats
+    return dict(sha256=expected, cases=results)

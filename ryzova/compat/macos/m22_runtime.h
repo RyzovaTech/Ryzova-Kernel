@@ -11,12 +11,13 @@ enum {
 #include "m23_types.h"
 #include "m24_types.h"
 #include "m25_types.h"
+#include "m26_types.h"
 typedef struct Mac22Opts Mac22Opts;
 typedef struct Mac22Fd Mac22Fd;
 typedef struct Mac22Pipe Mac22Pipe;
 typedef struct Mac22 Mac22;
 struct Mac22Opts {
-    int enabled, input, argc, vfs, ipc, dispatch;
+    int enabled, input, argc, vfs, ipc, dispatch, foundation;
     char *program, *image;
     char *alias, *path, **argv;
 };
@@ -38,6 +39,8 @@ struct Mac22 {
     Mac23World *world;
     Mac24 *ipc;
     Mac25 *dispatch;
+    Mac26 *foundation;
+    uint64_t framework_imports[2];
     Mac23Node *cwd;
     Mac23Task *task;
     Mac23Stream streams[M23Streams];
@@ -110,6 +113,7 @@ m22_parse(Mac22Opts *o,int *count,char ***args,int inspect)
         o->vfs=1;i++;
         if(i<n && !strcmp(v[i],"--ipc")){o->ipc=1;i++;}
         if(o->ipc && i<n && !strcmp(v[i],"--dispatch")){o->dispatch=1;i++;}
+        if(o->dispatch && i<n && !strcmp(v[i],"--foundation")){o->foundation=1;i++;}
         if(i<n && !strcmp(v[i],"--child")){
             if(i+3>=n || !*v[i+1] || !*v[i+2] || strlen(v[i+1])>255 ||
                strchr(v[i+1],'/') || !strcmp(v[i+1],".") || !strcmp(v[i+1],".."))return 0;
@@ -179,6 +183,7 @@ m22_errno(M20Graph *g,Mac21Word *result,uint64_t value,unsigned error)
 #include "m23_process.h"
 #include "m24_runtime.h"
 #include "m25_dispatch.h"
+#include "m26_runtime.h"
 
 /* The first page stores errno, argc, pointers and the two null-terminated
  * vectors. The next three pages store the strings. No host environment
@@ -194,7 +199,8 @@ m22_start(M20Graph *g,PgSegment *heap)
     unsigned i,k,n,used=0;
     int j;
     char *arg;
-    unsigned bytes=M22Storage+(o->vfs?M23DirBytes:0)+(o->ipc?M24Storage:0)+(o->dispatch?M25Storage:0);
+    unsigned bytes=M22Storage+(o->vfs?M23DirBytes:0)+(o->ipc?M24Storage:0)+(o->dispatch?M25Storage:0)+
+                   (o->foundation?M26Storage:0);
     p->pipes=p->storage;
     p->cpu=g->page;
     if(s->ceiling-s->brk<bytes){g->error="posix-space";return 0;}
@@ -231,6 +237,7 @@ m22_start(M20Graph *g,PgSegment *heap)
     if(o->vfs && !m23_start(p)){g->error="vfs-start";return 0;}
     if(o->ipc && !m24_start(g)){g->error="ipc-start";return 0;}
     if(o->dispatch && !m25_start(g)){g->error="dispatch-start";return 0;}
+    if(o->foundation && !m26_start(g)){g->error="foundation-start";return 0;}
     return 1;
 }
 
@@ -288,6 +295,7 @@ m22_finish(Mac22 *p)
 {
     unsigned i;
     for(i=0;i<M22Fds;i++)if(p->fd[i])m22_close(p,i);
+    if(p->foundation)m26_finish(p);
     if(p->dispatch)m25_finish(p);
     if(p->ipc)m24_finish(p);
     if(p->world)m23_finish(p);

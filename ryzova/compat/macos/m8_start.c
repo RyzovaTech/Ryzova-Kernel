@@ -1753,7 +1753,10 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
                    !io->transfer(io->context,r[30],0,4,Mac8Execute)))))return 0;
                 io->sp=sp;
                 io->link=r[30];
+                io->fp0=read_le(fp[0],8);
+                io->fpresult=0;
                 handled=io->service(io->context,pc,r,&result);
+                if(io->fpresult)write_le(fp[0],8,io->fp0);
                 if(handled==Mac22Exit){out->exit_code=result&255;return 2;}
                 if(handled==Mac25Invoke){r[30]=MAC25_RETURN;pc=result;}
                 else if(handled==Mac21Tail)pc=result;

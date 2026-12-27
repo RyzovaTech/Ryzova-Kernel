@@ -40,6 +40,8 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
     uint64_t at=args[0];
     int action;
     if(pc==MAC25_RETURN)return m25_resume(g,args,result);
+    if(g->posix && g->posix->foundation && pc>=M26Base)
+        return m26_invoke(g,pc,NULL,args,result);
     if(g->posix && pc>=M22_BASE)
         return m22_call(g,pc,args,result);
     if(pc==M20_PUTS && g->puts){
@@ -55,6 +57,10 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
     if(pc<=MAC21_SERVICE || pc>MAC21_SERVICE+16*M21_NAMES || pc%16)return 0;
     index=(unsigned)((pc-MAC21_SERVICE)/16-1);
     if(!(g->symbols&(1U<<index)))return 0;
+    if(g->posix && g->posix->foundation){
+        action=m26_invoke(g,pc,m21_names[index],args,result);
+        if(action>=0)return action;
+    }
     action=mac21_call(&g->io,m21_names[index],args,result);
     if(!action && !g->error)g->error="objc-service";
     return g->error?0:action;
@@ -87,7 +93,10 @@ m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
     args[3]=m->r[1];
     args[4]=m->r[8];
     args[5]=m->r[9];
+    g->io.fp0=dm64(m->xmm[0]);
+    g->io.fpresult=0;
     action=m21_service(g,m->ip,args,&result);
+    if(g->io.fpresult)memmove(m->xmm[0],&g->io.fp0,8);
     if(action==Mac25Invoke){
         if(!pg_transfer(s,sp,(unsigned char *)&token,8,PgW))return CW_MEMORY;
         m->r[4]=sp;
