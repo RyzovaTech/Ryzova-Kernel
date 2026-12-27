@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Build from examples/driver-sandbox/h2
+<../h16/mkfile
+H17=../h17
+H17FLAGS=$H16FLAGS -DH10_RUNTIME -DH17_RUNTIME
+H17HEADERS=$H16HEADERS $H10/h10.h $H17/h17.h
+H17USB=h17main.$O h17manager.$O h17route.$O h17guard.$O h16framework.$O h17drivers.$O h17broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h17main.$O: native.c $H17HEADERS
+	$CC $H17FLAGS -DH2_QEMU -o $target native.c
+
+h17manager.$O: $H10/manager.c $H17HEADERS
+	$CC $H17FLAGS -o $target $H10/manager.c
+
+h17route.$O: $H17/route.c $H17HEADERS
+	$CC $H17FLAGS -o $target $H17/route.c
+
+h17guard.$O: $H16/guard.c $H17HEADERS
+	$CC $H17FLAGS -o $target $H16/guard.c
+
+h17drivers.$O: $H16/drivers.c $H17HEADERS
+	$CC $H17FLAGS -o $target $H16/drivers.c
+
+h17broker.$O: $H8/broker.c $H17HEADERS
+	$CC $H17FLAGS -o $target $H8/broker.c
+
+h17usb: h7worker h11worker $H17USB $H5COMMON
+	$LD -o $target $H17USB $H5COMMON
+
+clean17:V:
+	rm -f h17usb h17main.$O h17manager.$O h17route.$O h17guard.$O h17drivers.$O h17broker.$O

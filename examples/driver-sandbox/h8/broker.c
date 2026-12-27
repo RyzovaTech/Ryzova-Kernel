@@ -13,7 +13,12 @@
 #ifdef H10_RUNTIME
 #include "../h10/h10.h"
 #undef print
+#ifdef H17_RUNTIME
+#include "../h17/h17.h"
+#define print h17print
+#else
 #define print h10print
+#endif
 #endif
 
 typedef struct Route Route;
@@ -283,6 +288,65 @@ h8request(int id, int count, char *token, char **args, H8Review *review)
 		publish(count);
 	return 1;
 }
+
+#ifdef H16_RUNTIME
+#include "../h16/h16.h"
+
+#ifdef H20_RUNTIME
+#include "../h20/h20.h"
+H4Package*
+h20pick(Rzdevkey *key)
+{
+	return held ? h4pick(&registry, key) : 0;
+}
+#endif
+
+/* Record report bindings using control transfers only. The H7 worker
+ * still parses the descriptor at execution, before opening data. */
+int
+h16inspect(H11Match *match, H8Review *review)
+{
+	unsigned char desc[H7Descriptor+1];
+	H8Interface *f;
+	int i;
+
+	if(!h8snapshot(&dev) || strcmp(dev.token, match->token))
+		return 0;
+	strcpy(review->device, dev.token);
+	for(i = 0; i < dev.count; i++){
+		f = dev.iface+i;
+		if(!f->report)
+			continue;
+		if(!h8descriptor(f, desc))
+			return 0;
+		binding(review->binding[i], f, desc);
+	}
+	return 1;
+}
+
+/* NULL result validates a grant without starting a worker. Repeat every
+ * check under the registry lock at redemption. Delay publication
+ * until the caller has rechecked the pinned port and consumed the grant. */
+int
+h16sample(H8Review *review, char **args, H2Event *result)
+{
+	int ok;
+
+	if(!held && !h4lock(&registry))
+		return 0;
+	memset(routes, 0, sizeof routes);
+	ok = h8snapshot(&dev) && !strcmp(dev.token, review->device) && approve(1, args);
+	if(ok && result){
+		ok = sample(1);
+		if(!releaseall(1))
+			ok = 0;
+		if(ok)
+			*result = routes[0].result;
+	}
+	memset(routes, 0, sizeof routes);
+	return (held || h4unlock()) && ok;
+}
+#endif
 
 #ifndef H9_RUNTIME
 int

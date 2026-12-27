@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Run mk -f ../h11/mkfile h11usb from the H2 build directory.
+<mkfile
+H11=../h11
+H11FLAGS=$H9FLAGS -DH11_RUNTIME -DH11_NATIVE
+H11HEADERS=$H11/h11.h $H9HEADERS
+H11USB=h11main.$O h11framework.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h11control.$O h9port.$O h9broker.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h11main.$O: native.c $H11HEADERS
+	$CC $H11FLAGS -DH2_QEMU -o $target native.c
+
+h11child.$O: native.c $H11HEADERS
+	$CC $CFLAGS -DH5_RUNTIME -DH11_CHILD -o $target native.c
+
+h11worker.$O: $H11/worker.c $H11HEADERS
+	$CC $H11FLAGS -o $target $H11/worker.c
+
+h11decode.$O: $H11/decode.c $H11HEADERS
+	$CC $H11FLAGS -o $target $H11/decode.c
+
+h11worker: h11child.$O h11worker.$O h11decode.$O m1class.$O
+	$LD -o $target $prereq
+
+h11framework.$O: $H11/framework.c $H11HEADERS
+	$CC $H11FLAGS -o $target $H11/framework.c
+
+h11storage.$O: $H11/storage.c $H11HEADERS
+	$CC $H11FLAGS -o $target $H11/storage.c
+
+h11capacity.$O: $H11/capacity.c $H11HEADERS
+	$CC $H11FLAGS -o $target $H11/capacity.c
+
+h11control.$O: $H8/usb.c $H11HEADERS qemu.h $USB/usb.h
+	$CC $H11FLAGS -o $target $H8/usb.c
+
+h11usb.$O: $H11/usb.c $H11HEADERS qemu.h $USB/usb.h
+	$CC $H11FLAGS -o $target $H11/usb.c
+
+h11usb: h7worker h11worker $H11USB $H5COMMON
+	$LD -o $target $H11USB $H5COMMON
+
+clean11:V:
+	rm -f h11worker h11usb h11main.$O h11child.$O h11worker.$O h11decode.$O h11framework.$O h11storage.$O h11capacity.$O h11control.$O h11usb.$O

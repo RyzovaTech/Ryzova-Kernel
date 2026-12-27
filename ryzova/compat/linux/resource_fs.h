@@ -8,14 +8,18 @@
 #define RYZ_FS_READ 1U
 #define RYZ_FS_WRITE 2U
 #define RYZ_FS_TRAFFIC (4U*1024U*1024U)
+#define RYZ_FS_LARGE_READ (1024U*1024U)
+#define RYZ_FS_STORE_MAX (1024U*1024U)
+#define RYZ_STORE_MIB_MAX 8U
+#define RYZ_FS_APP_ENTRIES 128U
 #define RYZ_FS_CALLS 65536U
 #define RYZ_FS_RESTRICT UINT64_C(0x46534e53)
 enum RyzFsOperation { RYZ_FS_OPEN=1, RYZ_FS_CLOSE, RYZ_FS_STAT, RYZ_FS_READ_OP,
     RYZ_FS_WRITE_OP, RYZ_FS_LIST, RYZ_FS_MKDIR, RYZ_FS_UNLINK, RYZ_FS_RMDIR,
     RYZ_FS_RENAME, RYZ_FS_CHMOD, RYZ_FS_TRUNCATE, RYZ_FS_SYNC };
-typedef struct RyzFsStat { uint64_t inode,size,mtime;unsigned int mode; } RyzFsStat;
+typedef struct RyzFsStat { uint64_t inode,size,mtime;unsigned int mode;uint64_t device; } RyzFsStat;
 typedef struct RyzFsCall {
-    unsigned int operation,flags,mode;
+    unsigned int operation,flags,mode,file_limit,entry_limit;
     const char *path,*other;
     int64_t handle;
     uint64_t offset;
@@ -35,9 +39,13 @@ typedef struct RyzFsView { const char *executable;unsigned int read_mask,write_m
 typedef struct RyzFsResources {
     const RyzFsMount *mounts;size_t count;
     const RyzFsView *views;size_t view_count;
+    unsigned int store; /* One-based mount index held exclusively by launcher, or zero. */
+    unsigned int store_mib; /* Zero preserves the original shared traffic budget. */
+    const char *wal_index; /* Optional volatile -shm basename in the store. */
 } RyzFsResources;
 typedef struct RyzFsOpen {
-    int used;unsigned int mount,directory;
+    int used;unsigned int mount,directory,index_file;
+    uint64_t device,inode;
     int64_t handle;
     char path[RYZ_NS_PATH_MAX];
 } RyzFsOpen;

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# From the H2 build directory run mk -f ../h13/mkfile h13usb
+<../h12/mkfile
+H13=../h13
+H13FLAGS=$H12FLAGS -DH13_RUNTIME
+H13HEADERS=$H13/h13.h $H12HEADERS
+H13FILES=h13main.$O h13watch.$O h13read.$O h13broker.$O h13names.$O
+H13COMMON=h12status.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h11control.$O h9port.$O h9broker.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+H13USB=$H13FILES h12framework.$O $H13COMMON
+
+h13main.$O: native.c $H13HEADERS
+	$CC $H13FLAGS -DH2_QEMU -o $target native.c
+
+h13watch.$O: $H12/watch.c $H13HEADERS
+	$CC $H13FLAGS -o $target $H12/watch.c
+
+h13read.$O: $H12/read.c $H13HEADERS
+	$CC $H13FLAGS -o $target $H12/read.c
+
+h13broker.$O: $H13/broker.c $H13HEADERS
+	$CC $H13FLAGS -o $target $H13/broker.c
+
+h13names.$O: $H13/names.c $H13HEADERS
+	$CC $H13FLAGS -o $target $H13/names.c
+
+h13child.$O: native.c $H13HEADERS
+	$CC $CFLAGS -DH5_RUNTIME -DH13_CHILD -o $target native.c
+
+h13worker.$O: $H13/worker.c $H13HEADERS
+	$CC $H13FLAGS -o $target $H13/worker.c
+
+h13fat.$O: $H13/fat.c $H13HEADERS
+	$CC $H13FLAGS -o $target $H13/fat.c
+
+h13worker: h13child.$O h13worker.$O h13fat.$O h13names.$O
+	$LD -o $target $prereq
+
+h14partition.$O: $H13/partition.c $H13HEADERS
+	$CC $H13FLAGS -o $target $H13/partition.c
+
+h13usb: h7worker h11worker h12worker h13worker $H13USB h14partition.$O $H5COMMON
+	$LD -o $target $H13USB h14partition.$O $H5COMMON
+
+clean13:V:
+	rm -f h14partition.$O
+	rm -f h13usb h13worker h13main.$O h13child.$O h13worker.$O h13fat.$O h13names.$O h13watch.$O h13read.$O h13broker.$O

@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Compact Windows TOS1-W20 Windows ripgrep on pc64
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/compact-windows-tos1-w20.yml'
+      - 'ryzova/compat/windows/**'
+      - 'sys/src/cmd/ryzwork/k10pe.h'
+      - 'sys/src/cmd/ryzwork/k10read.h'
+      - 'scripts/compact_windows_w13_vscode.py'
+      - 'scripts/compact_windows_w20_rg.py'
+      - 'tests/fixtures/windows_w1_tos1_guest.py'
+      - 'tests/fixtures/windows_w20_tos1_guest.py'
+      - 'tests/test_compact_windows_w20_cli.py'
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      # Other tracked paths include DOS device names. Scope the Git setting
+      # to this sparse checkout on the ephemeral Windows runner.
+      - uses: actions/checkout@v4
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.protectNTFS
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/compact_windows_w13_vscode.py
+            /scripts/compact_windows_w20_rg.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the pinned Microsoft ZIP and run its rg.exe on Windows
+        shell: bash
+        run: |
+          url=$(python scripts/compact_windows_w13_vscode.py --url | tr -d '\r')
+          curl -fsSL --retry 3 --max-time 400 "$url" -o release.zip
+          python scripts/compact_windows_w20_rg.py --archive release.zip --windows > reference.json
+          cat reference.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tos1-w20-windows
+          path: reference.json
+          if-no-files-found: error
+
+  interpreter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    needs: reference
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tos1-w20-windows
+      - name: Test CLI isolation, CPU, heap, TLS and stream boundaries under sanitizers
+        run: |
+          cat > "$RUNNER_TEMP/checked-cc" <<'SH'
+          #!/bin/sh
+          exec cc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/checked-cc"
+          echo "CC=$RUNNER_TEMP/checked-cc" >> "$GITHUB_ENV"
+          echo "ASAN_OPTIONS=detect_leaks=1" >> "$GITHUB_ENV"
+          CC="$RUNNER_TEMP/checked-cc" ASAN_OPTIONS=detect_leaks=1 python3 -B -m unittest discover -s tests -p test_compact_windows_w20_cli.py -v
+      - name: Compare the exact executable, version, inputs, outputs and exit codes
+        run: |
+          url=$(python3 scripts/compact_windows_w13_vscode.py --url)
+          curl -fsSL --retry 3 --max-time 400 "$url" -o release.zip
+          python3 -B scripts/compact_windows_w20_rg.py --archive release.zip --reference reference.json > hosted.json
+          unzip -p release.zip '*@vscode/ripgrep-universal/bin/win32-x64/rg.exe' > "$RUNNER_TEMP/rg.exe"
+          cat hosted.json
+      - name: Install guest build tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends qemu-system-x86 qemu-utils mtools
+      - uses: actions/cache/restore@v4
+        with:
+          path: 9front.qcow2.gz
+          key: ryzova-9front-11952-amd64-qcow2-gz-3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c
+      - name: Build and reboot pc64, run Windows searches through the terminal
+        run: |
+          if ! test -f 9front.qcow2.gz; then
+            curl -fsSL --retry 3 --max-time 600 https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o 9front.qcow2.gz
+          fi
+          echo '3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c  9front.qcow2.gz' | sha256sum -c -
+          gzip -dc 9front.qcow2.gz > 9front.qcow2
+          CW_RG_EXE="$RUNNER_TEMP/rg.exe" python3 -B tests/fixtures/windows_w20_tos1_guest.py 9front.qcow2.gz 9front.qcow2 "$RUNNER_TEMP/w20"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tos1-w20-serial
+          path: |
+            hosted.json
+            ${{ runner.temp }}/w20/*.log
+          if-no-files-found: warn

@@ -4,7 +4,52 @@ typedef struct ResourceCLI {
     RyzFsResources resources;RyzFsMount mounts[RYZ_FS_MOUNTS];ResourceHost hosts[RYZ_FS_MOUNTS];
     RyzFsView views[16];char *mounts_text[RYZ_FS_MOUNTS],*views_text[16],*control;
     unsigned int opened;
+    const char *store_path;
+#ifdef RYZ_PLAN9
+    int marker;
+#endif
 } ResourceCLI;
+static int resource_cli_mib(ResourceCLI *c,const char *value)
+{
+    if(c->resources.store_mib || value[0]<'2' || value[0]>'9' || value[1] ||
+       (unsigned int)(value[0]-'0')>RYZ_STORE_MIB_MAX)return 0;
+    c->resources.store_mib=(unsigned int)(value[0]-'0');
+    return 1;
+}
+/* The lock is a launcher resource, never a guest descriptor. Only one
+ * mount may be writable. Readers using this option serialize too. */
+#ifndef RYZ_PLAN9
+#include <sys/file.h>
+#endif
+static int resource_cli_lock(ResourceCLI *c)
+{
+    size_t i;
+    unsigned int index=0;
+    ResourceHost *h;
+#ifdef RYZ_PLAN9
+    char path[1024];
+#endif
+    for(i=0;i<c->opened;i++){
+        if(!strcmp(c->mounts[i].path,c->store_path)){
+            if(index)return 0;
+            index=(unsigned int)i+1;
+        }else if(c->mounts[i].rights&RYZ_FS_WRITE)return 0;
+    }
+    if(!index)return 0;
+    h=&c->hosts[index-1];
+#ifdef RYZ_PLAN9
+    /* OEXCL never truncates an existing marker. A stale marker after a
+     * system crash requires operator inspection, never timeout takeover. */
+    if(!host_path(h,RYZ_STORE_MARKER,path))return 0;
+    c->marker=create(path,OWRITE|OEXCL|ORCLOSE,0600);
+    if(c->marker<0)return 0;
+    h->locked=1;
+#else
+    if(flock(h->root,LOCK_EX|LOCK_NB))return 0;
+#endif
+    c->resources.store=index;
+    return 1;
+}
 static int resource_cli_prepare(ResourceCLI *c)
 {
     size_t i;char *text,*eq,*colon,*end;unsigned long r,w;
@@ -23,7 +68,15 @@ static int resource_cli_prepare(ResourceCLI *c)
         c->mounts[i].path=colon;c->mounts[i].rights=!strcmp(text,"rw")?3:1;
         c->mounts[i].allowed=resource_host_allowed;c->mounts[i].call=resource_host_call;c->mounts[i].context=&c->hosts[i];
     }
-    return 1;
+    return !c->store_path || resource_cli_lock(c);
 }
 static void resource_cli_close(ResourceCLI *c)
-{unsigned int i;for(i=0;i<c->opened;i++)resource_host_close(&c->hosts[i]);c->opened=0;}
+{
+    unsigned int i;
+    for(i=0;i<c->opened;i++)resource_host_close(&c->hosts[i]);
+#ifdef RYZ_PLAN9
+    if(c->resources.store)close(c->marker);
+#endif
+    c->resources.store=0;
+    c->opened=0;
+}

@@ -170,7 +170,7 @@ static void fp_add(XReal *v,XReal a,XReal b,unsigned rc,uint64_t *tail)
     *tail=lo;
 }
 
-static int fp_op(XReal *v,XReal a,XReal b,unsigned group,unsigned rc)
+static int fp_op(XReal *v,XReal a,XReal b,unsigned group,unsigned rc,int pc53)
 {
     uint64_t tail=0,r;
     unsigned i,carry;
@@ -205,7 +205,15 @@ static int fp_op(XReal *v,XReal a,XReal b,unsigned group,unsigned rc)
             else tail=r!=0;
         }
     }
-    if(fp_increment(v->sig,tail,v->neg,rc) && ++v->sig==0){
+    if(pc53){
+        /* Round once at bit 11, preserving the extended exponent. Include
+         * the original remainder so a near tie cannot become an exact tie. */
+        tail=(v->sig<<53)|(tail!=0);
+        r=v->sig>>11;
+        r+=fp_increment(r,tail,v->neg,rc);
+        if(r==(UINT64_C(1)<<53)){v->sig=FP_ONE;v->exp++;}
+        else v->sig=r<<11;
+    }else if(fp_increment(v->sig,tail,v->neg,rc) && ++v->sig==0){
         v->sig=FP_ONE;v->exp++;
     }
     return v->exp>=-16382 && v->exp<FP_SPECIAL;
@@ -271,6 +279,13 @@ static int fp_remainder(RyzX87 *f)
     return 1;
 }
 
+static int fp_control_supported(Cpu *c,unsigned bits)
+{
+    unsigned mode=bits&~0xc00U;
+    return mode==RYZ_X87_DEFAULT ||
+        (mode==0x027f && c->m->world && c->m->world->large_jobs);
+}
+
 static int x87_step(Cpu *c,unsigned op,unsigned group,Operand rm)
 {
     RyzX87 *f=&c->x87;
@@ -286,8 +301,8 @@ static int x87_step(Cpu *c,unsigned op,unsigned group,Operand rm)
         f->control=RYZ_X87_DEFAULT;
         return RYZ_VM_OK;
     }
-    /* Require masked exceptions and extended precision. */
-    if((f->control&~0xc00U)!=RYZ_X87_DEFAULT)return RYZ_VM_OPCODE_UNSUPPORTED;
+    /* Masked exceptions only. The large jobs profile also permits PC=53. */
+    if(!fp_control_supported(c,f->control))return RYZ_VM_OPCODE_UNSUPPORTED;
     if(rm.reg>=0 && op==0xd9 && group==7 && i==0)
         return fp_remainder(f)?RYZ_VM_OK:RYZ_VM_ARITHMETIC_ERROR;
     if(rm.reg>=0 && op==0xdf && group==4 && i==0){
@@ -299,7 +314,7 @@ static int x87_step(Cpu *c,unsigned op,unsigned group,Operand rm)
         else{
             bits=load(c,at,2,RYZ_READ);
             if(c->fault)return RYZ_VM_MAP_ERROR;
-            if((bits&~UINT64_C(0xc00))!=RYZ_X87_DEFAULT)return RYZ_VM_OPCODE_UNSUPPORTED;
+            if(!fp_control_supported(c,(unsigned)bits))return RYZ_VM_OPCODE_UNSUPPORTED;
             f->control=(unsigned)bits;
         }
         return c->fault?RYZ_VM_MAP_ERROR:RYZ_VM_OK;
@@ -387,7 +402,7 @@ static int x87_step(Cpu *c,unsigned op,unsigned group,Operand rm)
         if(op!=0xd8)dest=slot;
         pop=op==0xde;
     }
-    if(!fp_op(&v,a,b,group,rc) || !fp_pack(f->slots[dest],v))
+    if(!fp_op(&v,a,b,group,rc,(f->control&0x300)==0x200) || !fp_pack(f->slots[dest],v))
         return RYZ_VM_ARITHMETIC_ERROR;
     if(pop)fp_pop(f);
     return RYZ_VM_OK;

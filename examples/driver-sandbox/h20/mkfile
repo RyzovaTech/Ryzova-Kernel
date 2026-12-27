@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# From the H2 build directory run mk -f ../h20/mkfile h20usb
+<../h19/mkfile
+H20=../h20
+H20FLAGS=$H19FLAGS -DH20_RUNTIME
+H20HEADERS=$H19HEADERS $H20/h20.h
+H20USB=h20profiles.$O h17main.$O h19manager.$O h19plan.$O h19walk.$O h19key.$O h18route.$O h20guard.$O h18groups.$O h16framework.$O h20drivers.$O h20broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h20profiles.$O: $H20/profiles.c $H20HEADERS
+	$CC $H20FLAGS -o $target $H20/profiles.c
+
+h20guard.$O: $H16/guard.c $H20HEADERS
+	$CC $H20FLAGS -o $target $H16/guard.c
+
+h20drivers.$O: $H16/drivers.c $H20HEADERS
+	$CC $H20FLAGS -o $target $H16/drivers.c
+
+h20broker.$O: $H8/broker.c $H20HEADERS
+	$CC $H20FLAGS -o $target $H8/broker.c
+
+h20usb: h7worker h11worker $H20USB $H5COMMON
+	$LD -o $target $H20USB $H5COMMON
+
+clean20:V:
+	rm -f h20usb h20profiles.$O h20guard.$O h20drivers.$O h20broker.$O

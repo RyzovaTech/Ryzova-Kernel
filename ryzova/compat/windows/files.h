@@ -42,6 +42,19 @@ int cw_file_path(const uint16_t *,char *,uint32_t *);
 uint64_t cw_file_call(CwMachine *,unsigned int,const uint64_t *);
 uint32_t cw_file_read_bytes(CwMachine *,uint64_t,unsigned char *,uint32_t,uint32_t *);
 void cw_files_close_all(CwMachine *);
+/* Both launch profiles validate all aliases before capturing any data.
+ * The caller owns the returned array and frees it after guest shutdown. */
+typedef struct InputCopy {
+    char path[CW_PATH_LIMIT+1];
+    uint32_t size;
+    unsigned char data[CW_FILE_LIMIT];
+} InputCopy;
+/* For launchers that have already checked every virtual name.
+ * Only the trusted launch source is opened, independent of its alias. */
+const char *cw_capture_snapshot(const char *,InputCopy *);
+int cw_wide_component(const uint16_t *,unsigned);
+int cw_input_name(const CwInputFile *,char *);
+const char *cw_capture_inputs(const CwInputFile *,uint32_t,InputCopy **);
 /* Read-only snapshots have no host paths or descriptors after admission. */
 const char *cw_attach_inputs(CwMachine *,const CwInputFile *,uint32_t);
 int cw_inputs_attached(const CwMachine *);

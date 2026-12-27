@@ -273,11 +273,6 @@ static int reference(const char *s) {
 }
 /* Capture selected, small regular files once. Only the validated, canonical
    guest names and immutable contents survive the admission step. */
-typedef struct InputCopy {
-    char path[CW_PATH_LIMIT+1];
-    uint32_t size;
-    unsigned char data[CW_FILE_LIMIT];
-} InputCopy;
 typedef struct InputOpen {
     InputCopy *file;
     uint32_t access,share;
@@ -356,7 +351,7 @@ static const CwFileOps input_ops={
     input_open,input_read,input_write,input_size,input_flush,input_close
 };
 
-static const char *capture_input(const char *path,InputCopy *file) {
+const char *cw_capture_snapshot(const char *path,InputCopy *file) {
     int fd;
     long got;
     uint32_t expected=0;
@@ -364,6 +359,9 @@ static const char *capture_input(const char *path,InputCopy *file) {
     const char *error=NULL;
 #ifdef CW_PLAN9
     Dir *d;
+#endif
+    file->size=0;
+#ifdef CW_PLAN9
     fd=open((char *)path,OREAD);
     if(fd<0)return "input file open failed";
     d=dirfstat(fd);
@@ -400,12 +398,40 @@ static int name_conflict(const char *a,const char *b) {
     return (!*a && (!*b || *b=='/')) || (!*b && *a=='/');
 }
 
+int cw_input_name(const CwInputFile *input,char *path) {
+    uint16_t name[CW_PATH_LIMIT+1];
+    uint32_t drive;
+    return input && input->name && input->source && *input->source &&
+           !strchr(input->name,':') && cw_launch_text(input->name,name,CW_PATH_LIMIT+1) &&
+           !cw_file_path(name,path,&drive) && drive=='C';
+}
+
+const char *cw_capture_inputs(const CwInputFile *inputs,uint32_t count,InputCopy **out) {
+    InputCopy *files;
+    uint32_t i,j;
+    const char *error=NULL;
+    if(!out || !inputs || !count || count>CW_INPUT_FILES)return "invalid input file attachment";
+    *out=NULL;
+    files=malloc(count*sizeof(InputCopy));
+    if(!files)return "input file allocation failed";
+    for(i=0;i<count;i++){
+        InputCopy *copy=&files[i];
+        if(!cw_input_name(&inputs[i],copy->path)){
+            error="invalid input file name";break;
+        }
+        for(j=0;j<i;j++)if(name_conflict(copy->path,files[j].path))break;
+        if(j<i){error="ambiguous input file name";break;}
+    }
+    for(i=0;i<count && !error;i++)error=cw_capture_snapshot(inputs[i].source,&files[i]);
+    if(error)free(files);
+    else *out=files;
+    return error;
+}
+
 const char *cw_attach_inputs(CwMachine *m,const CwInputFile *inputs,uint32_t count) {
     InputSet *set;
     CwDirectoryGrant grant;
-    uint16_t name[CW_PATH_LIMIT+1];
-    uint32_t drive,i,j;
-    const char *error=NULL;
+    const char *error;
     if(!m || !m->services || !m->services->standard_input ||
        !m->services->standard_input->stream_limit || m->services->files || m->instructions ||
        m->status || m->exited || cw_present || !inputs || !count || count>CW_INPUT_FILES)
@@ -413,21 +439,8 @@ const char *cw_attach_inputs(CwMachine *m,const CwInputFile *inputs,uint32_t cou
     set=malloc(sizeof(*set));
     if(!set)return "input file allocation failed";
     memset(set,0,sizeof(*set));
-    set->files=malloc(count*sizeof(InputCopy));
-    if(!set->files){free(set);return "input file allocation failed";}
+    error=cw_capture_inputs(inputs,count,&set->files);
     set->count=count;
-    for(i=0;i<count;i++){
-        InputCopy *copy=&set->files[i];
-        if(!inputs[i].name || !inputs[i].source || !*inputs[i].source ||
-           strchr(inputs[i].name,':') || !cw_launch_text(inputs[i].name,name,CW_PATH_LIMIT+1) ||
-           cw_file_path(name,copy->path,&drive) || drive!='C'){
-            error="invalid input file name";break;
-        }
-        for(j=0;j<i;j++)if(name_conflict(copy->path,set->files[j].path))break;
-        if(j<i){error="ambiguous input file name";break;}
-        copy->size=0;
-    }
-    for(i=0;i<count && !error;i++)error=capture_input(inputs[i].source,&set->files[i]);
     memset(&grant,0,sizeof(grant));
     strcpy(grant.ref,"inputs");
     grant.drive='C';
@@ -475,6 +488,31 @@ static int reserved(const char *s,unsigned int n) {
     if(!strcmp(stem,"con") || !strcmp(stem,"prn") || !strcmp(stem,"aux") || !strcmp(stem,"nul") || !strcmp(stem,"conin$") || !strcmp(stem,"conout$") || !strcmp(stem,"clock$"))return 1;
     return i==4 && (!memcmp(stem,"com",3) || !memcmp(stem,"lpt",3)) && stem[3]>='1' && stem[3]<='9';
 }
+/* Only device-name detection sees a folded stem. Never replace or
+ * truncate units in the UTF-16 spelling used for lookup and enumeration. */
+int cw_wide_component(const uint16_t *s,unsigned n) {
+    char stem[64];
+    unsigned i,k=0;
+    if(!n || n>63 || s[n-1]==' ' || s[n-1]=='.')return 0;
+    for(i=0;i<n;i++){
+        unsigned c=s[i];
+        if(c<32 || (c>=127 && c<=159) || c=='/' || c=='\\' || c==':' ||
+           c=='<' || c=='>' || c=='"' || c=='|' || c=='?' || c=='*' || c=='~')return 0;
+        if(c>=0xd800 && c<=0xdfff){
+            if(c>=0xdc00 || i+1>=n || s[i+1]<0xdc00 || s[i+1]>0xdfff)return 0;
+            i++;
+        }
+    }
+    while(k<n && s[k]!='.'){
+        unsigned c=s[k];
+        if(c>='A' && c<='Z')c+=32;
+        if(c==0xb9 || c==0xb2 || c==0xb3)c='1'; /* COM/LPT superscript digits */
+        stem[k++]=(char)(c<128?c:'_');
+    }
+    while(k && stem[k-1]==' ')k--;
+    return !reserved(stem,k);
+}
+
 int cw_file_path(const uint16_t *input,char *out,uint32_t *drive) {
     unsigned int i=0,n=0,component=0,parts=0;char current[64];
     *drive='C';

@@ -375,6 +375,33 @@ def check_dyld(lib, arch, reference, receipt):
     return dict(**receipt, steps=stop.steps, arena_replays=2)
 
 
+def check_objc(lib, arch, reference, receipt):
+    import compact_macos_m15_objc as objc
+
+    exe = objc.verify(arch, reference, receipt)
+    argv = (C.c_char_p*1)(b'probe')
+    lib.mac15_run.argtypes = lib.mac8_run.argtypes[:-3]+[C.POINTER(C.c_char_p), C.POINTER(Stop)]
+    arena = C.create_string_buffer(ARENA)
+    steps = []
+    for program in (exe, exe[:32], exe):
+        stop = Stop()
+        error = C.c_char_p()
+        status = lib.mac15_run(program, len(program), arena, ARENA, GUARD, 1, argv, 16777216,
+                               C.byref(error), C.byref(stop))
+        if len(program) == 32:
+            if status or not error.value or stop.steps:
+                raise ValueError(f'{arch}: truncated Objective-C program was admitted')
+            continue
+        if (status, stop.exit_code, bytes(stop.stdout_data[:stop.stdout_bytes]),
+                stop.stderr_bytes, error.value) != (2, 0, objc.OUTPUT, 0, None):
+            raise ValueError(f'{arch}: Objective-C failed status={status} error={error.value} '
+                             f'pc={stop.last_pc:#x} import={stop.name} steps={stop.steps}')
+        steps.append(stop.steps)
+    if not steps[0] or steps[0] != steps[1]:
+        raise ValueError(f'{arch}: inconsistent Objective-C replay {steps}')
+    return dict(**receipt, steps=steps[0], arena_replays=2, rejected_truncation=True)
+
+
 def check_probe(lib, arch, reference, key):
     name, _, _, payload = PROBES[key]
     image = (reference/name).read_bytes()
@@ -512,6 +539,9 @@ def main():
         if 'dyld_probe' in receipt:
             report[arch]['dyld'] = check_dyld(lib, arch, reference, receipt['dyld_probe'])
             print(f'{arch}: matched two Darwin executable and dylib launches.')
+        if 'objc_probe' in receipt:
+            report[arch]['objc'] = check_objc(lib, arch, reference, receipt['objc_probe'])
+
         # Historical references only have the earlier probes. The current
         # admission audit and native verifier independently require all current probes.
         for key, field in [('fd_probe', 'descriptors'), ('event_probe', 'events'),

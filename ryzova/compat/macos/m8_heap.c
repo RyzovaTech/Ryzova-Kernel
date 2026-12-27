@@ -66,10 +66,10 @@ mac8_free(Mac8Heap *heap, unsigned int offset)
 /* Invalid ownership is distinct from exhaustion. Failure leaves the old
  * block allocated. The C profile treats zero as a minimum allocation. */
 int
-mac8_resize(Mac8Heap *heap, unsigned char *memory, unsigned int offset,
-            unsigned long long bytes, unsigned int *result)
+mac8_reserve_resize(Mac8Heap *heap, unsigned int offset, unsigned long long bytes,
+                    unsigned int *result, unsigned int *copy)
 {
-    unsigned int i, size, end, copy;
+    unsigned int i, size, end;
     Mac8Block *b;
     i = block_index(heap, offset);
     if(i==heap->count)
@@ -86,9 +86,18 @@ mac8_resize(Mac8Heap *heap, unsigned char *memory, unsigned int offset,
         *result = offset;
         return 1;
     }
-    copy = b->requested;
+    *copy = b->requested;
     *result = mac8_alloc(heap, bytes);
-    if(*result!=Mac8HeapBytes){
+    return 1;
+}
+
+int
+mac8_resize(Mac8Heap *heap, unsigned char *memory, unsigned int offset,
+            unsigned long long bytes, unsigned int *result)
+{
+    unsigned int copy=0;
+    if(!mac8_reserve_resize(heap,offset,bytes,result,&copy))return 0;
+    if(*result!=Mac8HeapBytes && *result!=offset){
         memmove(memory+*result, memory+offset, copy);
         mac8_free(heap, offset);
     }
