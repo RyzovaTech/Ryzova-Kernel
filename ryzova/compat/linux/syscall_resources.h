@@ -15,10 +15,11 @@ static int resource_rights(RyzLinuxProcess *p,unsigned int i,unsigned int rights
     if(m->allowed && !m->allowed(m->context,rights)){w->resource_revoked|=bit;return -13;}
     return 0;
 }
-/* Large files are opt-in on read-only mounts. The per-call transfer,
- * aggregate traffic, revocation and all writable limits stay in force. */
+/* Only the explicitly locked store gets larger writes in large jobs.
+ * Per-call transfers, total traffic and revocation are unchanged. */
 static unsigned int resource_limit(RyzLinuxWorld *w,unsigned int i)
 {
+    if(w->large_jobs && w->resources->store==i+1)return RYZ_FS_STORE_MAX;
     return w->large_jobs && w->resources->mounts[i].rights==RYZ_FS_READ?
         RYZ_FS_LARGE_READ:RYZ_LINUX_FILE_MAX;
 }
@@ -63,6 +64,7 @@ int ryz_resources_install(RyzLinuxWorld *w)
 {
     const RyzFsResources *r=w->resources;size_t i,j,n;unsigned int mask,node;char path[RYZ_NS_PATH_MAX],*part,*end;int next;
     if(!r)return 1;
+    if(r->store && (!w->job_locks || r->store>r->count))return 0;
     if(!w->root_tree || !r->count || r->count>RYZ_FS_MOUNTS || !r->mounts || r->view_count>16U || (r->view_count && !r->views))return 0;
     mask=(1U<<r->count)-1;
     for(i=0;i<r->count;i++)if(!resource_valid_path(r->mounts[i].path) || !r->mounts[i].call || !(r->mounts[i].rights&1) || (r->mounts[i].rights&~3U))return 0;
@@ -136,6 +138,7 @@ static int64_t resource_stat(RyzLinuxProcess *p,unsigned int i,RyzFsCall *c,uint
 static int64_t resource_io_at(RyzLinuxProcess *p,uint64_t fd,uint64_t address,uint64_t count,int write,uint64_t offset,int positioned)
 {
     RyzLinuxFD *f=&p->fds[fd];RyzFsOpen *o=&p->world->resource_open[f->description-1];RyzFsCall c;int64_t n;unsigned char *data;
+    unsigned int limit=resource_limit(p->world,o->mount);
     if((write && f->mode==0) || (!write && f->mode==1))return -9;
     if(o->directory)return -21;
     if(count>RYZ_LINUX_IO_MAX){
@@ -145,7 +148,7 @@ static int64_t resource_io_at(RyzLinuxProcess *p,uint64_t fd,uint64_t address,ui
     if(!buffer(p,address,(size_t)count,!write,&data))return -14;
     memset(&c,0,sizeof c);c.handle=o->handle;c.path=resource_relative(p->world,o->mount,o->path);
     if(write && f->append){c.operation=RYZ_FS_STAT;n=resource_call(p,o->mount,2,&c);if(n<0)return n;offset=c.stat.size;}
-    if(write && (offset>RYZ_LINUX_FILE_MAX || count>RYZ_LINUX_FILE_MAX-offset))return -27;
+    if(write && (offset>limit || count>limit-offset))return -27;
     if(!write && offset>(UINT64_MAX>>1))return -22;
     if(count>RYZ_FS_TRAFFIC-p->world->resource_bytes)return -28;
     c.operation=write?RYZ_FS_WRITE_OP:RYZ_FS_READ_OP;c.bytes=data;c.size=(size_t)count;c.offset=offset;
@@ -223,7 +226,7 @@ static int64_t resource_dispatch(RyzLinuxProcess *p,const RyzLinuxRegs *r,int *h
             if(r->rsi>>63){offset=-r->rsi;if(offset>base)return -22;offset=base-offset;}else{if(r->rsi>limit || base>limit-r->rsi)return -22;offset=base+r->rsi;}
             set_offset(p,fd,(size_t)offset);return (int64_t)offset;
         }
-        if(nr==77 && (f->mode==0 || r->rsi>RYZ_LINUX_FILE_MAX))return f->mode==0?-22:-27;
+        if(nr==77 && (f->mode==0 || r->rsi>resource_limit(w,o->mount)))return f->mode==0?-22:-27;
         c.operation=nr==77?RYZ_FS_TRUNCATE:(nr==91?RYZ_FS_CHMOD:RYZ_FS_SYNC);c.offset=r->rsi;c.mode=(unsigned int)r->rsi&0777;
         return resource_call(p,o->mount,nr==74 || nr==75?1:2,&c);
     }
@@ -286,7 +289,7 @@ static int64_t resource_dispatch(RyzLinuxProcess *p,const RyzLinuxRegs *r,int *h
         f=&p->fds[k];memset(f,0,sizeof(*f));f->open=1;f->node=RYZ_NS_RESOURCE;f->description=id;f->mode=(int)(flags&3);f->append=(flags&02000)!=0;f->cloexec=(flags&02000000)!=0;return k;
     }
     if(!c.path[0] && (nr==84 || nr==87 || nr==263))return -16;
-    if(nr==76 && r->rsi>RYZ_LINUX_FILE_MAX)return -27;
+    if(nr==76 && r->rsi>resource_limit(w,(unsigned int)i))return -27;
     if(nr==263 && (r->rdx&~UINT64_C(512)))return -22;
     c.operation=nr==83 || nr==258?RYZ_FS_MKDIR:(nr==84 || (nr==263 && r->rdx==512)?RYZ_FS_RMDIR:(nr==87 || nr==263?RYZ_FS_UNLINK:(nr==90?RYZ_FS_CHMOD:(nr==76?RYZ_FS_TRUNCATE:0))));
     if(!c.operation)return -95;

@@ -9,6 +9,7 @@
 #define RYZ_FS_WRITE 2U
 #define RYZ_FS_TRAFFIC (4U*1024U*1024U)
 #define RYZ_FS_LARGE_READ (1024U*1024U)
+#define RYZ_FS_STORE_MAX (1024U*1024U)
 #define RYZ_FS_APP_ENTRIES 128U
 #define RYZ_FS_CALLS 65536U
 #define RYZ_FS_RESTRICT UINT64_C(0x46534e53)
@@ -37,6 +38,7 @@ typedef struct RyzFsView { const char *executable;unsigned int read_mask,write_m
 typedef struct RyzFsResources {
     const RyzFsMount *mounts;size_t count;
     const RyzFsView *views;size_t view_count;
+    unsigned int store; /* One-based mount index held exclusively by launcher, or zero. */
 } RyzFsResources;
 typedef struct RyzFsOpen {
     int used;unsigned int mount,directory;

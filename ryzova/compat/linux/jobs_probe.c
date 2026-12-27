@@ -78,6 +78,10 @@ int main(int argc,char **argv)
         if(strcmp(argv[first],"-M")==0 && first+1<argc && resources.resources.count<RYZ_FS_MOUNTS){resources.mounts_text[resources.resources.count++]=argv[first+1];first+=2;}
         else if(strcmp(argv[first],"-A")==0 && first+1<argc && resources.resources.view_count<16){resources.views_text[resources.resources.view_count++]=argv[first+1];first+=2;}
         else if(strcmp(argv[first],"-K")==0 && first+1<argc && !resources.control){resources.control=argv[first+1];first+=2;}
+        else if(!strcmp(argv[first],"--store-lock")){
+            if(resources.store_path || first+1>=argc || argv[first+1][0]!='/')return 64;
+            resources.store_path=argv[first+1];first+=2;
+        }
         else if(!strcmp(argv[first],"--job-locks")){
             if(config.job_locks)return 64;
             config.job_locks=1;first++;
@@ -104,6 +108,7 @@ int main(int argc,char **argv)
     }
     /* Reject contradictory grants before opening inputs or allocating the
      * ELF and arena. Usage errors must also be clean under leak checking. */
+    if(resources.store_path && !config.job_locks)return 64;
     if(!resources.resources.count && (config.job_locks || resources.resources.view_count || resources.control))return 64;
     if(resources.resources.count && !config.root_tree)return 64;
     if(first>=argc || (config.terminal && (!config.large || network.count)) || (network.wall_milliseconds && !network.count))return 64;
@@ -111,6 +116,11 @@ int main(int argc,char **argv)
 #ifdef __linux__
     if(config.large>=RYZ_VM_PROFILE)config.release=discard_pages;
 #endif
+    if(resources.store_path && !resource_cli_prepare(&resources)){
+        resource_cli_close(&resources);
+        fprintf(stderr,"store lock unavailable or invalid grant\n");
+        return 75;
+    }
     if(input_path){
         file=fopen(input_path,"rb");if(!file)return 65;
         input=malloc(RYZ_LINUX_FILE_MAX+1);out=malloc(RYZ_LINUX_FILE_MAX);
@@ -164,7 +174,7 @@ int main(int argc,char **argv)
             }
         }else{grants[gi].image=image;grants[gi].size=(size_t)n;}
     }
-    if(resources.resources.count){if(!resource_cli_prepare(&resources)){resource_cli_close(&resources);return 65;}config.resources=&resources.resources;}
+    if(resources.resources.count){if(!resources.store_path && !resource_cli_prepare(&resources)){resource_cli_close(&resources);return 65;}config.resources=&resources.resources;}
     status=ryz_vm_run_jobs_elf(image,(size_t)n,arena,ryz_job_span(&config),input?&files:NULL,&args,&config,sink,NULL,&result);
     fprintf(stderr,"COMPACT_JOBS_RESULT status=%d exited=%d exit=%u steps=%u syscalls=%u forks=%u execs=%u peak=%u blocked=%u pipebytes=%llu rip=%llx\n",status,result.exited,(unsigned)result.exit_status,(unsigned)result.executed_steps,(unsigned)result.syscall_count,(unsigned)result.forks,(unsigned)result.execs,(unsigned)result.peak_tasks,(unsigned)result.blocked_syscalls,(unsigned long long)result.pipe_bytes,(unsigned long long)result.last_rip);
     fprintf(stderr,"COMPACT_RESOURCE_STATS arena_peak=%llu shared_peak=%u\n",(unsigned long long)result.arena_peak_bytes,(unsigned)result.shared_peak_pages);

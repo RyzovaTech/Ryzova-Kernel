@@ -3,7 +3,8 @@
  * by the trusted launcher. Native Plan 9 has no host symbolic-link traversal.
  * Same-directory rename is atomic and never removes an existing destination;
  * replacement/cross-directory rename and durability barriers fail explicitly. */
-typedef struct ResourceHost {char root[1024];int control;} ResourceHost;
+#define RYZ_STORE_MARKER ".ryz-store-lock"
+typedef struct ResourceHost {char root[1024];int control,locked;} ResourceHost;
 static int host_error(void)
 {
     char error[ERRMAX];rerrstr(error,sizeof error);
@@ -22,6 +23,7 @@ static int resource_host_allowed(void *context,unsigned int rights)
 static int host_path(ResourceHost *h,const char *relative,char *out)
 {
     size_t n=strlen(h->root),k=strlen(relative);
+    if(h->locked && !strcmp(relative,RYZ_STORE_MARKER))return 0;
     if(n+k+2>1024)return 0;
     memcpy(out,h->root,n);if(k){out[n++]='/';memcpy(out+n,relative,k+1);}else out[n]=0;return 1;
 }
@@ -59,6 +61,7 @@ static int64_t resource_host_call(void *context,RyzFsCall *c)
         index=0;
         while((n=dirread((int)c->handle,&entries))>0){
             for(i=0;i<n;i++){
+                if(h->locked && !c->path[0] && !strcmp(entries[i].name,RYZ_STORE_MARKER))continue;
                 if(index>=c->entry_limit){free(entries);return -75;}
                 if(index++!=c->offset)continue;
                 if(strlen(entries[i].name)>=sizeof c->name){free(entries);return -36;}
@@ -86,7 +89,7 @@ static int64_t resource_host_call(void *context,RyzFsCall *c)
 }
 static int resource_host_open(ResourceHost *h,const char *path,const char *control)
 {
-    Dir *d;size_t n=strlen(path);h->control=-1;
+    Dir *d;size_t n=strlen(path);h->control=-1;h->locked=0;
     if(!n || n>=sizeof h->root || path[0]!='/')return 0;
     d=dirstat(path);if(!d)return 0;if(!(d->mode&DMDIR)){free(d);return 0;}free(d);
     while(n>1 && path[n-1]=='/')n--;memcpy(h->root,path,n);h->root[n]=0;
