@@ -201,6 +201,31 @@ observe(Slot *s)
 }
 
 static int
+rereview(Slot *s, int state)
+{
+	H8Review review;
+#ifdef H21_RUNTIME
+	H11Probe probe;
+	H20Set caps;
+#endif
+
+	/* Neither a restart nor a controller review may switch the HID. */
+	memset(&review, 0, sizeof review);
+	if(!s->driver->review(&s->match, &review) ||
+	   memcmp(&review, &s->review, sizeof review) || !current(s))
+		return changed(s);
+#ifdef H21_RUNTIME
+	/* Rebuild the original menu from control data and trusted modules.
+	 * Never substitute a different interface, package or program. */
+	if(!h11snapshot(&probe) || probe.id != s->match.id ||
+	   !h20identify(&caps, &probe, &s->match, &review) ||
+	   memcmp(&caps, &s->caps, sizeof caps) || !current(s))
+		return changed(s);
+#endif
+	return transition(s, state);
+}
+
+static int
 redeem(Slot *s)
 {
 	H16Result result;
@@ -228,25 +253,24 @@ redeem(Slot *s)
 	if(!current(s))
 		return changed(s);
 	if(!ok){
-		print("H16_ABORT slot=%d\n", s->number);
+		if(print("H16_ABORT slot=%d\n", s->number) <= 0)
+			return 0;
+#ifdef H21_RUNTIME
+		/* Spend the attachment's sole restart before control review.
+		 * No grant, worker or endpoint may survive or be replayed. */
+		if(!s->restarted){
+			s->restarted = 1;
+			memset(&s->request, 0, sizeof s->request);
+			if(print("H21_REVIEW slot=%d reason=abort remaining=0\n", s->number) <= 0)
+				return 0;
+			return rereview(s, Ready);
+		}
+#endif
 		return transition(s, s->restarted ? Blocked : Failed);
 	}
 	if(!s->driver->publish(s->number, &s->request, &result))
 		return 0;
 	return transition(s, Ready);
-}
-
-static int
-rereview(Slot *s, int state)
-{
-	H8Review review;
-
-	/* Neither a restart nor a controller review may switch the HID. */
-	memset(&review, 0, sizeof review);
-	if(!s->driver->review(&s->match, &review) ||
-	   memcmp(&review, &s->review, sizeof review) || !current(s))
-		return changed(s);
-	return transition(s, state);
 }
 
 #ifdef H17_RUNTIME

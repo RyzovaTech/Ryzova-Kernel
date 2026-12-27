@@ -182,15 +182,22 @@ refresh(void)
 #ifdef H17_RUNTIME
 #ifdef H18_RUNTIME
 static int
-recover(char *id)
+unavailable(void)
 {
-	int i, mask, unavailable;
+	int i, mask;
 
-	unavailable = 0;
+	mask = 0;
 	for(i = 0; i < nports; i++)
 		if(ports[i].busy || ports[i].fd < 0)
-			unavailable |= 1<<i;
-	mask = h18begin(id, unavailable);
+			mask |= 1<<i;
+	return mask;
+}
+
+static void
+reviewports(int mask)
+{
+	int i;
+
 	for(i = 0; i < nports; i++){
 		if(!(mask & (1<<i)))
 			continue;
@@ -200,6 +207,12 @@ recover(char *id)
 		}
 		ports[i].busy = 1;
 	}
+}
+
+static int
+recover(char *id)
+{
+	reviewports(h18begin(id, unavailable()));
 	return 1;
 }
 #else
@@ -322,6 +335,12 @@ terminal(void)
 			else if(!bad)
 				line[len++] = buf[i];
 		}
+#ifdef H21_RUNTIME
+		/* After notices and terminal commands, service every eligible
+		 * group. Never wait here for a worker or a sibling group. */
+		for(i = 1; i <= H10Ports && !outputfailed; i++)
+			reviewports(h21automatic(i, unavailable()));
+#endif
 	}
 }
 

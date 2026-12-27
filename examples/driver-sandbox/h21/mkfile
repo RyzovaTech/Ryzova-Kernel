@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# From the H2 build directory run mk -f ../h21/mkfile h21usb
+<../h20/mkfile
+H21FLAGS=$H20FLAGS -DH21_RUNTIME
+H21COMMON=h20profiles.$O h17main.$O h21manager.$O h19plan.$O h19walk.$O h19key.$O h18route.$O h21groups.$O h16framework.$O h20drivers.$O h20broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h21manager.$O: $H10/manager.c $H20HEADERS
+	$CC $H21FLAGS -o $target $H10/manager.c
+
+h21groups.$O: $H18/groups.c $H20HEADERS
+	$CC $H21FLAGS -o $target $H18/groups.c
+
+h21guard.$O: $H16/guard.c $H20HEADERS
+	$CC $H21FLAGS -o $target $H16/guard.c
+
+h21usb: h7worker h11worker h21guard.$O $H21COMMON $H5COMMON
+	$LD -o $target h21guard.$O $H21COMMON $H5COMMON
+
+# Test-only binary. Each port's first HID worker exits before replying.
+h21exit.$O: $H16/guard.c $H20HEADERS
+	$CC $H21FLAGS -DH16_EXIT_TEST -o $target $H16/guard.c
+
+h21fault: h7worker h11worker h21exit.$O $H21COMMON $H5COMMON
+	$LD -o $target h21exit.$O $H21COMMON $H5COMMON
+
+clean21:V:
+	rm -f h21usb h21fault h21manager.$O h21groups.$O h21guard.$O h21exit.$O
