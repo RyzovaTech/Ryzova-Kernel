@@ -44,6 +44,10 @@ cli_fetch(CliInputs *fs,CliSource *file,uint64_t offset,unsigned char *dst,unsig
 {
     if(offset>file->size || n>file->size-offset)return CW_MEMORY;
     if(n>CliReadLimit-fs->bytes-fs->view_bytes)return CW_BOUNDS;
+    if(file->copy && file->copy==fs->staged){
+        memcpy(dst,fs->staged+(unsigned)offset,n);
+        return CW_OK;
+    }
     if(file->copy){
         if(n>CW_STREAM_LIMIT-fs->copy_bytes)return CW_BOUNDS;
         memcpy(dst,file->copy+(unsigned)offset,n);
@@ -155,7 +159,7 @@ cli_map_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         file=fs->nodes[h->node].file;
         /* PAGE_READONLY only. In particular, do not upgrade a read grant
          * for PAGE_READWRITE, executable sections or anonymous mappings. */
-        if(!h->readable || !file || (unsigned)a[2]!=2)return cli_file_error(s,result,0,5);
+        if(!h->readable || !file || h->node==fs->result || (unsigned)a[2]!=2)return cli_file_error(s,result,0,5);
         if(!cli_args(s,x,2))return CW_ABI;
         if(a[1] || x[1])return cli_file_error(s,result,0,50);
         size=((uint64_t)(uint32_t)a[3]<<32)|(uint32_t)x[0];

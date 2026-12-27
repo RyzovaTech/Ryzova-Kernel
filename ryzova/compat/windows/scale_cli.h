@@ -12,6 +12,7 @@ struct CliBlock {
 typedef struct CliInputs CliInputs;
 struct Cli {
     CliInputs *files;
+    uint64_t redirected;
     CliBlock blocks[CliBlocks];
     unsigned committed,peak,random_bytes,received,cost;
     uint16_t available[CliBlocks];
@@ -95,7 +96,7 @@ cli_start(Scale *s)
         unsigned j;
         uint64_t addr=m->stack_base+SPage+512;
         putle(pp,152,4);putle(pp+4,152,4);putle(pp+8,1,4);
-        putle(pp+32,SStdin,8);putle(pp+40,SStdout,8);putle(pp+48,SStderr,8);
+        putle(pp+32,SStdin,8);putle(pp+40,s->cli->redirected?s->cli->redirected:SStdout,8);putle(pp+48,SStderr,8);
         for(j=0;s->cli->module[j];j++);
         putle(pp+96,j*2,2);putle(pp+98,j*2+2,2);
         putle(pp+104,addr+160,8);
@@ -357,18 +358,23 @@ cli_io(Scale *s,uint64_t *a,uint64_t *result,int writing)
 {
     uint64_t x[5];
     unsigned char iosb[16];
-    unsigned n,fd,code=0;
+    unsigned n,code=0;
     if(!cli_args(s,x,5))return CW_ABI;
     if(a[1] || a[2] || a[3] || x[3] || x[4])return CW_API;
     if(!transfer(s,x[0],NULL,16,CW_W))return CW_MEMORY;
     n=(uint32_t)x[2];
     if(writing){
-        if(!(s->masks[0]&(1U<<CW_WRITE_FILE)) || (a[0]!=SStdout && a[0]!=SStderr))return CW_API;
-        fd=(unsigned)(a[0]-SStdout);
-        {
-            int rc=cli_output(s,fd,x[1],n);
-            if(rc)return rc;
+        int rc;
+        if(!(s->masks[0]&(1U<<CW_WRITE_FILE)))return CW_API;
+        if(a[0]==SStdout || a[0]==SStderr){
+            if(a[0]==SStdout && s->cli->redirected)return CW_API;
+            rc=cli_output(s,(unsigned)(a[0]-SStdout),x[1],n);
+        }else{
+            CliOpen *h=cli_handle(s->cli->files,a[0],CliDisk);
+            if(!h || !h->writable)return CW_API;
+            rc=cli_file_write(s,h,x[1],n);
         }
+        if(rc)return rc;
     }else{
         int rc;
         if(a[0]==SStdin)rc=cli_read(s,x[1],&n);

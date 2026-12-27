@@ -4,6 +4,7 @@
 #ifndef CW_PLAN9
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
+#include <errno.h>
 #include <time.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -460,10 +461,22 @@ filecall(Scale *s,int id,uint64_t *a,uint64_t *result)
         return CW_OK;
     }
     if(a[4] || !transfer(s,a[3],NULL,4,CW_W))return CW_API;
-    if(id==CW_WRITE_FILE && (h==SStdout || h==SStderr)){
+    if(id==CW_WRITE_FILE && s->cli && s->cli->files && s->cli->files->result &&
+       h!=SStderr && h!=SStdout){
+        CliOpen *file=cli_handle(s->cli->files,h,CliDisk);
+        int rc;
+        if(!file || !file->writable){
+            if(!storecount(s,a[3],0))return CW_MEMORY;
+            return cli_file_error(s,result,0,file?5:6);
+        }
+        rc=cli_file_write(s,file,a[1],n);
+        if(rc)return rc;
+    }else if(id==CW_WRITE_FILE && (h==SStdout || h==SStderr)){
         unsigned index=(unsigned)h-SStdout;
         if(s->cli){
-            int rc=cli_output(s,index,a[1],n);
+            int rc;
+            if(!index && s->cli->redirected)return CW_API;
+            rc=cli_output(s,index,a[1],n);
             if(rc)return rc;
         }else{
             if(n>CW_OUTPUT_LIMIT-s->written[index])return CW_BOUNDS;
@@ -634,7 +647,8 @@ dispatch(Scale *s)
         break;
     case CW_GET_STD_HANDLE:
         if(s->cli && (uint32_t)args[0]==UINT32_MAX-9)result=SStdin;
-        else if((uint32_t)args[0]==UINT32_MAX-10)result=SStdout;
+        else if((uint32_t)args[0]==UINT32_MAX-10)
+            result=s->cli && s->cli->redirected?s->cli->redirected:SStdout;
         else if((uint32_t)args[0]==UINT32_MAX-11)result=SStderr;
         else {result=UINT64_MAX;s->win.teb.last_error=87;}
         break;
@@ -746,8 +760,11 @@ launchscale(Scale *s,int argc,char **argv)
             if(!s->cli)return CW_MEMORY;
         }
         else if(s->cli && i+2<argc && files<CliMaxFiles &&
-                (!strcmp(argv[i],"-input-file") || !strcmp(argv[i],"-map-file"))){
-            inputs[files].mapped=!strcmp(argv[i],"-map-file");
+                (!strcmp(argv[i],"-input-file") || !strcmp(argv[i],"-map-file") ||
+                 !strcmp(argv[i],"-output-file") || !strcmp(argv[i],"-stdout-file"))){
+            inputs[files].kind=!strcmp(argv[i],"-map-file")?CliPaged:
+                !strcmp(argv[i],"-output-file")?CliOutputFile:
+                !strcmp(argv[i],"-stdout-file")?CliRedirect:CliSnapshot;
             inputs[files].input.name=argv[++i];
             inputs[files++].input.source=argv[++i];
         }
@@ -792,6 +809,7 @@ launchscale(Scale *s,int argc,char **argv)
     rc=admit(s);
     if(rc)return rc;
     if(files && (rc=cli_attach_files(s,inputs,files,workdir))!=CW_OK)return rc;
+    if(path && files && s->cli->files->dest && !strcmp(path,s->cli->files->dest))return CW_API;
     if(path && (s->swap=scratch(path))<0)return CW_API;
     return execute(s);
 }
@@ -857,6 +875,7 @@ cw_scale(int argc,char **argv)
 #endif
         if(!rc && m->exit_code)rc=m->exit_code>255?1:(int)m->exit_code;
     }
+    if(s->cli)rc=cli_finish_output(s,rc);
     cli_destroy(s->cli);
     ryz_w18_destroy(s->screen);
     ryz_w17_table_destroy(&s->handles);
