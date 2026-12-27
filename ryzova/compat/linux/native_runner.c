@@ -9,6 +9,7 @@
 #include "network_plan9.h"
 #include "resource_plan9.h"
 #include "resource_cli.h"
+#include "resource_hjfs.h"
 #include "console.h"
 /* Release only whole interior pages. Never touch malloc metadata. */
 static void
@@ -280,11 +281,12 @@ main(int argc, char **argv)
          * covers removal of the ORCLOSE marker. The command pipe has
          * no completion reply and must never implement guest fsync. */
         if(write(syncfd,"sync\n",5)!=5)sysfatal("request hjfs data sync");
-        if(close(resources->marker)<0)sysfatal("release store marker");
+        if(!hjfs_release(resources->marker,resources->marker_path))
+            sysfatal("could not verify store marker release, inspect store before retrying");
         resources->resources.store=0;
         resource_cli_close(resources);
         if(write(syncfd,"sync\n",5)!=5 || close(syncfd)<0)sysfatal("request hjfs directory sync");
-        fprint(2,"COMPACT_STORE_SYNC hjfs=requested acknowledged=0\n");
+        fprint(2,"COMPACT_STORE_SYNC hjfs=requested acknowledged=0 marker_released=1\n");
     }else{
         if(syncfd>=0)close(syncfd);
         resource_cli_close(resources);

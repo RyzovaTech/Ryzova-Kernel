@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build four small, offline workloads for the same source-built pc64 guest."""
+"""Build the K16 and K17 offline workloads for the same source-built pc64 guest."""
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'scripts'), str(ROOT/'tests')]
 from phase9_process import FLAGS
 from compact_windows_w24_outputs import EXPECTED, fixture
+from compact_windows_w25_results import fixture as copy_client, OUT, ERR
+from test_tos1_m27_graphics import Canvas
 from test_tos1_m26_foundation import Kit, DATA, UTF8, save, load
 
 
@@ -28,19 +30,30 @@ def foundation():
     return app.image(), text
 
 
+def bitmap():
+    # Two rows with four bytes of padding each. Clear the upper row and
+    # paint the lower row red. Compare against bytes derived independently.
+    app = Canvas(bytes(2048)+b'x'*24).start(2, 2, 12).paint(1, 0, 0, 1)
+    app.rect('FillRect', 0, 0, 2, 1).rect('ClearRect', 0, 1, 2, 1)
+    return app.finish(24).image(), bytes(8)+b'xxxx'+bytes.fromhex('ff0000ff')*2+b'xxxx'
+
+
 def build(archive):
     with tempfile.TemporaryDirectory() as temp, tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as out:
         work = Path(temp)
-        subprocess.run(['cc', *FLAGS, 'tests/fixtures/compact_process_start.S',
-                        'tests/fixtures/tos1_l20_store.c', '-o', work/'store20'],
-                       cwd=ROOT, check=True)
-        out.add(work/'store20', 'store20')
+        for source, name in [('tos1_l20_store.c', 'store20'), ('tos1_k17_bitmap.c', 'bitmap17')]:
+            subprocess.run(['cc', *FLAGS, 'tests/fixtures/compact_process_start.S',
+                            'tests/fixtures/'+source, '-o', work/name], cwd=ROOT, check=True)
+            out.add(work/name, name)
         program, output = foundation()
+        graphics, frame = bitmap()
         for name, data in [('write24.exe', fixture()), ('expected24', EXPECTED),
-                           ('cf26', program), ('expected26', output)]:
+                           ('cf26', program), ('expected26', output), ('paint27', graphics),
+                           ('frame27', frame), ('copy25.exe', copy_client()),
+                           ('out25', OUT), ('err25', ERR)]:
             (work/name).write_bytes(data)
             out.add(work/name, name)
-        # Keep the H20 lab and its two relative build dependencies private
+        # Keep the USB lab and its two relative build dependencies private
         # to /tmp. Never install the broker or enable a raw USB profile.
         paths = subprocess.check_output(['git', 'ls-files', 'examples/driver-sandbox',
                                          'sys/src/cmd/nusb/lib', 'sys/src/9/port/ryzovadrvmatch.*'],

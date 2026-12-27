@@ -30,6 +30,8 @@ See [K15](TOS1-K15.md) for forwarding private DLL exports by name or ordinal.
 
 See [K16](TOS1-K16.md) for Linux, Windows, macOS and USB checks in one pc64 guest.
 
+See [K17](TOS1-K17.md) for a macOS bitmap passed through Windows and Linux plus the H22 boot check.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

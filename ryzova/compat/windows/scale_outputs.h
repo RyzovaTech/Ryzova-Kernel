@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* A single result belongs to this invocation. Only the trusted launcher
- * supplies the destination, relative to its private working directory. */
+/* Results live in the private drive until all guest work has succeeded.
+ * Only the trusted launcher can name a destination or a directory member. */
 static int
 cli_destination(const char *name)
 {
@@ -14,16 +14,30 @@ cli_destination(const char *name)
     return 1;
 }
 
+static int
+cli_visible(CliSource *file)
+{
+    return !file || !file->dest || file->created;
+}
+
+/* At most one allocation per output slot, including after a delete. */
+static int
+cli_buffer(CliSource *file)
+{
+    if(!file->copy)file->copy=malloc(CliResultLimit);
+    return file->copy!=NULL;
+}
+
 /* Charge holes too. Shrinking never refunds work or exposes stale bytes. */
 static int
-cli_resize(CliInputs *fs,uint64_t end)
+cli_resize(CliInputs *fs,CliSource *file,uint64_t end)
 {
-    CliSource *file=fs->nodes[fs->result].file;
     if(end>CliResultLimit)return CW_BOUNDS;
     if(end>file->size){
         unsigned gap=(unsigned)(end-file->size);
         if(gap>CW_STREAM_LIMIT-fs->charged)return CW_BOUNDS;
-        memset(fs->staged+(unsigned)file->size,0,gap);
+        if(!cli_buffer(file))return CW_MEMORY;
+        memset(file->copy+(unsigned)file->size,0,gap);
         fs->charged+=gap;
     }
     file->size=end;
@@ -34,20 +48,24 @@ static int
 cli_file_write(Scale *s,CliOpen *h,uint64_t at,unsigned n)
 {
     CliInputs *fs=s->cli->files;
-    CliSource *file=fs->nodes[fs->result].file;
+    CliSource *file=fs->nodes[h->node].file;
     uint64_t pos=h->cursor->position;
     unsigned done=0;
-    if(!h->writable || h->node!=fs->result)return CW_API;
+    if(!h->writable || !file || !file->dest)return CW_API;
     if(!n)return CW_OK;
     if(pos>CliResultLimit || n>CliResultLimit-pos || n>CW_STREAM_LIMIT-fs->charged)
         return CW_BOUNDS;
+    if(!cli_buffer(file))return CW_MEMORY;
     fs->charged+=n;
-    if(pos>file->size && cli_resize(fs,pos))return CW_BOUNDS;
+    if(pos>file->size){
+        int rc=cli_resize(fs,file,pos);
+        if(rc)return rc;
+    }
     /* A transfer fault aborts the entire job, including any earlier writes. */
     while(done<n){
         unsigned take=n-done;
         if(take>CW_FILE_LIMIT)take=CW_FILE_LIMIT;
-        if(at+done<at || !transfer(s,at+done,fs->staged+(unsigned)pos+done,take,CW_R))
+        if(at+done<at || !transfer(s,at+done,file->copy+(unsigned)pos+done,take,CW_R))
             return CW_MEMORY;
         done+=take;
     }
@@ -58,70 +76,80 @@ cli_file_write(Scale *s,CliOpen *h,uint64_t at,unsigned n)
     return CW_OK;
 }
 
-/* Complete a private file before making its final name visible. The caller
- * owns the working directory. Never open, truncate or remove the target. */
+/* No delete-pending objects. A mutation requires closed disk handles,
+ * including duplicates. Read-only sources can only be copied. */
 static int
-cli_publish(CliInputs *fs)
+cli_busy(CliInputs *fs,unsigned node)
 {
-    unsigned pos=0,size=(unsigned)fs->nodes[fs->result].file->size;
-    int fd,ok;
-#ifdef CW_PLAN9
-    char temp[48];
-    Dir d;
     unsigned i;
-    fd=-1;
-    for(i=0;i<16 && fd<0;i++){
-        snprint(temp,sizeof temp,".cw24-%d-%ud",getpid(),i);
-        fd=create(temp,OWRITE|OEXCL,0600);
-    }
-#else
-    char temp[]=".cw24-XXXXXX";
-    fd=mkstemp(temp);
-#endif
-    if(fd<0)return CW_API;
-    while(pos<size){
-        unsigned n=size-pos;
-        long sent;
-        if(n>CW_FILE_LIMIT)n=CW_FILE_LIMIT;
-        sent=write(fd,fs->staged+pos,n);
-#ifndef CW_PLAN9
-        if(sent<0 && errno==EINTR)continue;
-#endif
-        if(sent<=0)break;
-        pos+=(unsigned)sent;
-    }
-    ok=close(fd)==0 && pos==size;
-#ifdef CW_PLAN9
-    nulldir(&d);
-    d.name=(char *)fs->dest;
-    if(ok && dirwstat(temp,&d)>=0)return CW_OK;
-    remove(temp);
-    return CW_API;
-#else
-    if(ok)ok=link(temp,fs->dest)==0;
-    unlink(temp);
-    return ok?CW_OK:CW_API;
-#endif
+    for(i=0;i<CW_FILE_HANDLES;i++)
+        if(fs->handles[i].kind==CliDisk && fs->handles[i].node==node)return 1;
+    return 0;
 }
 
 static int
-cli_finish_output(Scale *s,int rc)
+cli_change_file(Scale *s,char *name,uint64_t *a,uint64_t *result)
 {
     CliInputs *fs=s->cli->files;
-    int published=0;
-    if(!fs || !fs->result)return rc;
-    if(!rc && s->machine.exited && fs->created){
-        rc=cli_publish(fs);
-        published=!rc;
+    CliSource *src,*dst;
+    uint16_t path[CW_PATH_LIMIT+1];
+    unsigned id,flags=0;
+    int rc,copy=name[0]=='C';
+    if(!strcmp(name,"MoveFileExW")){
+        flags=(unsigned)a[2];
+        if(flags&~1U)return cli_file_error(s,result,0,87);
     }
-    if(!s->stdio || (rc && (!s->machine.exited || !s->machine.exit_code))){
-#ifdef CW_PLAN9
-        fprint(2,"CW_OUTPUT created=%ud writes=%ud bytes=%ud charged=%ud size=%ud published=%d\n",
-#else
-        fprintf(stderr,"CW_OUTPUT created=%u writes=%u bytes=%u charged=%u size=%u published=%d\n",
-#endif
-            fs->created,fs->writes,fs->written,fs->charged,
-            (unsigned)fs->nodes[fs->result].file->size,published);
+    rc=cli_path(s,a[0],path,NULL);
+    if(rc==CW_MEMORY)return rc;
+    if(rc)return cli_file_error(s,result,0,123);
+    id=cli_lookup(fs,path);
+    if(id==CliNodes || !cli_visible(fs->nodes[id].file))return cli_file_error(s,result,0,2);
+    src=fs->nodes[id].file;
+    if(!src || src->stream || (!copy && !src->dest))return cli_file_error(s,result,0,5);
+    if(cli_busy(fs,id))return cli_file_error(s,result,0,32);
+    if(name[0]=='D'){
+        src->size=0;
+        src->created=0;
+        *result=1;
+        return CW_OK;
     }
-    return rc;
+    rc=cli_path(s,a[1],path,NULL);
+    if(rc==CW_MEMORY)return rc;
+    if(rc)return cli_file_error(s,result,0,123);
+    id=cli_lookup(fs,path);
+    if(id==CliNodes)return cli_file_error(s,result,0,5);
+    dst=fs->nodes[id].file;
+    if(!dst || !dst->dest || dst->stream || dst==src)return cli_file_error(s,result,0,5);
+    if(dst->created && (copy?(unsigned)a[2]!=0:!flags))
+        return cli_file_error(s,result,0,copy?80:183);
+    if(cli_busy(fs,id))return cli_file_error(s,result,0,32);
+    if(copy){
+        unsigned n;
+        if(src->size>CliResultLimit || src->size>CW_STREAM_LIMIT-fs->charged)return CW_BOUNDS;
+        n=(unsigned)src->size;
+        if(n){
+            if(!cli_buffer(dst))return CW_MEMORY;
+            rc=cli_fetch(fs,src,0,dst->copy,n);
+            if(rc)return rc;
+        }
+        dst->size=n;
+        fs->reads++;
+        fs->bytes+=n;
+        fs->charged+=n;
+        fs->writes++;
+        fs->written+=n;
+    }else{
+        /* Swap backing stores, never the launcher names or grant rights. */
+        unsigned char *old=dst->copy;
+        dst->copy=src->copy;
+        src->copy=old;
+        dst->size=src->size;
+        src->size=0;
+        src->created=0;
+    }
+    dst->created=1;
+    *result=1;
+    return CW_OK;
 }
+
+#include "scale_publish.h"

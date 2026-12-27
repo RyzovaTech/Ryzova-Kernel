@@ -81,3 +81,5 @@ decodes a Python-generated binary and verifies the guest's re-encoding.
 The native M8 test compares both Mac image digests, four output digests,
 exit status, dispatch, pool, file and codec counters after a fresh boot.
 Its evidence is stored in tos1_m26 in qualification.json.
+
+Continue with [M27 bitmap rendering](TOS1-M27.md) for the optional CoreGraphics profile.

@@ -2,6 +2,9 @@
 /* Opt-in streaming PE execution. File data, guest virtual addresses, and
  * interpreter call tokens never become executable host addresses. */
 #ifndef CW_PLAN9
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <errno.h>
@@ -461,7 +464,7 @@ filecall(Scale *s,int id,uint64_t *a,uint64_t *result)
         return CW_OK;
     }
     if(a[4] || !transfer(s,a[3],NULL,4,CW_W))return CW_API;
-    if(id==CW_WRITE_FILE && s->cli && s->cli->files && s->cli->files->result &&
+    if(id==CW_WRITE_FILE && s->cli && s->cli->files && s->cli->files->outputs &&
        h!=SStderr && h!=SStdout){
         CliOpen *file=cli_handle(s->cli->files,h,CliDisk);
         int rc;
@@ -475,7 +478,7 @@ filecall(Scale *s,int id,uint64_t *a,uint64_t *result)
         unsigned index=(unsigned)h-SStdout;
         if(s->cli){
             int rc;
-            if(!index && s->cli->redirected)return CW_API;
+            if(s->cli->redirected[index])return CW_API;
             rc=cli_output(s,index,a[1],n);
             if(rc)return rc;
         }else{
@@ -648,8 +651,9 @@ dispatch(Scale *s)
     case CW_GET_STD_HANDLE:
         if(s->cli && (uint32_t)args[0]==UINT32_MAX-9)result=SStdin;
         else if((uint32_t)args[0]==UINT32_MAX-10)
-            result=s->cli && s->cli->redirected?s->cli->redirected:SStdout;
-        else if((uint32_t)args[0]==UINT32_MAX-11)result=SStderr;
+            result=s->cli && s->cli->redirected[0]?s->cli->redirected[0]:SStdout;
+        else if((uint32_t)args[0]==UINT32_MAX-11)
+            result=s->cli && s->cli->redirected[1]?s->cli->redirected[1]:SStderr;
         else {result=UINT64_MAX;s->win.teb.last_error=87;}
         break;
     case CW_EXIT_PROCESS:
@@ -747,7 +751,7 @@ static int
 launchscale(Scale *s,int argc,char **argv)
 {
     int i,inspect=0,rc;
-    char *path=NULL,*workdir=NULL;
+    char *path=NULL,*workdir=NULL,*directory=NULL;
     CliGrant inputs[CliMaxFiles];
     unsigned files=0;
     uint64_t length;
@@ -761,13 +765,17 @@ launchscale(Scale *s,int argc,char **argv)
         }
         else if(s->cli && i+2<argc && files<CliMaxFiles &&
                 (!strcmp(argv[i],"-input-file") || !strcmp(argv[i],"-map-file") ||
-                 !strcmp(argv[i],"-output-file") || !strcmp(argv[i],"-stdout-file"))){
+                 !strcmp(argv[i],"-output-file") || !strcmp(argv[i],"-stdout-file") ||
+                 !strcmp(argv[i],"-stderr-file"))){
             inputs[files].kind=!strcmp(argv[i],"-map-file")?CliPaged:
                 !strcmp(argv[i],"-output-file")?CliOutputFile:
-                !strcmp(argv[i],"-stdout-file")?CliRedirect:CliSnapshot;
+                !strcmp(argv[i],"-stdout-file")?CliStdoutFile:
+                !strcmp(argv[i],"-stderr-file")?CliStderrFile:CliSnapshot;
             inputs[files].input.name=argv[++i];
             inputs[files++].input.source=argv[++i];
         }
+        else if(s->cli && !strcmp(argv[i],"-output-dir") && !directory && i+1<argc)
+            directory=argv[++i];
         else if(s->cli && !strcmp(argv[i],"-workdir") && !workdir && i+1<argc)
             workdir=argv[++i];
         else if(!strcmp(argv[i],"-stdin") && s->cli && !s->cli->input)s->cli->input=1;
@@ -787,7 +795,7 @@ launchscale(Scale *s,int argc,char **argv)
     if(s->cli){
         char *name,*tail,*args[128];
         int k;
-        if((workdir && !files) || i+2>argc || inspect || s->pipes || s->display || cw_present)return CW_API;
+        if(((workdir || directory) && !files) || i+2>argc || inspect || s->pipes || s->display || cw_present)return CW_API;
         name=argv[i+1];
         for(tail=name;*tail;tail++)if(*tail=='/' || *tail=='\\')name=tail+1;
         s->cli->module[0]='C';s->cli->module[1]=':';s->cli->module[2]='\\';
@@ -808,8 +816,9 @@ launchscale(Scale *s,int argc,char **argv)
     if(rc)return rc;
     rc=admit(s);
     if(rc)return rc;
-    if(files && (rc=cli_attach_files(s,inputs,files,workdir))!=CW_OK)return rc;
-    if(path && files && s->cli->files->dest && !strcmp(path,s->cli->files->dest))return CW_API;
+    if(files && (rc=cli_attach_files(s,inputs,files,workdir,directory))!=CW_OK)return rc;
+    if(path && files && s->cli->files->target && !strcmp(path,s->cli->files->target))
+        return CW_API;
     if(path && (s->swap=scratch(path))<0)return CW_API;
     return execute(s);
 }

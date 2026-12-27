@@ -338,6 +338,10 @@ h11read(int fd, unsigned char *out, int n)
 		assert(n == 13);
 		memcpy(status+4, tag, 4);
 		status[4] ^= badstatus;
+#ifdef H21_RUNTIME
+		if(event("badtag"))
+			status[4] ^= 1;
+#endif
 		memcpy(out, status, n);
 	}
 	return n;

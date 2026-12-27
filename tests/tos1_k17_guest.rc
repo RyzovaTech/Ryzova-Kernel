@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Reuse the disposable area and USB build inputs from K16.
+m27=(compact-macos-m8 --demand 1 --posix --vfs --ipc --dispatch --foundation)
+if($m27 ./paint27 -- probe >[2]deny27) exit k17implicit
+grep -s 'unsupported-framework' deny27 || exit k17framework
+$m27 --graphics ./paint27 -- probe >source >[2]mac27.log || { cat mac27.log; exit k17mac }
+grep 'cg_live=0 .*cg_left=0 .*cg_depth=0 .*pixels=4$' mac27.log || exit k17graphics
+cmp frame27 source && echo K17_M27_OK || exit k17rows
+
+# Pass the actual RGBA rows to a PE client. Publish both copies and disk streams.
+w25=(compact-windows -scale -cli -b 16777216 -swap private -workdir 'වැඩ 📦' -output-dir batch -map-file 'වැඩ 📦/මුල.txt' source -stdout-file 'වැඩ 📦/out.txt' out -stderr-file 'වැඩ 📦/err.txt' err -output-file 'වැඩ 📦/作業.tmp' temp -output-file 'වැඩ 📦/අවසන්.txt' final -output-file 'වැඩ 📦/copy.txt' backup -output-file 'වැඩ 📦/old.tmp' old -stdio -argv copy25.exe)
+$w25 >stdout25 >[2]stderr25 || { cat stderr25; exit k17windows }
+! test -s stdout25 && ! test -s stderr25 && ! test -e batch/temp && ! test -e batch/old || exit k17leak
+cmp frame27 source && cmp frame27 batch/final && cmp frame27 batch/backup || exit k17copy
+cmp out25 batch/out && cmp err25 batch/err || exit k17streams
+echo keep >batch/sentinel && cp batch/sentinel sentinel25 || exit k17sentinel
+if($w25 >[1]/dev/null >[2]/dev/null) exit k17overwrite
+cmp sentinel25 batch/sentinel && echo K17_W25_OK || exit k17replace
+
+# The second ELF invocation must acquire the same store and reopen the first file.
+mkdir db17 || exit k17dir
+root17=`{pwd}
+for(op in save verify){
+	compact-linux -r --vm-cow 1000000 --job-locks --store-lock /db --store-mib 2 --hjfs-sync -M 'rw:/db='^$root17/db17 -M 'r:/results='^$root17/batch ./bitmap17 $op >[2]store17.log || { cat store17.log; exit k17linux }
+	grep 'status=0 exited=1 exit=0 ' store17.log || exit k17result
+	grep 'COMPACT_STORE_SYNC hjfs=requested acknowledged=0 marker_released=1' store17.log || exit k17sync
+	! test -e db17/.ryz-store-lock && cmp frame27 db17/frame || exit k17store
+}
+# A second frame appended to a valid copy must fail before opening the store.
+mkdir bad17 && cp batch/final bad17/final && cat batch/backup batch/backup >bad17/backup || exit k17prepare
+if(compact-linux -r --vm-cow 1000000 -M 'r:/results='^$root17/bad17 ./bitmap17 verify >[2]bad17.log) exit k17length
+grep -s 'status=0 exited=1 exit=1 ' bad17.log && cmp frame27 db17/frame && echo K17_L20_OK || exit k17reject
+
+# No replacement or recovery authority on an ordinary boot.
+@{
+	cd examples/driver-sandbox/h2 || exit k17lab
+	mk -f ../h22/mkfile h22usb >build22.log >[2=1] || { tail -n 20 build22.log; exit k17mk }
+	for(mode in scan guard){
+		if(./h22usb $mode >lab22.log) exit k17access
+		grep -s '^H19_DENIED use scan or guard in dedicated USB guest$' lab22.log || exit k17profile
+	}
+	echo K17_H22_OK
+} || exit k17usb

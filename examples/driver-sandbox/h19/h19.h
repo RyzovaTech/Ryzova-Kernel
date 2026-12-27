@@ -5,4 +5,7 @@
 #include "../h15/h15.h"
 
 int h19manage(int, char**);
+#ifdef H22_RUNTIME
+int h22vacant(int, int);
+#endif
 #endif

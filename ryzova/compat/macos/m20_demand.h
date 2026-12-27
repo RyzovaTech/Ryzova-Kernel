@@ -181,7 +181,7 @@ m20_launch(int argc,char **argv,Mac23Task *task)
         else if(pg_start(&space,&pool,g->image.loads,g->image.count,g,m20_fill,
                          (objc?Mac21Storage:0)+(g->posix?M22Storage:0)+(opts.vfs?M23DirBytes:0)+
                          (opts.ipc?M24Storage:0)+(opts.dispatch?M25Storage:0)+
-                         (opts.foundation?M26Storage:0))){
+                         (opts.foundation?M26Storage:0)+(opts.graphics?M27Storage:0))){
             if(!m21_prepare(g,&space)){
                 if(!g->error)g->error="objc-metadata";
             }else if(g->page==16384)

@@ -13,7 +13,15 @@ void h18lost(int);
 void h18detach(int);
 int h18begin(char*, int);
 void h18done(int);
+#ifdef H21_RUNTIME
+int h21automatic(int, int);
+#endif
 int h18finished(void);
+#ifdef H22_RUNTIME
+int h22eligible(int, int);
+int h22begin(int);
+int h22replacement(void);
+#endif
 
 /* A child sends this control record before reporting an observed loss. */
 int h18notify(void);

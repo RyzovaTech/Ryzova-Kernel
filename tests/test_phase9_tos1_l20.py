@@ -60,6 +60,11 @@ class Store(unittest.TestCase):
         self.assertEqual((self.store/'test').stat().st_size, 2*1048576)
         self.job(self.options, 'read', 'r')
 
+    def test_native_marker_release_waits_for_directory_change(self):
+        probe = self.store/'release'
+        sp.run(['cc', *SAN, '-I', CORE, FIX/'tos1_l20_hjfs.c', '-o', probe], check=True)
+        sp.run([probe], check=True, timeout=5)
+
     def test_shared_index_lifetime_and_locks(self):
         self.job(self.options+self.index)
         self.assertEqual(list(self.store.iterdir()), [])

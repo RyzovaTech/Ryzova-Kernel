@@ -7,6 +7,7 @@ typedef struct ResourceCLI {
     const char *store_path;
 #ifdef RYZ_PLAN9
     int marker;
+    char marker_path[1024];
 #endif
 } ResourceCLI;
 static int resource_cli_mib(ResourceCLI *c,const char *value)
@@ -26,9 +27,6 @@ static int resource_cli_lock(ResourceCLI *c)
     size_t i;
     unsigned int index=0;
     ResourceHost *h;
-#ifdef RYZ_PLAN9
-    char path[1024];
-#endif
     for(i=0;i<c->opened;i++){
         if(!strcmp(c->mounts[i].path,c->store_path)){
             if(index)return 0;
@@ -40,8 +38,8 @@ static int resource_cli_lock(ResourceCLI *c)
 #ifdef RYZ_PLAN9
     /* OEXCL never truncates an existing marker. A stale marker after a
      * system crash requires operator inspection, never timeout takeover. */
-    if(!host_path(h,RYZ_STORE_MARKER,path))return 0;
-    c->marker=create(path,OWRITE|OEXCL|ORCLOSE,0600);
+    if(!host_path(h,RYZ_STORE_MARKER,c->marker_path))return 0;
+    c->marker=create(c->marker_path,OWRITE|OEXCL|ORCLOSE,0600);
     if(c->marker<0)return 0;
     h->locked=1;
 #else
