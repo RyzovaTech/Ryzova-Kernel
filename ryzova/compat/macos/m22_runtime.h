@@ -12,12 +12,13 @@ enum {
 #include "m24_types.h"
 #include "m25_types.h"
 #include "m26_types.h"
+#include "m27_types.h"
 typedef struct Mac22Opts Mac22Opts;
 typedef struct Mac22Fd Mac22Fd;
 typedef struct Mac22Pipe Mac22Pipe;
 typedef struct Mac22 Mac22;
 struct Mac22Opts {
-    int enabled, input, argc, vfs, ipc, dispatch, foundation;
+    int enabled, input, argc, vfs, ipc, dispatch, foundation, graphics;
     char *program, *image;
     char *alias, *path, **argv;
 };
@@ -40,6 +41,8 @@ struct Mac22 {
     Mac24 *ipc;
     Mac25 *dispatch;
     Mac26 *foundation;
+    Mac27 *graphics;
+    uint64_t graphics_imports[2];
     uint64_t framework_imports[2];
     Mac23Node *cwd;
     Mac23Task *task;
@@ -114,6 +117,7 @@ m22_parse(Mac22Opts *o,int *count,char ***args,int inspect)
         if(i<n && !strcmp(v[i],"--ipc")){o->ipc=1;i++;}
         if(o->ipc && i<n && !strcmp(v[i],"--dispatch")){o->dispatch=1;i++;}
         if(o->dispatch && i<n && !strcmp(v[i],"--foundation")){o->foundation=1;i++;}
+        if(o->foundation && i<n && !strcmp(v[i],"--graphics")){o->graphics=1;i++;}
         if(i<n && !strcmp(v[i],"--child")){
             if(i+3>=n || !*v[i+1] || !*v[i+2] || strlen(v[i+1])>255 ||
                strchr(v[i+1],'/') || !strcmp(v[i+1],".") || !strcmp(v[i+1],".."))return 0;
@@ -183,6 +187,7 @@ m22_errno(M20Graph *g,Mac21Word *result,uint64_t value,unsigned error)
 #include "m23_process.h"
 #include "m24_runtime.h"
 #include "m25_dispatch.h"
+#include "m27_runtime.h"
 #include "m26_runtime.h"
 
 /* The first page stores errno, argc, pointers and the two null-terminated
@@ -200,7 +205,7 @@ m22_start(M20Graph *g,PgSegment *heap)
     int j;
     char *arg;
     unsigned bytes=M22Storage+(o->vfs?M23DirBytes:0)+(o->ipc?M24Storage:0)+(o->dispatch?M25Storage:0)+
-                   (o->foundation?M26Storage:0);
+                   (o->foundation?M26Storage:0)+(o->graphics?M27Storage:0);
     p->pipes=p->storage;
     p->cpu=g->page;
     if(s->ceiling-s->brk<bytes){g->error="posix-space";return 0;}
@@ -238,6 +243,7 @@ m22_start(M20Graph *g,PgSegment *heap)
     if(o->ipc && !m24_start(g)){g->error="ipc-start";return 0;}
     if(o->dispatch && !m25_start(g)){g->error="dispatch-start";return 0;}
     if(o->foundation && !m26_start(g)){g->error="foundation-start";return 0;}
+    if(o->graphics && !m27_start(g)){g->error="graphics-start";return 0;}
     return 1;
 }
 
@@ -295,6 +301,7 @@ m22_finish(Mac22 *p)
 {
     unsigned i;
     for(i=0;i<M22Fds;i++)if(p->fd[i])m22_close(p,i);
+    if(p->graphics)m27_finish(p);
     if(p->foundation)m26_finish(p);
     if(p->dispatch)m25_finish(p);
     if(p->ipc)m24_finish(p);

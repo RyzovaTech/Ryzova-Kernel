@@ -16,6 +16,9 @@
 typedef struct Row Row;
 struct Row {
 	int id, hub, port, physical, address;
+#ifdef H22_RUNTIME
+	int busy;
+#endif
 };
 typedef struct Inventory Inventory;
 struct Inventory {
@@ -25,6 +28,9 @@ struct Inventory {
 };
 
 static Inventory first, current;
+#ifdef H22_RUNTIME
+static int rechecking;
+#endif
 
 /* Only accept the kernel header. Never interpret peripheral text as
  * a port or controller identifier. h18ports checks root metadata. */
@@ -79,7 +85,13 @@ h15record(int bus, int id, char *line)
 		current.roots[id] = h18ports(line);
 		return current.roots[id] > 0;
 	}
+#ifdef H22_RUNTIME
+	/* Sibling brokers can pin their devices only after startup. */
+	r.busy = busy;
+	if((busy && !rechecking) || current.count == H10Ports)
+#else
 	if(busy || current.count == H10Ports)
+#endif
 		return 0;
 	r.id = id;
 	for(i = current.count; i; i--){
@@ -120,6 +132,41 @@ snapshot(void)
 	}
 	return 1;
 }
+
+#ifdef H22_RUNTIME
+/* h9find skips busy or unreadable entries. It cannot prove vacancy.
+ * Require two complete, stable walks, the original root inventory and
+ * no new port mappings. Never overwrite the original launch plan. */
+int
+h22vacant(int hub, int port)
+{
+	Inventory check;
+	Row *a, *b;
+	int i, j, ok;
+
+	rechecking = 1;
+	ok = snapshot();
+	check = current;
+	ok = ok && snapshot();
+	rechecking = 0;
+	if(!ok || memcmp(&check, &current, sizeof check) ||
+	   memcmp(first.roots, current.roots, sizeof first.roots))
+		return 0;
+	for(i = 0; i < current.count; i++){
+		a = current.row+i;
+		if(a->hub == hub && a->port == port)
+			return 0;
+		for(j = 0; j < first.count; j++){
+			b = first.row+j;
+			if(a->hub == b->hub && a->port == b->port && a->physical == b->physical)
+				break;
+		}
+		if(j == first.count)
+			return 0;
+	}
+	return 1;
+}
+#endif
 
 /* devusb.c rootport() maps a logical port p to the p-th set bit of
  * a root's port mask. Two roots on one HCI have disjoint masks. Thus

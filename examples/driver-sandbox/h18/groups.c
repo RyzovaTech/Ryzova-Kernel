@@ -9,12 +9,18 @@
 #endif
 #include "h18.h"
 
-enum { Open, Held, Checking, Repeat, Lost };
-static char *names[] = {"open", "held", "checking", "repeat", "lost"};
+enum { Open, Held, Checking, Repeat, Lost, Manual };
+static char *names[] = {"open", "held", "checking", "repeat", "lost", "manual"};
 
 typedef struct Group Group;
 struct Group {
 	int members, pending, state;
+#ifdef H21_RUNTIME
+	int attempts, manual;
+#endif
+#ifdef H22_RUNTIME
+	int replaceable;
+#endif
 };
 static Group groups[H10Ports+1];
 static int hubs[H10Ports], number[H10Ports];
@@ -118,6 +124,10 @@ h18lost(int i)
 	Group *g;
 
 	g = groups+number[i];
+#ifdef H22_RUNTIME
+	/* Loss during a hold, a barrier or another loss is terminal. */
+	g->replaceable = g->state == Open ? 1<<i : 0;
+#endif
 	if(g->state != Lost){
 		g->state = Lost;
 		h10print("GROUP lost group=%d slot=%d\n", number[i], i+1);
@@ -144,6 +154,66 @@ h18detach(int i)
 	}
 }
 
+static int
+begin(Group *g, int n)
+{
+	g->state = Checking;
+	g->pending = g->members;
+	h10print("RECOVERY begin group=%d\n", n);
+	return g->pending;
+}
+
+#ifdef H22_RUNTIME
+int
+h22eligible(int i, int unavailable)
+{
+	Group *g;
+
+	g = groups+number[i];
+	return g->state == Lost && g->replaceable == (1<<i) && !g->pending &&
+		(g->members & unavailable) == (1<<i);
+}
+
+/* Called immediately after spawning, before reading any more input.
+ * Require every member to acknowledge. Preserve H21's attempt budget. */
+int
+h22begin(int i)
+{
+	Group *g;
+
+	g = groups+number[i];
+	g->replaceable = g->manual = 0;
+	return begin(g, number[i]);
+}
+#endif
+
+#ifdef H21_RUNTIME
+/* Bounded per group, including a second detach during the barrier.
+ * An occupied member defers the review without consuming an attempt.
+ * Only a completed operator-requested review replenishes the budget. */
+int
+h21automatic(int n, int unavailable)
+{
+	Group *g;
+
+	if(n < 1 || n > H10Ports)
+		return 0;
+	g = groups+n;
+	if(g->state != Held || g->pending)
+		return 0;
+	if(g->attempts >= 2){
+		g->state = Manual;
+		h10print("H21_MANUAL group=%d reason=limit\n", n);
+		return 0;
+	}
+	if(g->members & unavailable)
+		return 0;
+	g->manual = 0;
+	h10print("H21_AUTO group=%d attempt=%d\n", n, ++g->attempts);
+	return begin(g, n);
+}
+#endif
+
 /* No partial sends on failed preflight. After any send error the caller
  * marks the group lost. The other groups do not join this barrier. */
 int
@@ -162,10 +232,10 @@ h18begin(char *id, int unavailable)
 		h10print("DENIED recovery group=%d unavailable\n", n);
 		return 0;
 	}
-	g->state = Checking;
-	g->pending = g->members;
-	h10print("RECOVERY begin group=%d\n", n);
-	return g->pending;
+#ifdef H21_RUNTIME
+	g->manual = 1;
+#endif
+	return begin(g, n);
 }
 
 void
@@ -183,6 +253,10 @@ h18done(int i)
 		g->state = Held;
 		h10print("RECOVERY repeat group=%d\n", number[i]);
 	}else{
+#ifdef H21_RUNTIME
+		if(g->manual)
+			g->attempts = 0;
+#endif
 		g->state = Open;
 		h10print("RECOVERY complete group=%d\n", number[i]);
 	}

@@ -8,9 +8,13 @@ port=../../../sys/src/9/port
 usb=../../../sys/src/cmd/nusb/lib
 auto=
 profiles=
+recovery=
+replacement=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
+    --recovery) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1 ;;
+    --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
     *) exit 2 ;;
@@ -19,6 +23,12 @@ set -- -Wall -Wextra -Werror -I"$usb" -I"$port" -I../h2 -I../h16 -I. -DH2_TEST -
     -DH5_RUNTIME -DH7_RUNTIME -DH9_RUNTIME -DH11_RUNTIME -DH16_RUNTIME -DH10_RUNTIME -DH17_RUNTIME
 if [ -n "$extra" ]; then
     set -- "$@" -DH18_RUNTIME
+fi
+if [ -n "$recovery" ]; then
+    set -- "$@" -DH21_RUNTIME
+fi
+if [ -n "$replacement" ]; then
+    set -- "$@" -DH22_RUNTIME
 fi
 native=
 plan=
@@ -64,6 +74,17 @@ fi
     ../h11/capacity.c ../h11/decode.c ../h9/port.c ../h8/config.c ../h8/broker.c ../h7/session.c \
     ../h7/layout.c ../h6/class.c ../h5/module.c ../h5/vm.c ../h4/manifest.c ../h4/store.c ../h3/sdk.c \
     ../h2/host.c "$build"/*.o ../hid.c "$port/ryzovadrvmatch.c" "$usb/m1class.c" -o "$build/h17test"
+if [ -n "$profiles" ]; then
+    python3 -B ../h20/tests/console.py
+fi
+if [ -n "$replacement" ]; then
+    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests python3 -B ../h22/tests/replacement.py
+    exit
+fi
+if [ -n "$recovery" ]; then
+    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests python3 -B ../h21/tests/recovery.py
+    exit
+fi
 if [ -n "$profiles" ]; then
     H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests python3 -B ../h20/tests/profiles.py
     exit

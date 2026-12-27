@@ -40,6 +40,8 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
     uint64_t at=args[0];
     int action;
     if(pc==MAC25_RETURN)return m25_resume(g,args,result);
+    if(g->posix && g->posix->graphics && pc>=M27Base)
+        return m27_invoke(g,pc,args,result);
     if(g->posix && g->posix->foundation && pc>=M26Base)
         return m26_invoke(g,pc,NULL,args,result);
     if(g->posix && pc>=M22_BASE)
@@ -71,6 +73,7 @@ m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
 {
     Mac21Word args[6],result;
     uint64_t ret,sp=m->r[4],token=MAC25_RETURN;
+    unsigned i;
     int action;
     /* An optimized main can tail-jump to a system stub, leaving only
      * the launcher's return token. Never accept that token in a nested call. */
@@ -93,6 +96,8 @@ m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
     args[3]=m->r[1];
     args[4]=m->r[8];
     args[5]=m->r[9];
+    if(g->posix && g->posix->graphics && m->ip>=M27Base)
+        for(i=0;i<6;i++)g->io.vector_args[i]=dm64(m->xmm[i]);
     g->io.fp0=dm64(m->xmm[0]);
     g->io.fpresult=0;
     action=m21_service(g,m->ip,args,&result);

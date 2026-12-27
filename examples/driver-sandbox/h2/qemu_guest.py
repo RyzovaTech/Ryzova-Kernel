@@ -43,7 +43,9 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False, h20=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False, h20=False, h21=False, h22=False):
+    h21 = h21 or h22
+    h20 = h20 or h21
     h19 = h19 or h20
     h18 = h18 or h19
     h17 = h17 or h18
@@ -113,6 +115,10 @@ def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=
     if h20:
         for name in ("h20.h", "profiles.c", "pointer.rzmod", "mkfile"):
             inputs.append(LAB + "/h20/" + name)
+    if h21:
+        inputs.append(LAB + "/h21/mkfile")
+    if h22:
+        inputs.append(LAB + "/h22/mkfile")
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -238,7 +244,7 @@ def session(disk, output, label, stages, timeout=180, composite=None, manager=No
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action in ("h12-watch", "h13-watch", "h16-guard", "h17-guard", "h18-guard", "h19-guard", "h20-guard"):
+                    if action in ("h12-watch", "h13-watch", "h16-guard", "h17-guard", "h18-guard", "h19-guard", "h20-guard", "h21-guard", "h22-guard"):
                         storage.exercise(request, qmp, wait, data, guest.stdin, start, marker)
                     elif action == "h11-motion":
                         wait(rb"^(?:H8_READY workers=1 protocol=report|" + marker + rb")\r?\n", start)

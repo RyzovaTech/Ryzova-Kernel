@@ -56,7 +56,7 @@ class Profiles(domains.Controllers):
 
     def attach(self, request, qmp):
         for driver, bus, port in (("usb-kbd", self.buses[1], "1"), ("usb-mouse", self.buses[0], "2")):
-            request(qmp, "device_add", driver=driver, bus=bus, port=port,
+            request(qmp, "device_add", driver=driver, id=driver, bus=bus, port=port,
                     pcap=str((self.output/(driver+".pcap")).resolve()))
             time.sleep(2)
         index, = [m["index"] for m in request(qmp, "query-mice") if m["name"] == "QEMU HID Mouse"]
@@ -94,13 +94,16 @@ class Profiles(domains.Controllers):
         roles = {1: ("keyboard.v1", "keys.1.keyboard.any", "private", "010104020d0c"),
                  2: ("pointer.v1", "motion.1.pointer.any", "pointer", "0102010101"),
                  3: ("capacity.v1", "builtin", "builtin", "lun0")}
+        # The serial console echoes typed characters. Collect every initial
+        # state before sending a command so its echo cannot split a peer row.
+        ready = {slot: state(start, slot) for slot in slots.values()}
         tickets = {}
         for port, slot in slots.items():
             role, package, module, approval = roles[min(port, 3)]
             expected = (f"H20_CAP slot={slot} profile={role} interface=0 package={package} "
                         f"module={module} approval={approval}")
             expect(start, slot, re.escape(expected))
-            token = state(start, slot)
+            token = ready[slot]
             wrong = "capacity.v1" if port <= 2 else "size"
             offset = send(f"grant {slot} {token} {wrong}")
             expect(offset, slot, "H16_DENIED command or permission")
@@ -199,8 +202,8 @@ def verify(image, output, work, url, hashes):
     return result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def run_cli(check, description, **features):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("image", type=Path, help="pinned 9front-11952.amd64.qcow2.gz")
     parser.add_argument("output", type=Path, help="fresh evidence directory")
     args = parser.parse_args()
@@ -211,17 +214,17 @@ def main():
         work = Path(folder)
         web = work/"web"
         web.mkdir()
-        hashes = q.prepare(web, h20=True)
+        hashes = q.prepare(web, **features)
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(web))
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
-                result = verify(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}", hashes)
+                result = check(args.image, args.output, work, f"http://10.0.2.2:{server.server_port}", hashes)
             finally:
                 server.shutdown()
     (args.output/"summary.json").write_text(json.dumps(result, indent=2)+"\n")
-    print("PASS H20 profiles and H19 recovery on two emulated topologies")
 
 
 if __name__ == "__main__":
-    main()
+    run_cli(verify, __doc__, h20=True)
+    print("PASS H20 profiles and H19 recovery on two emulated topologies")

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# From the H2 build directory run mk -f ../h22/mkfile h22usb
+<../h21/mkfile
+H22FLAGS=$H21FLAGS -DH22_RUNTIME
+H22COMMON=h20profiles.$O h17main.$O h22plan.$O h19walk.$O h19key.$O h18route.$O h22groups.$O h16framework.$O h20drivers.$O h20broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h22manager.$O: $H10/manager.c $H20HEADERS
+	$CC $H22FLAGS -o $target $H10/manager.c
+
+h22groups.$O: $H18/groups.c $H20HEADERS
+	$CC $H22FLAGS -o $target $H18/groups.c
+
+h22guard.$O: $H16/guard.c $H20HEADERS
+	$CC $H22FLAGS -o $target $H16/guard.c
+
+h22usb: h7worker h11worker h22manager.$O h22guard.$O $H22COMMON $H5COMMON
+	$LD -o $target h22manager.$O h22guard.$O $H22COMMON $H5COMMON
+
+h22plan.$O: $H19/plan.c $H20HEADERS
+	$CC $H22FLAGS -o $target $H19/plan.c
+
+# Test target only. Exercise a real child exit after acknowledging a grant.
+h22exit.$O: $H10/manager.c $H20HEADERS
+	$CC $H22FLAGS -DH22_EXIT_TEST -o $target $H10/manager.c
+
+h22fault: h7worker h11worker h22exit.$O h22guard.$O $H22COMMON $H5COMMON
+	$LD -o $target h22exit.$O h22guard.$O $H22COMMON $H5COMMON
+
+clean22:V:
+	rm -f h22usb h22fault h22exit.$O h22plan.$O h22manager.$O h22groups.$O h22guard.$O

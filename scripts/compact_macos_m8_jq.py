@@ -20,6 +20,7 @@ import compact_macos_m23_check as m23
 import compact_macos_m24_check as m24
 import compact_macos_m25_check as m25
 import compact_macos_m26_check as m26
+import compact_macos_m27_check as m27
 
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY_ARGS, QUERY_STDOUT, RELEASE, VERSION_STDOUT
 TARGETS = {
@@ -200,6 +201,7 @@ def capture(arch, out):
               ipc_probe=m24.capture(arch, out),
               paged_dispatch=m25.capture(arch, out),
               paged_foundation=m26.capture(arch, out),
+              paged_graphics=m27.capture(arch, out),
               objc_probe=objc.capture(arch, out),
               **{key: capture_probe(arch, out, key) for key in PROBES},
               **plist_hashes))
@@ -228,6 +230,8 @@ def audit(references, runner, out, limits):
             m25.verify(arch, directory, receipt["paged_dispatch"])
         if "paged_foundation" in receipt:
             m26.verify(arch, directory, receipt["paged_foundation"])
+        if "paged_graphics" in receipt:
+            m27.verify(arch, directory, receipt["paged_graphics"])
         objc.verify(arch, directory, receipt["objc_probe"])
         for key, (probe_name, _, _, _) in PROBES.items():
             verify_probe(arch, key, (directory/probe_name).read_bytes(), receipt[key])
