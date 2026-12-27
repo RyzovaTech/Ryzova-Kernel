@@ -91,6 +91,37 @@ class WorkspaceShellTests(WorkspaceShellCase):
         p = self.shell('fn guestproof {\n' + body + '\n}\necho parsed')
         self.assertEqual((p.stdout, p.stderr), ('parsed\n', ''))
 
+    def test_recovery_waits_for_target_shutdown_before_success(self):
+        # Run the success path after unmount with local files standing in
+        # for hjfs service entries. No wall-clock delay or real mount.
+        restore = (ROOT / 'rc/bin/ryzrestore').read_text()
+        finish = restore.split('unmount $fat && unmount $root || exit unmount\n', 1)[1]
+        cleanup = restore[restore.index('fn sigexit {'):restore.index('mount -c /srv/ryz-target')]
+        finish = (cleanup+finish).replace('/srv/', './')
+        cmd = self.home/'ryz-target.cmd'
+        srv = self.home/'ryz-target'
+        for first, last in [(cmd, srv), (srv, cmd)]:
+            cmd.write_text('')
+            srv.touch()
+            script = f"""
+                fn sleep {{
+                    grep -s '^halt$' ryz-target.cmd || test -e once || exit missing
+                    echo poll >>trace
+                    if(test -e once) rm {last.name}
+                    if not {{ rm {first.name}; echo yes >once }}
+                }}
+            """
+            self.shell(script+finish)
+            self.assertEqual((self.home/'trace').read_text().splitlines(), ['poll', 'poll'])
+            self.assertFalse(cmd.exists() or srv.exists())
+            (self.home/'trace').unlink()
+            (self.home/'once').unlink()
+        cmd.touch()
+        srv.touch()
+        self.shell('fn sleep { echo poll >>trace }\n'+finish, ok=False)
+        self.assertEqual((self.home/'trace').read_text().splitlines(), ['poll']*10)
+        self.assertEqual(cmd.read_text(), 'halt\n')
+
     def test_recovery_cancels_on_first_ready_record(self):
         from s11_s12 import scenario
         stages = dict(scenario('http://10.0.2.2:8080', 'first'))

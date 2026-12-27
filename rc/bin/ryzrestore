@@ -12,7 +12,7 @@ dir=`{/bin/ryzpkg vault-check $p}
 if(! ~ $#dir 1 || ! ~ $dir $v/$p) exit signature
 if(! test -f $dir/system || ! test -f $dir/terminal || ! ~ `{wc -l <$dir/manifest} 2) exit profile
 if(! test -f /dev/sd01/fs || ! test -f /dev/sd01/9fat) exit target
-if(test -e /srv/ryz-target) exit busy
+if(test -e /srv/ryz-target || test -e /srv/ryz-target.cmd) exit busy
 # Attach only the secondary disk. Its system and boot partitions must both match.
 mkdir -p /tmp/ryz-target-root /tmp/ryz-target-fat || exit mountpoint
 root=/tmp/ryz-target-root
@@ -39,4 +39,14 @@ if(~ $1 apply resume){
 }
 echo sync >>/srv/ryz-target.cmd || exit sync
 unmount $fat && unmount $root || exit unmount
+# hjfs reads sync and halt through a pipe. Posting them does not wait
+# for the writes. As in fshalt, wait for removal on server exit before
+# telling the caller it can disconnect the target or cut power.
+echo halt >>/srv/ryz-target.cmd || exit halt
+fn sigexit
+for(i in 1 2 3 4 5 6 7 8 9 10){
+	if(! test -e /srv/ryz-target.cmd && ! test -e /srv/ryz-target) exit ''
+	sleep 1
+}
+if(test -e /srv/ryz-target.cmd || test -e /srv/ryz-target) exit halt-timeout
 exit ''
