@@ -12,19 +12,36 @@ dir=`{/bin/ryzpkg vault-check $p}
 if(! ~ $#dir 1 || ! ~ $dir $v/$p) exit signature
 if(! test -f $dir/system || ! test -f $dir/terminal || ! ~ `{wc -l <$dir/manifest} 2) exit profile
 if(! test -f /dev/sd01/fs || ! test -f /dev/sd01/9fat) exit target
-if(test -e /srv/ryz-target) exit busy
 # Attach only the secondary disk. Its system and boot partitions must both match.
 mkdir -p /tmp/ryz-target-root /tmp/ryz-target-fat || exit mountpoint
 root=/tmp/ryz-target-root
 fat=/tmp/ryz-target-fat
-hjfs -n ryz-target -f /dev/sd01/fs || exit filesystem
-fn sigexit {
-	if(test -e /srv/ryz-target.cmd) echo halt >>/srv/ryz-target.cmd
+fn opentarget {
+	if(test -e /srv/ryz-target || test -e /srv/ryz-target.cmd) exit busy
+	hjfs -n ryz-target -f /dev/sd01/fs || exit filesystem
+	fn sigexit {
+		if(test -e /srv/ryz-target.cmd) echo halt >>/srv/ryz-target.cmd
+	}
+	mount -c /srv/ryz-target $root || exit mount
+	cmp $policy/target-id $root/adm/ryz/target-id || exit unpaired
 }
-mount -c /srv/ryz-target $root || exit mount
+fn checkpoint {
+	# hjfs drains its write queue on halt. Wait for both service files
+	# to disappear before asking the device to complete writeback.
+	echo sync >>/srv/ryz-target.cmd || exit sync
+	unmount $root || exit unmount
+	echo halt >>/srv/ryz-target.cmd || exit halt
+	fn sigexit
+	for(i in 1 2 3 4 5 6 7 8 9 10){
+		if(test -e /srv/ryz-target.cmd || test -e /srv/ryz-target) sleep 1
+	}
+	if(test -e /srv/ryz-target.cmd || test -e /srv/ryz-target) exit halt-timeout
+	/bin/ryzpkg recovery-sync || exit writeback
+}
+opentarget
 if(! test -e /srv/dos) dossrv || exit dos
 mount -c /srv/dos $fat /dev/sd01/9fat || exit fat
-cmp $policy/target-id $root/adm/ryz/target-id && cmp $policy/target-id $fat/ryztgt || exit unpaired
+cmp $policy/target-id $fat/ryztgt || exit unpaired
 grep -s '^bootfile=9pc64' $fat/plan9.ini || exit bootprofile
 # The signed source is kept on separate media. Restaging is always safe after a cut.
 if(~ $1 resume){
@@ -34,9 +51,13 @@ cp $dir/terminal $root/rc/lib/ryz-s11-new && cmp $dir/terminal $root/rc/lib/ryz-
 cp $dir/system $fat/ryznew && cmp $dir/system $fat/ryznew || exit stage
 if(~ $1 apply resume){
 	cp $root/rc/lib/ryz-s11-new $root/rc/lib/ryz-env && cmp $dir/terminal $root/rc/lib/ryz-env || exit terminal
+	# Commit and independently read back the terminal before replacing the kernel.
+	checkpoint
+	opentarget
+	cmp $dir/terminal $root/rc/lib/ryz-env || exit terminalstate
 	cp $fat/ryznew $fat/9pc64 && cmp $dir/system $fat/9pc64 || exit kernel
 	rm $root/rc/lib/ryz-s11-new $fat/ryznew || exit cleanup
 }
-echo sync >>/srv/ryz-target.cmd || exit sync
-unmount $fat && unmount $root || exit unmount
+unmount $fat || exit unmount
+checkpoint
 exit ''

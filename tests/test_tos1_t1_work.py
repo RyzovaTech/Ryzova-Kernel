@@ -91,6 +91,53 @@ class WorkspaceShellTests(WorkspaceShellCase):
         p = self.shell('fn guestproof {\n' + body + '\n}\necho parsed')
         self.assertEqual((p.stdout, p.stderr), ('parsed\n', ''))
 
+    def test_recovery_waits_for_target_shutdown_before_success(self):
+        # Real rc functions, with local files standing in for hjfs services.
+        restore = (ROOT / 'rc/bin/ryzrestore').read_text()
+        functions = restore[restore.index('fn opentarget {'):restore.index('\nopentarget\n')]
+        setup = functions.replace('/srv/', './') + """
+            root=mock
+            fn unmount { ~ $1 mock && grep -s '^sync$' ryz-target.cmd }
+            fn /bin/ryzpkg {
+                ~ $"* recovery-sync && ! test -e ryz-target && ! test -e ryz-target.cmd || exit order
+                echo flush >>trace
+                ~ $allow yes
+            }
+            allow=yes
+        """
+        cmd = self.home/'ryz-target.cmd'
+        srv = self.home/'ryz-target'
+        trace = self.home/'trace'
+        for first, last in [(cmd, srv), (srv, cmd)]:
+            cmd.write_text('')
+            srv.touch()
+            script = f"""
+                fn sleep {{
+                    grep -s '^halt$' ryz-target.cmd || test -e once || exit missing
+                    echo poll >>trace
+                    if(test -e once) rm {last.name}
+                    if not {{ rm {first.name}; echo yes >once }}
+                }}
+            """
+            self.shell(setup+script+"checkpoint\nexit ''")
+            self.assertEqual(trace.read_text().splitlines(), ['poll', 'poll', 'flush'])
+            self.assertFalse(cmd.exists() or srv.exists())
+            trace.unlink()
+            (self.home/'once').unlink()
+        cmd.touch()
+        srv.touch()
+        self.shell(setup+"fn sleep { echo poll >>trace }\ncheckpoint\nexit ''", ok=False)
+        self.assertEqual(trace.read_text().splitlines(), ['poll']*10)
+        self.assertEqual(cmd.read_text(), 'sync\nhalt\n')
+        trace.unlink()
+        self.shell(setup+"""
+            fn sleep { rm ryz-target ryz-target.cmd }
+            allow=no
+            checkpoint
+            exit ''
+        """, ok=False)
+        self.assertEqual(trace.read_text().splitlines(), ['flush'])
+
     def test_recovery_cancels_on_first_ready_record(self):
         from s11_s12 import scenario
         stages = dict(scenario('http://10.0.2.2:8080', 'first'))

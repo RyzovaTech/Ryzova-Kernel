@@ -9,7 +9,7 @@ from work_pages import build as build_paged
 from phase9_process import FLAGS as LINUX_FLAGS
 from core_demand import fat_header, guest_images, swap_images
 from core_large import mach_image
-from core_link import images as link_images, gnu_images
+from core_link import images as link_images, gnu_images, gnu_pair, rebase_images
 from core_engine import images as engine_images
 from work_gui import INITIAL
 from compact_windows_w2 import pe
@@ -44,6 +44,11 @@ def integration_checks(files, url, out):
     link_images(files)
     (files / 'k10-mach').write_bytes(mach_image())
     gnu_images(files)
+    gnu_pair(files)
+    rebase_images(files)
+    fixed = bytearray((files / 'shift.dll').read_bytes())
+    struct.pack_into('<II', fixed, 0x98+152, 0, 0)
+    (files / 'k14-fixed').write_bytes(fixed)
     engine_images(files)
     subprocess.run(['cc', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
                     'tests/fixtures/core_process.S', '-o', files / 'k4-io'], check=True)
@@ -147,6 +152,17 @@ def integration_script(url):
         "grep 'mode=demand-bundle-universal' plan || exit k13slice",
         'ryz open --memory 1 --demand 1 Large.app >[2]receipt || exit k13open',
         "grep 'charged_peak=256 ' receipt && grep -s 'restored=[1-9]' receipt && grep -s 'remaining=0 .*code=0' receipt && echo K13_BUNDLE_OK || exit k13pages",
+        f'for(app in pair.exe alpha.dll beta.dll rebase.exe base.dll) hget {url}/$app >$app || exit k14get',
+        'ryz plan --demand 1 --dll beta.dll --dll alpha.dll pair.exe >plan || exit k14plan',
+        "grep 'mode=demand-rebased ' plan || exit k14mode",
+        'ryz open --demand 1 --dll alpha.dll --dll beta.dll pair.exe >[2]receipt || exit k14pair',
+        "grep 'K14_RELOC rebased=1 fixups=1 patches=1' receipt && grep -s 'remaining=0 steps=14 code=0' receipt && echo K14_GNU_OK || exit k14result",
+        f'hget {url}/k14-fixed >shift.dll || exit k14fixed',
+        'if(ryz plan --demand 1 --dll shift.dll --dll base.dll rebase.exe >[2]error) exit k14collision',
+        "grep -s 'unsupported private PE dependency graph' error || exit k14reason",
+        f'hget {url}/shift.dll >shift.dll || exit k14replace',
+        'ryz open --memory 1 --demand 1 --dll shift.dll --dll base.dll rebase.exe >[2]receipt || exit k14run',
+        "grep 'K14_RELOC rebased=1 fixups=1024 patches=2048' receipt && grep -s 'charged_peak=256 ' receipt && grep -s 'remaining=0 .*code=0' receipt && echo K14_REFAULT_OK || exit k14fault",
         'ryz inspect --large client.exe >plan || exit k10pe',
         "grep 'imports=537 delay=0 ' plan && grep -s 'execution=off' plan || exit k10imports",
         f'hget {url}/k10-mach >k10-mach || exit k10get',

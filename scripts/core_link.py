@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Original fixed-base PE images exercising the private demand linker."""
+"""Original PE images exercising the private demand linker."""
 import struct
 from pathlib import Path
 
@@ -18,7 +18,8 @@ def call(code, slot):
     code.extend(b'\xff\x15' + struct.pack('<i', IAT + 8*slot - (0x1000 + len(code) + 6)))
 
 
-def image(base, name=None, dep=None, imports=1, exports=1, pressure=False, delayed=0):
+def image(base, name=None, dep=None, imports=1, exports=1, pressure=False, delayed=0,
+          provider=0x180000000):
     code = bytearray()
     data = bytearray(IAT-DATA)
     directories = {}
@@ -58,7 +59,7 @@ def image(base, name=None, dep=None, imports=1, exports=1, pressure=False, delay
             # Require both a real module handle and callable first/last slots.
             code.extend(bytes.fromhex('83f82a 7401 cc 488b05'))
             code.extend(struct.pack('<i', handle-(0x1000+len(code)+4)))
-            code.extend(bytes.fromhex('48ba') + struct.pack('<Q', 0x180000000))
+            code.extend(bytes.fromhex('48ba') + struct.pack('<Q', provider))
             code.extend(bytes.fromhex('4839d0 7401 cc'))
             call(code, (slots-IAT)//8)
             code.extend(bytes.fromhex('83f82a 7401 cc'))
@@ -166,3 +167,94 @@ def lld_images(folder, linker):
         run(*flags, '/entry:start', '/delayload:real.dll', '/out:real.exe', 'app.obj', 'real.lib')
         for name in ('real.dll', 'real.exe'):
             (folder/name).write_bytes((Path(tmp)/name).read_bytes())
+
+
+def gnu_pair(folder):
+    """Two unmodified GNU DLLs use the same preferred base and distinct data."""
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        def assemble(unit, source):
+            subprocess.run(['cc', '-x', 'assembler', '-c', '-', '-o', unit+'.o'],
+                           input=source, text=True, cwd=tmp, check=True)
+
+        def build(*args, movable=False):
+            flags = (['--enable-reloc-section', '--dynamicbase'] if movable
+                     else ['--disable-reloc-section', '--disable-dynamicbase'])
+            subprocess.run(['ld', '-mi386pep', '--no-insert-timestamp', '--subsystem',
+                            'console', *flags, *args], cwd=tmp, check=True)
+
+        for unit, value, address, pointer in [('alpha', 19, 'lea value', '0'),
+                                              ('beta', 23, 'mov ptr', 'value')]:
+            assemble(unit, f'.text\n.global {unit}_value\n{unit}_value:\n'
+                     f'{address}(%rip),%rax\nmov (%rax),%eax\nret\n.data\n.balign 8\n'
+                     f'ptr: .quad {pointer}\nvalue: .long {value}\n')
+            build('--image-base', '0x180000000', '--dll', '--export-all-symbols',
+                  '--out-implib', unit+'.a', '-e', '0', '-o', unit+'.dll', unit+'.o',
+                  movable=unit == 'beta')
+        # Without rebasing beta's pointer, both loads would read alpha's 19.
+        assemble('pair', '.text\n.global start\nstart: sub $40,%rsp\n'
+                 'call *__imp_alpha_value(%rip)\nmov %eax,32(%rsp)\n'
+                 'call *__imp_beta_value(%rip)\nadd 32(%rsp),%eax\n'
+                 'add $40,%rsp\nsub $42,%eax\nret\n')
+        build('--image-base', '0x400000', '-e', 'start', '-o', 'pair.exe',
+              'pair.o', 'alpha.a', 'beta.a')
+        for name in ('pair.exe', 'alpha.dll', 'beta.dll'):
+            (folder/name).write_bytes((Path(tmp)/name).read_bytes())
+
+
+SITES = 0x10000
+
+
+def movable(name, dep=None, count=1024, base=0x180000000, dirty=False):
+    """Exercise relocations across pages. Validate pointers inside guest code."""
+    result = image(base, name, dep, exports=IMPORTS if dep else 1)
+    assert len(result) <= RAW+SITES-DATA
+    result.extend(bytes(RAW+SITES-DATA-len(result)))
+    result.extend(struct.pack('<Q', base+0x1000)*count)
+    table = SITES+8*count
+    for first in range(0, count, 512):
+        n = min(512, count-first)
+        result.extend(struct.pack('<II', SITES+first*8, 8+2*(n+n%2)))
+        result.extend(struct.pack('<'+'H'*n, *(0xa000+8*i for i in range(n))))
+        if n%2:
+            result.extend(bytes(2))
+    struct.pack_into('<II', result, OPT+152, table, len(result)-(RAW+table-DATA))
+    result.extend(bytes(-len(result) % 512))
+    struct.pack_into('<I', result, 0x188+40+16, len(result)-RAW)
+    code = bytearray()
+
+    def relative(op, rva):
+        code.extend(bytes.fromhex(op))
+        code.extend(struct.pack('<i', rva-(0x1000+len(code)+4)))
+
+    if dirty:
+        # The caller expects 41 only the first time. Retain the zeroed slot
+        # through eviction, so later calls take the early return of 42.
+        struct.pack_into('<I', result, 0x188+40+36, 0xc0000040)
+        relative('488b05', SITES)
+        code.extend(bytes.fromhex('4885c0 7506 b82a000000 c3'))
+    relative('488d15', 0x1000)
+    for site in (SITES, SITES+8*(count-1)):
+        relative('488b05', site)
+        code.extend(bytes.fromhex('4839d0 7401 cc'))
+    if dirty:
+        code.extend(bytes.fromhex('31c0'))
+        relative('488905', SITES)
+    if dep:
+        code.extend(bytes.fromhex('4883ec28'))
+        call(code, 0)
+        code.extend(bytes.fromhex('4883c428 83c001 c3'))
+    else:
+        code.extend(bytes.fromhex('b829000000 c3'))
+    result[512:512+len(code)] = code
+    struct.pack_into('<I', result, 0x188+8, len(code))
+    return result
+
+
+def rebase_images(folder):
+    (folder/'shift.dll').write_bytes(movable('shift.dll', 'base.dll'))
+    (folder/'base.dll').write_bytes(image(0x180000000, 'base.dll'))
+    (folder/'rebase.exe').write_bytes(image(PREFERRED, dep='shift.dll', imports=IMPORTS,
+                                             pressure=True, delayed=DELAYED, provider=0x200000000))
