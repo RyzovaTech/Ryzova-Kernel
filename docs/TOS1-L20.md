@@ -30,8 +30,12 @@ There are no kernel, hjfs, desktop, shell or CI changes.
 - The native-only flag `--hjfs-sync` requires a writable locked store.
   The trusted launcher opens /srv/hjfs.cmd before executing the ELF.
   After guest success it sends a fixed sync command under the lock and
-  another after removing the marker. A failed open, short write or failed
-  marker release is a launcher error. Check the launcher exit status,
+  another after verifying that its marker has left the directory. The hjfs
+  worker can process remove-on-close after the close reply. The launcher
+  probes the original Qid up to 100 times with 10 ms between probes.
+  It never removes a marker by name. A new Qid on the same device means a
+  subsequent launcher has acquired the store. An ambiguous lookup, timeout,
+  failed open or short write is a launcher error. Check the launcher exit status,
   not just the execution counters. The service acts on the local hjfs
   instance. Only select it for the matching local store.
 - `COMPACT_STORE_SYNC hjfs=requested acknowledged=0` means the launcher
