@@ -155,6 +155,8 @@ m26_cf(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
         else return 0;
         return m26_result(f,o,r,0);
     }
+    if(g->posix->graphics && a[0]>=M27Handle && a[0]-M27Handle<M27Range)
+        return m27_cf(g->posix->graphics,op,a,r);
     o=m26_get(g,a[0]);
     if(!o)return 0;
     if(!strcmp(op,"Retain")){m26_hold(o);*r=o->token;}

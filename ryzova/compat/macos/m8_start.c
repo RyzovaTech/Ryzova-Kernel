@@ -1753,6 +1753,10 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
                    !io->transfer(io->context,r[30],0,4,Mac8Execute)))))return 0;
                 io->sp=sp;
                 io->link=r[30];
+                if(io->framework && pc>=M27Base){
+                    unsigned int lane;
+                    for(lane=0;lane<6;lane++)io->vector_args[lane]=read_le(fp[lane],8);
+                }
                 io->fp0=read_le(fp[0],8);
                 io->fpresult=0;
                 handled=io->service(io->context,pc,r,&result);
