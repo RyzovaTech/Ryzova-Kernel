@@ -512,6 +512,7 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
         files->output_size=0;memset(files->output,0,files->output_capacity);
     }
     if(!result || !config || config->root_tree>1 || config->large>RYZ_COW_PROFILE || (config->large && !config->max_steps) ||
+       (config->job_locks && (config->job_locks!=1 || !config->resources || !config->root_tree)) ||
        config->max_steps>job_limit(config->large) ||
        config->exec_count>RYZ_PROCESS_ARGS || (config->exec_count && !config->execs))return RYZ_VM_BAD_INPUT;
     if(config->terminal && (!config->terminal->next || !config->terminal->rows ||
@@ -552,6 +553,7 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     jobs->world.root_tree=config->root_tree;
     if(config->filesystem && config->filesystem->input && !fs_import(&jobs->world,config->filesystem->input,config->filesystem->input_size)){free(jobs);return RYZ_VM_BAD_INPUT;}
     jobs->world.resources=config->resources;
+    jobs->world.job_locks=config->job_locks;
     jobs->world.large_jobs=config->large;
     if(!ryz_resources_install(&jobs->world)){free(jobs);return RYZ_VM_BAD_INPUT;}
     jobs->world.network=config->network;

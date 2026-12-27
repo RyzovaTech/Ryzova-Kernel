@@ -25,7 +25,7 @@ static int host_stat(struct stat *s,RyzFsStat *out,unsigned int limit)
     if(S_ISLNK(s->st_mode))return -40;
     if(!S_ISREG(s->st_mode) && !S_ISDIR(s->st_mode))return -13;
     if(S_ISREG(s->st_mode) && (uint64_t)s->st_size>limit)return -27;
-    out->inode=(uint64_t)s->st_ino;out->size=S_ISDIR(s->st_mode)?0:(uint64_t)s->st_size;out->mtime=(uint64_t)s->st_mtime;out->mode=(unsigned int)s->st_mode&0170777;return 0;
+    out->device=(uint64_t)s->st_dev;out->inode=(uint64_t)s->st_ino;out->size=S_ISDIR(s->st_mode)?0:(uint64_t)s->st_size;out->mtime=(uint64_t)s->st_mtime;out->mode=(unsigned int)s->st_mode&0170777;return 0;
 }
 static int64_t resource_host_call(void *context,RyzFsCall *c)
 {

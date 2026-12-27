@@ -31,7 +31,7 @@ typedef struct RyzJobConfig {
     const RyzElf64Source *source; /* Held until job completion. Exec grants stay buffered. */
     const RyzTerminalPort *terminal; /* NULL leaves standard input disconnected. */
     void (*release)(unsigned char *,size_t); /* Optional host discard for --vm. */
-    unsigned int large,console_echoed;
+    unsigned int large,console_echoed,job_locks;
 } RyzJobConfig;
 size_t ryz_job_span(const RyzJobConfig *);
 int ryz_job_arena(RyzJobConfig *,const char *);

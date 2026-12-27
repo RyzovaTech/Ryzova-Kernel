@@ -28,7 +28,7 @@ static int host_path(ResourceHost *h,const char *relative,char *out)
 static int host_stat(Dir *d,RyzFsStat *s,unsigned int limit)
 {
     if(!(d->mode&DMDIR) && (d->length<0 || d->length>limit))return -27;
-    s->inode=d->qid.path;s->size=(d->mode&DMDIR)?0:(uint64_t)d->length;s->mtime=d->mtime;s->mode=(d->mode&DMDIR?0040000:0100000)|(d->mode&0777);return 0;
+    s->device=((uint64_t)d->type<<32)|d->dev;s->inode=d->qid.path;s->size=(d->mode&DMDIR)?0:(uint64_t)d->length;s->mtime=d->mtime;s->mode=(d->mode&DMDIR?0040000:0100000)|(d->mode&0777);return 0;
 }
 static int64_t resource_host_call(void *context,RyzFsCall *c)
 {

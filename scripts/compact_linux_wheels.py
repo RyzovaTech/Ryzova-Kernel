@@ -122,12 +122,18 @@ def resolve(catalog, root):
             return None
         return chosen
 
-    result = search([root], {})
+    # An additional root can constrain a decision already made deeper in
+    # the tree. Keep all roots on the same backtracking stack.
+    check(isinstance(root, (str, list, tuple)), "invalid requirements")
+    roots = [root] if isinstance(root, str) else list(root)
+    check(0 < len(roots) <= 8 and all(isinstance(r, str) and 0 < len(r) <= 160
+                                      for r in roots), "invalid requirements")
+    result = search(roots, {})
     check(result, "no compatible locked dependency set")
     return result
 
 
-def install(lock, target, root=None):
+def wheel_plan(lock, root=None):
     # The lock and wheels must reside in a trusted, read-only directory.
     # Publish into a new directory on an exclusively held writable mount.
     catalog, seen, files = {}, set(), {}
@@ -171,6 +177,11 @@ def install(lock, target, root=None):
                 check(match and versions.get(key(match[1])) == match[2], "expected exact locked dependency")
         check(not files.keys() & batch.keys() and len(files) + len(batch) <= 128, "file conflict")
         files.update(batch)
+    return sorted(name + "==" + version for name, version in versions.items()), files
+
+
+def install(lock, target, root=None):
+    selected, files = wheel_plan(lock, root)
     stage = target.with_name(target.name + ".installing")
     check(not target.exists() and not target.is_symlink(), "destination exists")
     stage.mkdir()
@@ -184,7 +195,7 @@ def install(lock, target, root=None):
     except BaseException:
         shutil.rmtree(stage)
         raise
-    return sorted(name + "==" + version for name, version in versions.items())
+    return selected
 
 
 if __name__ == "__main__":

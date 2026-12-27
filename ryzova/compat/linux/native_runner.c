@@ -90,6 +90,10 @@ main(int argc, char **argv)
         else if(strcmp(argv[argi],"-M")==0 && argi+1<argc && resources->resources.count<RYZ_FS_MOUNTS){resources->mounts_text[resources->resources.count++]=argv[argi+1];argi+=2;}
         else if(strcmp(argv[argi],"-A")==0 && argi+1<argc && resources->resources.view_count<16){resources->views_text[resources->resources.view_count++]=argv[argi+1];argi+=2;}
         else if(strcmp(argv[argi],"-K")==0 && argi+1<argc && !resources->control){resources->control=argv[argi+1];argi+=2;}
+        else if(!strcmp(argv[argi],"--job-locks")){
+            if(config.job_locks)sysfatal("invalid job locks option");
+            config.job_locks=1;argi++;
+        }
         else if(!strcmp(argv[argi],"--console")){
             if(config.terminal)sysfatal("duplicate console option");
             config.terminal=&console_port;config.console_echoed=1;argi++;
@@ -122,7 +126,7 @@ main(int argc, char **argv)
        ((config.exec_count || config.max_steps || config.arena_bytes_max || stateinpath ||
          stateoutpath || network.count || network.wall_milliseconds) && !jobsmode) ||
        (!processmode && (argc-argi!=1 || args.envc!=0))){
-        fprint(2, "usage: compact-linux [--drive] [-b steps | (--large | --app | --vm | --vm-fork | --vm-cow) steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control]] [-p | -j [-x guest-path[=host-ELF]] [-B arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
+        fprint(2, "usage: compact-linux [--drive] [-b steps | (--large | --app | --vm | --vm-fork | --vm-cow) steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control] [--job-locks]] [-p | -j [-x guest-path[=host-ELF]] [-B arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
         exits("usage");
     }
     if(rfork(RFNAMEG|RFENVG) < 0)
@@ -173,6 +177,7 @@ main(int argc, char **argv)
             grants[gi].image=readimage(eq+1,RYZ_PROCESS_IMAGE_MAX,&grants[gi].size);
         }else{grants[gi].image=image;grants[gi].size=used;}
     }
+    if(config.job_locks && !resources->resources.count)sysfatal("invalid job locks option");
     if(resources->resources.count && !config.root_tree)sysfatal("mounts require -r");
     if(resources->resources.count){if(!resource_cli_prepare(resources)){resource_cli_close(resources);sysfatal("invalid filesystem resource grant");}config.resources=&resources->resources;}
     else if(resources->resources.view_count || resources->control)sysfatal("filesystem options require a mount");

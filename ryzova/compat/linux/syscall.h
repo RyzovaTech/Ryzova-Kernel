@@ -121,7 +121,14 @@ typedef struct RyzLinuxSocket {
 typedef int64_t (*RyzLinuxRandom)(void *,unsigned char *,size_t);
 #define RYZ_SHARED_ANON_PAGES 64U
 typedef struct RyzSharedPage {uint64_t identity;unsigned int refs;unsigned char bytes[4096];} RyzSharedPage;
+#define RYZ_RECORD_MAX 64U
+typedef struct RyzRecord {
+    uint64_t device,inode,start,end;
+    unsigned int pid,type;
+} RyzRecord;
 typedef struct RyzLinuxWorld {
+    unsigned int job_locks,record_count;
+    RyzRecord records[RYZ_RECORD_MAX],record_stage[RYZ_RECORD_MAX+2];
     RyzSharedPage shared_pages[RYZ_SHARED_ANON_PAGES];
     uint64_t shared_next;
     unsigned int shared_live,shared_peak;

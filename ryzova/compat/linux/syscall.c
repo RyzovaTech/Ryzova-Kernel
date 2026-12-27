@@ -153,6 +153,7 @@ void ryz_world_fork(RyzLinuxProcess *parent,RyzLinuxProcess *child)
     memcpy(child->resource_cwd,parent->resource_cwd,sizeof child->resource_cwd);
     for(i=0;i<RYZ_LINUX_FD_MAX;i++)if(child->fds[i].open)child->world->descriptions[child->fds[i].description-1].refs++;
 }
+static void record_close(RyzLinuxProcess *,const RyzLinuxFD *);
 void ryz_world_close(RyzLinuxProcess *p,int cloexec_only)
 {
     unsigned int old[RYZ_LINUX_FD_MAX],i;
@@ -165,7 +166,10 @@ void ryz_world_close(RyzLinuxProcess *p,int cloexec_only)
     }
     for(i=0;i<RYZ_LINUX_FD_MAX;i++){
         old[i]=p->fds[i].open?p->fds[i].description:0;
-        if(!cloexec_only || p->fds[i].cloexec)p->fds[i].open=0;
+        if(!cloexec_only || p->fds[i].cloexec){
+            record_close(p,&p->fds[i]);
+            p->fds[i].open=0;
+        }
     }
     world_finish(p,old);
     if(!cloexec_only){owner->fd_shares=0;p->fd_detached=1;}
@@ -198,6 +202,7 @@ static void set_offset(RyzLinuxProcess *p, uint64_t fd, size_t offset)
 static int64_t duplicate(RyzLinuxProcess *p, uint64_t old, uint64_t target, int cloexec)
 {
     if(old>=RYZ_LINUX_FD_MAX || !p->fds[old].open || target>=p->file_limit)return -L_EBADF;
+    record_close(p,&p->fds[target]);
     p->fds[target]=p->fds[old];p->fds[target].cloexec=cloexec;return (int64_t)target;
 }
 static int64_t duplicate_min(RyzLinuxProcess *p, uint64_t old, uint64_t minimum, int cloexec)
@@ -604,6 +609,7 @@ static int64_t signal_state(RyzLinuxProcess *p, const RyzLinuxRegs *r)
 #include "syscall_events.h"
 #include "syscall_vfs.h"
 #include "syscall_resources.h"
+#include "syscall_locks.h"
 
 static int64_t do_readv(RyzLinuxProcess *p,const RyzLinuxRegs *r)
 {
@@ -793,6 +799,8 @@ static int64_t dispatch(RyzLinuxProcess *p, const RyzLinuxRegs *regs)
         return duplicate(p,regs->rdi,regs->rsi,regs->rdx!=0);
     case 72:
         if(regs->rdi>=RYZ_LINUX_FD_MAX || !p->fds[regs->rdi].open)return -L_EBADF;
+        if((regs->rsi==5 || regs->rsi==6) && p->world && p->world->job_locks &&
+           p->fds[regs->rdi].node==RYZ_NS_RESOURCE)return record_call(p,regs);
         if(regs->rsi==0 || regs->rsi==1030)return duplicate_min(p,regs->rdi,regs->rdx,regs->rsi==1030);
         if(regs->rsi==1)return p->fds[regs->rdi].cloexec;
         if(regs->rsi==2){
@@ -814,6 +822,7 @@ static int64_t dispatch(RyzLinuxProcess *p, const RyzLinuxRegs *regs)
     case L_CLOSE:
         if (regs->rdi >= RYZ_LINUX_FD_MAX || !p->fds[regs->rdi].open)
             return -L_EBADF;
+        record_close(p,&p->fds[regs->rdi]);
         p->fds[regs->rdi].open = 0;
         p->fds[regs->rdi].node = RYZ_NS_NONE;
         return 0;

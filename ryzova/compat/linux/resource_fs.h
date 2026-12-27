@@ -15,7 +15,7 @@
 enum RyzFsOperation { RYZ_FS_OPEN=1, RYZ_FS_CLOSE, RYZ_FS_STAT, RYZ_FS_READ_OP,
     RYZ_FS_WRITE_OP, RYZ_FS_LIST, RYZ_FS_MKDIR, RYZ_FS_UNLINK, RYZ_FS_RMDIR,
     RYZ_FS_RENAME, RYZ_FS_CHMOD, RYZ_FS_TRUNCATE, RYZ_FS_SYNC };
-typedef struct RyzFsStat { uint64_t inode,size,mtime;unsigned int mode; } RyzFsStat;
+typedef struct RyzFsStat { uint64_t inode,size,mtime;unsigned int mode;uint64_t device; } RyzFsStat;
 typedef struct RyzFsCall {
     unsigned int operation,flags,mode,file_limit,entry_limit;
     const char *path,*other;
@@ -40,6 +40,7 @@ typedef struct RyzFsResources {
 } RyzFsResources;
 typedef struct RyzFsOpen {
     int used;unsigned int mount,directory;
+    uint64_t device,inode;
     int64_t handle;
     char path[RYZ_NS_PATH_MAX];
 } RyzFsOpen;

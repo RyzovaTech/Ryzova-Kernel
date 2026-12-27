@@ -77,6 +77,10 @@ int main(int argc,char **argv)
         if(strcmp(argv[first],"-M")==0 && first+1<argc && resources.resources.count<RYZ_FS_MOUNTS){resources.mounts_text[resources.resources.count++]=argv[first+1];first+=2;}
         else if(strcmp(argv[first],"-A")==0 && first+1<argc && resources.resources.view_count<16){resources.views_text[resources.resources.view_count++]=argv[first+1];first+=2;}
         else if(strcmp(argv[first],"-K")==0 && first+1<argc && !resources.control){resources.control=argv[first+1];first+=2;}
+        else if(!strcmp(argv[first],"--job-locks")){
+            if(config.job_locks)return 64;
+            config.job_locks=1;first++;
+        }
         else if(!strcmp(argv[first],"--console")){
             if(config.terminal)return 64;
             config.terminal=&console_port;config.console_echoed=1;first++;
@@ -149,6 +153,7 @@ int main(int argc,char **argv)
             }
         }else{grants[gi].image=image;grants[gi].size=(size_t)n;}
     }
+    if(config.job_locks && !resources.resources.count)return 64;
     if(resources.resources.count && !config.root_tree)return 64;
     if(resources.resources.count){if(!resource_cli_prepare(&resources)){resource_cli_close(&resources);return 65;}config.resources=&resources.resources;}
     else if(resources.resources.view_count || resources.control)return 64;

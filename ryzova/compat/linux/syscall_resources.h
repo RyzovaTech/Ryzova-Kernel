@@ -281,7 +281,8 @@ static int64_t resource_dispatch(RyzLinuxProcess *p,const RyzLinuxRegs *r,int *h
         id=new_description(p);if(!id)return -24;c.operation=RYZ_FS_OPEN;c.flags=(unsigned int)flags;c.mode=(unsigned int)mode&~p->file_umask&0777;
         result=resource_call(p,(unsigned int)i,rights,&c);if(result<0){w->descriptions[id-1].used=0;return result;}
         if(creating)w->resource_creates++;
-        o=&w->resource_open[id-1];o->used=1;o->mount=(unsigned int)i;o->handle=result;o->directory=(c.stat.mode&0170000)==0040000;memcpy(o->path,path,strlen(path)+1);
+        o=&w->resource_open[id-1];o->inode=c.stat.inode;o->device=c.stat.device;
+        o->used=1;o->mount=(unsigned int)i;o->handle=result;o->directory=(c.stat.mode&0170000)==0040000;memcpy(o->path,path,strlen(path)+1);
         f=&p->fds[k];memset(f,0,sizeof(*f));f->open=1;f->node=RYZ_NS_RESOURCE;f->description=id;f->mode=(int)(flags&3);f->append=(flags&02000)!=0;f->cloexec=(flags&02000000)!=0;return k;
     }
     if(!c.path[0] && (nr==84 || nr==87 || nr==263))return -16;
