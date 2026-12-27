@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Build from examples/driver-sandbox/h2. Keep H17 and H18 objects separate.
+<../h17/mkfile
+H18=../h18
+H18FLAGS=$H17FLAGS -DH18_RUNTIME
+H18HEADERS=$H17HEADERS $H18/h18.h
+H18USB=h17main.$O h18manager.$O h18route.$O h18guard.$O h18groups.$O h16framework.$O h17drivers.$O h17broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h18manager.$O: $H10/manager.c $H18HEADERS
+	$CC $H18FLAGS -o $target $H10/manager.c
+
+h18route.$O: $H17/route.c $H18HEADERS
+	$CC $H18FLAGS -o $target $H17/route.c
+
+h18guard.$O: $H16/guard.c $H18HEADERS
+	$CC $H18FLAGS -o $target $H16/guard.c
+
+h18groups.$O: $H18/groups.c $H18HEADERS
+	$CC $H18FLAGS -o $target $H18/groups.c
+
+h18usb: h7worker h11worker $H18USB $H5COMMON
+	$LD -o $target $H18USB $H5COMMON
+
+clean18:V:
+	rm -f h18usb h18manager.$O h18route.$O h18guard.$O h18groups.$O

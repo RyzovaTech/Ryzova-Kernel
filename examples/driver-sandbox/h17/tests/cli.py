@@ -20,7 +20,10 @@ STALE = "H16_DENIED stale or wrong slot"
 DENIED = "H16_DENIED command or permission"
 
 
-class Ports(unittest.TestCase):
+class PortFixture(unittest.TestCase):
+    tag = "H17"
+    width = 2
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -42,7 +45,7 @@ class Ports(unittest.TestCase):
                            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                            bufsize=0,start_new_session=True)
         self.addCleanup(self.cleanup)
-        self.n = len(ports.split())//2
+        self.n = len(ports.split())//self.width
         if wait:
             for slot in range(1,self.n+1):
                 self.expect(f"state=ready ticket=t{slot}-1")
@@ -73,14 +76,14 @@ class Ports(unittest.TestCase):
     def cmd(self, line, result):
         slot = int(line.split()[1])
         offset = self.send(line)
-        self.expect(f"H17[{slot}] "+result,offset)
-        self.expect(f"H17[0] DONE slot={slot}\n",offset)
+        self.expect(f"{self.tag}[{slot}] "+result,offset)
+        self.expect(f"{self.tag}[0] DONE slot={slot}\n",offset)
 
     def state(self, line, name, seq):
         slot = int(line.split()[1])
         start = self.send(line)
         self.expect(f"state={name} ticket=t{slot}-{seq}\n",start)
-        self.expect(f"H17[0] DONE slot={slot}\n",start)
+        self.expect(f"{self.tag}[0] DONE slot={slot}\n",start)
 
     def recover(self):
         start = self.send("recover")
@@ -94,12 +97,14 @@ class Ports(unittest.TestCase):
         self.assertEqual(self.proc.wait(timeout=6),int(fail),self.log[-900:])
         self.log += self.proc.stdout.read()
         self.assertEqual(self.proc.stderr.read(),b"")
-        self.assertIn(f"H17[0] STOP ports={self.n} ok={int(not fail)}".encode(),self.log)
-        self.assertEqual(self.log.count(b"H17[0] EXIT slot="),self.n)
+        self.assertIn(f"{self.tag}[0] STOP ports={self.n} ok={int(not fail)}".encode(),self.log)
+        self.assertEqual(self.log.count(f"{self.tag}[0] EXIT slot=".encode()),self.n)
         if not fail:
             self.assertCountEqual(re.findall(rb"TEST pin=(\d+)",self.log),re.findall(rb"TEST release=(\d+)",self.log))
         return self.log
 
+
+class Ports(PortFixture):
     def test_overlap_hid_then_storage(self):
         self.start()
         gate = self.work/"input.1"
@@ -141,7 +146,7 @@ class Ports(unittest.TestCase):
             self.state(f"grant {i} t{i}-1 "+MOUSE,"granted",2)
         a = self.send("run 1 t1-2\nrun 2 t2-2")
         for i in (1,2):
-            self.expect(f"H17[{i}] H8_READY",a)
+            self.expect(f"{self.tag}[{i}] H8_READY",a)
         for i in (2,1):
             (self.work/f"input.{i}").unlink()
             self.expect(f"DONE slot={i}",a)

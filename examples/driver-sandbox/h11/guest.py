@@ -12,6 +12,8 @@ SIZES = (16 * 1024**2, 33 * 1024**2)
 
 
 class Disks:
+    buses = ("h2usb.0", "h2usb.0")
+
     def __init__(self, work, output):
         self.work = work
         self.output = output
@@ -25,7 +27,7 @@ class Disks:
             request(qmp, "blockdev-add", driver="raw", file={"driver": "file", "filename": str(path)},
                     **{"read-only": True, "node-name": name})
             request(qmp, "device_add", driver="usb-storage", id=name+"dev", drive=name,
-                    bus="h2usb.0", port=str(3+index), pcap=str((self.output/(name+".pcap")).resolve()))
+                    bus=self.buses[index], port=str(3+index), pcap=str((self.output/(name+".pcap")).resolve()))
             time.sleep(2)
         print(request(qmp, "human-monitor-command", **{"command-line": "info usb"}), flush=True)
 

@@ -11,6 +11,12 @@
 #define vsnprint vsnprintf
 #endif
 #include "h17.h"
+#ifdef H18_RUNTIME
+#include "../h18/h18.h"
+#define Tag "H18["
+#else
+#define Tag "H17["
+#endif
 
 /* Route only complete verbs and single-digit slots. The child validates
  * the whole line and checks its own slot again before touching a grant. */
@@ -45,7 +51,7 @@ h17print(char *fmt, ...)
 	int n, m;
 	va_list ap;
 
-	n = snprint(buf, sizeof buf, "H17[%d] ", h10slot());
+	n = snprint(buf, sizeof buf, Tag "%d] ", h10slot());
 	va_start(ap, fmt);
 	m = vsnprint(buf+n, sizeof buf-n, fmt, ap);
 	va_end(ap);
@@ -69,6 +75,13 @@ h17receive(H17Stream *s, int fd, int busy)
 		return n == 0 && !s->used ? 0 : -1;
 	ack = 0;
 	for(i = 0; i < n; i++){
+#ifdef H18_RUNTIME
+		/* A detach is a control byte only at a record boundary. */
+		if(!s->used && buf[i] == '!'){
+			h18detach(s->slot-1);
+			continue;
+		}
+#endif
 		if(!s->used && buf[i] == '+'){
 			if(!busy || ack)
 				return -1;
@@ -79,7 +92,7 @@ h17receive(H17Stream *s, int fd, int busy)
 			return -1;
 		s->line[s->used++] = buf[i];
 		if(buf[i] == '\n'){
-			if(s->used < 8 || memcmp(s->line, "H17[", 4) ||
+			if(s->used < 8 || memcmp(s->line, Tag, 4) ||
 			   s->line[4] != '0'+s->slot || s->line[5] != ']' || s->line[6] != ' ' ||
 			   write(1, s->line, s->used) != s->used)
 				return -1;

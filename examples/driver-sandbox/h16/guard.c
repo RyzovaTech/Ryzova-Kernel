@@ -12,6 +12,9 @@
 
 #ifdef H17_RUNTIME
 #include "../h17/h17.h"
+#ifdef H18_RUNTIME
+#include "../h18/h18.h"
+#endif
 #undef print
 #define print h17print
 #define Guardmain h17guard
@@ -83,6 +86,19 @@ drop(Slot *s)
 	memset(&s->review, 0, sizeof s->review);
 }
 
+/* Only a lost attachment sends a notice. Normal shutdown also uses
+ * drop() to close pinned devices and must not trigger group recovery. */
+static int
+detached(Slot *s)
+{
+#ifdef H18_RUNTIME
+	if(!h18notify())
+		return 0;
+#endif
+	drop(s);
+	return 1;
+}
+
 static int
 present(Slot *s)
 {
@@ -98,10 +114,8 @@ current(Slot *s)
 static int
 changed(Slot *s)
 {
-	if(!present(s)){
-		drop(s);
-		return 1;
-	}
+	if(!present(s))
+		return detached(s);
 	/* A mismatch on a still-pinned device requires disconnect or exit. */
 	return transition(s, Blocked);
 }
@@ -120,7 +134,8 @@ observe(Slot *s)
 	if(s->match.id){
 		if(present(s))
 			return 1;
-		drop(s);
+		if(!detached(s))
+			return 0;
 	}
 	id = h9find(s->hub, s->port);
 	if(id < 0)
