@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Source inside the U1 disposable work directory after unpacking k16.tgz.
+# L20 checks the byte-range lock and shared WAL index across a fork.
+k16root=`{pwd}
+mkdir db20 app20 || exit k16dirs
+compact-linux -r --vm-cow 1000000 --job-locks --store-lock /db --store-mib 2 --wal-index test-shm -M 'rw:/db='^$k16root/db20 -M 'r:/app='^$k16root/app20 ./store20 index >[2]linux20.log || { cat linux20.log; exit k16linux }
+grep 'status=0 exited=1 exit=0 ' linux20.log && grep 'forks=1 ' linux20.log && ! test -e db20/test-shm && ! test -e db20/.ryz-store-lock && echo K16_L20_OK || exit k16lock
+
+# W24 permits exactly one new, caller-chosen result. Reusing it must fail.
+w24=(compact-windows -scale -cli -b 16777216 -swap private -workdir 'වැඩ 📦' -output-file 'වැඩ 📦/වාර්තාව.bin' client.bin -stdio -argv write24.exe)
+$w24 >out24 || exit k16windows
+cmp expected24 out24 || exit k16stream
+cmp expected24 client.bin || exit k16result
+echo keep >client.bin && cp client.bin sentinel || exit k16sentinel
+if($w24 >[1]/dev/null) exit k16overwrite
+cmp sentinel client.bin && echo K16_W24_OK || exit k16replace
+
+# M26 keeps the framework opt-in and returns the exact Unicode text.
+m26=(compact-macos-m8 --demand 1 --posix --vfs --ipc --dispatch)
+if($m26 --objc ./cf26 -- probe >bad26 >[2]deny26) exit k16implicit
+grep -s 'unsupported-framework' deny26 || exit k16framework
+$m26 --foundation ./cf26 -- probe >actual26 >[2]mac26.log || { cat mac26.log; exit k16mac }
+grep 'ns_messages=1 .*owned=0 ' mac26.log || exit k16bridge
+cmp expected26 actual26 && grep -s 'remaining=0 ' mac26.log && echo K16_M26_OK || exit k16unicode
+
+# The regular boot must refuse both H20 modes before any device discovery.
+@{
+	cd examples/driver-sandbox/h2 || exit k16lab
+	mk -f ../h20/mkfile h20usb >build.log >[2=1] || { tail -n 20 build.log; exit k16mk }
+	for(mode in scan guard){
+		if(./h20usb $mode >lab.log) exit k16access
+		grep -s '^H19_DENIED use scan or guard in dedicated USB guest$' lab.log || exit k16profile
+	}
+	echo K16_H20_OK
+} || exit k16usb

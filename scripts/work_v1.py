@@ -4,6 +4,7 @@ import hashlib
 import plistlib
 import struct
 import subprocess
+import sys
 from pathlib import Path
 from work_pages import build as build_paged
 from phase9_process import FLAGS as LINUX_FLAGS
@@ -49,6 +50,8 @@ def integration_checks(files, url, out):
     rebase_images(files)
     linked_forwarder(files)
     forward_images(files)
+    subprocess.run([sys.executable, '-B', 'tests/fixtures/tos1_k16.py', files/'k16.tgz'], check=True)
+    (files/'k16.rc').write_bytes(Path('tests/tos1_k16_guest.rc').read_bytes())
     fixed = bytearray((files / 'shift.dll').read_bytes())
     struct.pack_into('<II', fixed, 0x98+152, 0, 0)
     (files / 'k14-fixed').write_bytes(fixed)
@@ -176,6 +179,8 @@ def integration_script(url):
         'ryz open --memory 1 --demand 1 --dll worker.dll --dll via.dll --dll front.dll --dll mid.dll chain.exe >[2]receipt || exit k15chain',
         "grep 'K15_FORWARD exports=539 forwarded=1272 max_hops=3' receipt && grep -s 'rebased=1 fixups=1024 patches=2048' receipt || exit k15target",
         "grep 'charged_peak=256 ' receipt && grep -s 'remaining=0 .*code=0' receipt && echo K15_CHAIN_OK || exit k15pressure",
+        f'hget {url}/k16.tgz >k16.tgz && hget {url}/k16.rc >k16.rc || exit k16get',
+        'mkdir k16 && @{cd k16 && tar xzf ../k16.tgz && . ../k16.rc} || exit k16',
         'ryz inspect --large client.exe >plan || exit k10pe',
         "grep 'imports=537 delay=0 ' plan && grep -s 'execution=off' plan || exit k10imports",
         f'hget {url}/k10-mach >k10-mach || exit k10get',
