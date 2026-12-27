@@ -131,10 +131,16 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=2 update -qq
           sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends qemu-system-x86 qemu-utils mtools
+      - uses: actions/cache/restore@v4
+        with:
+          path: 9front.qcow2.gz
+          key: ryzova-9front-11952-amd64-qcow2-gz-3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c
       - name: Verify foundation and pinned native build guest
         run: |
           bash scripts/verify-foundation.sh
-          curl --fail --location --retry 3 --max-time 900 https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o 9front.qcow2.gz
+          if ! test -f 9front.qcow2.gz; then
+            curl --fail --location --retry 3 --max-time 900 https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o 9front.qcow2.gz
+          fi
           echo '3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c  9front.qcow2.gz' | sha256sum -c -
           gzip -dc 9front.qcow2.gz > 9front.qcow2
           qemu-img create -f qcow2 -F qcow2 -b 9front.qcow2 native-windows.qcow2
