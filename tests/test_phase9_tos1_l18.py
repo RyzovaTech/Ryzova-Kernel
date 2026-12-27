@@ -25,7 +25,8 @@ class RecordLocks(unittest.TestCase):
         cls.runner = cls.dir/'runner'
         cls.job = cls.dir/'locks'
         parts = 'elf64 namespace syscall subset_vm memory process cpu jobs jobs_probe'.split()
-        sp.run(['cc', *SAN, *(CORE/(item+'.c') for item in parts), '-o', cls.runner], check=True)
+        sp.run(['cc', *SAN, *(CORE/(item+'.c') for item in parts),
+                FIX/'tos1_l18_nosync.c', '-Wl,--wrap=fsync', '-o', cls.runner], check=True)
         sp.run(['cc', *FLAGS, *WARN, FIX/'compact_process_start.S', FIX/'tos1_l18_locks.c',
                 '-o', cls.job], check=True)
         cls.data = cls.dir/'data'
@@ -68,14 +69,18 @@ class RecordLocks(unittest.TestCase):
     def test_table_limit_and_atomic_failed_split(self):
         self.launch('f', native=False)
 
+    def test_native_style_sync_refusal(self):
+        self.launch('s', native=False)
+
     def test_revocation(self):
         self.launch('v', native=False)
 
     def test_opt_in_only(self):
         self.launch('d', native=False, enabled=False)
-        for flags in (['--job-locks'], ['--job-locks', '--job-locks', '-M', f'rw:/data={self.data}']):
+        for flags in (['--job-locks'], ['-i', self.dir/'missing', '--job-locks'],
+                      ['--job-locks', '--job-locks', '-M', f'rw:/data={self.data}']):
             run = sp.run([self.runner, '-r', *flags, self.job], capture_output=True, timeout=10)
-            self.assertEqual(run.returncode, 64)
+            self.assertEqual(run.returncode, 64, run.stderr)
 
 
 class Environments(unittest.TestCase):

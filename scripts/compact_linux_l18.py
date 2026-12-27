@@ -85,9 +85,10 @@ def verify(out):
     parts = 'elf64 namespace syscall subset_vm memory process cpu jobs jobs_probe'.split()
     runner = out/'runner'
     sp.run(['cc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread',
-            *(ROOT/f'ryzova/compat/linux/{name}.c' for name in parts), '-o', runner],
+            *(ROOT/f'ryzova/compat/linux/{name}.c' for name in parts),
+            ROOT/'tests/fixtures/tos1_l18_nosync.c', '-Wl,--wrap=fsync', '-o', runner],
            check=True)
-    stages = {}
+    stages = {'mount_fsync': 'EOPNOTSUPP'}
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         host, guest = Path(tmp)/'host', Path(tmp)/'guest'
         for directory in (host, guest):
@@ -163,7 +164,7 @@ def main():
     prior.build(src, out, musl, args.jobs, base.jobs.MODULES)
     base.vm.link(src, out, musl)
     base.vm.library(src, out, args.packaging.resolve())
-    base.modules(src, out, musl, args.zlib.resolve(), args.sqlite.resolve())
+    base.modules(src, out, musl, args.zlib.resolve(), args.sqlite.resolve(), offline_recovery=True)
     base.payload(out, args.humps_root.resolve())
     prior.prepare(src, out, musl)
     prepare(src, out)

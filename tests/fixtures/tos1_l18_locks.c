@@ -108,6 +108,10 @@ long app_main(long argc,char **argv)
         CHECK(!check_child(fd,1,1,F_WRLCK,0,3));
         CHECK(!set(fd,F_WRLCK,0,0,0));
         CHECK(!check_child(fd,200,1,F_WRLCK,0,0));
+    }else if(mode=='s'){
+        CHECK(!set(fd,F_WRLCK,0,0,0));
+        CHECK(SYS(fsync,fd,0,0)==-EOPNOTSUPP);
+        CHECK(SYS(fdatasync,fd,0,0)==-EOPNOTSUPP);
     }else if(mode=='v'){
         CHECK(!set(fd,F_RDLCK,0,1,0));
         CHECK(!SYS(prctl,0x46534e53,1,0));

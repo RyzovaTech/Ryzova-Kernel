@@ -2,7 +2,7 @@
 
 L18 extends [L17](TOS1-L17.md) in the AMD64 Compact Linux terminal
 runtime. It uses the same upstream Linux CPython 3.12.10 executable and
-SQLite 3.46.1 build recipes. The selected library now includes the upstream
+SQLite 3.46.1 sources. The selected library now includes the upstream
 multiprocessing fork implementation. No system Python or network access is
 required inside the guest.
 
@@ -36,6 +36,14 @@ outside this protocol. Keep the files private and disposable.
   unsupported. This exercise uses SQLite unix, DELETE and synchronous=OFF.
   It checks process interruption and a synchronized guest disk restart.
   It makes no power-loss or physical-hardware guarantee.
+
+The L18 kit sets SQLITE_DEFAULT_SYNCHRONOUS=0 for its private SQLite
+library. SQLite may request an initial hot-journal sync before the
+application can issue its first PRAGMA. The default L16 and L17 builds
+are unchanged. Never use this private library for valuable data. The
+Linux comparison runner links a test-only fsync wrapper that returns
+EOPNOTSUPP to match the native mount. The actual runtime still reports
+the backend result and does not simulate successful sync.
 
 ## Regression tests
 

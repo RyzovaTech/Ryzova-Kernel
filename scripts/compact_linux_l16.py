@@ -22,7 +22,7 @@ SQLITE = {
 }
 
 
-def modules(src, out, musl, zlib, sqlite):
+def modules(src, out, musl, zlib, sqlite, *, offline_recovery=False):
     """Build unmodified CPython modules against external pinned inputs."""
     if (sp.check_output(['git', '-C', zlib, 'rev-parse', 'HEAD'], text=True).strip() != ZLIB
             or sp.check_output(['git', '-C', zlib, 'status', '--porcelain'])):
@@ -39,8 +39,11 @@ def modules(src, out, musl, zlib, sqlite):
     sources = 'adler32 compress crc32 deflate infback inffast inflate inftrees trees uncompr zutil'
     sp.run([*python, '-I', zlib, src / 'Modules/zlibmodule.c',
             *(zlib / (name+'.c') for name in sources.split()), '-o', out / 'zlib.so'], check=True)
+    # Only the disposable L18 ledger opts out of sync at initial open.
+    # SQLite may replay a hot journal before the first PRAGMA takes effect.
+    defaults = ['-DSQLITE_DEFAULT_SYNCHRONOUS=0'] if offline_recovery else []
     sp.run([*shared, '-DSQLITE_THREADSAFE=1', '-DSQLITE_TEMP_STORE=3',
-            '-DSQLITE_OMIT_LOAD_EXTENSION', '-Wl,-soname,libsqlite3.so',
+            '-DSQLITE_OMIT_LOAD_EXTENSION', *defaults, '-Wl,-soname,libsqlite3.so',
             out / 'sqlite3.c', '-o', out / 'libsqlite3.so'], check=True)
     sp.run([*python, src / 'Modules/mmapmodule.c', '-o', out / 'mmap.so'], check=True)
     sp.run([*python, '-DPY_SQLITE_HAVE_SERIALIZE', '-I', out, *sorted((src/'Modules/_sqlite').glob('*.c')),

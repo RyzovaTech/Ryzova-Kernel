@@ -61,6 +61,7 @@ int main(int argc,char **argv)
     RyzElf64Source backing;
     int imagefd,profile;
     FILE *source_file=NULL;
+    const char *input_path=NULL;
     RyzFilesystemResources fs;char *stateinpath=NULL,*stateoutpath=NULL;unsigned char *statein=NULL,*stateout=NULL;
     RyzNetworkResources network;RyzNetworkGrant network_grants[RYZ_NETWORK_GRANTS];NetworkHost network_hosts[RYZ_NETWORK_GRANTS];
     RyzProcessArgs args;RyzJobConfig config;RyzLinuxFiles files;RyzVmResult result;
@@ -97,19 +98,29 @@ int main(int argc,char **argv)
         }else if(strcmp(argv[first],"-R")==0 && first+1<argc && !stateinpath){stateinpath=argv[first+1];first+=2;
         }else if(strcmp(argv[first],"-W")==0 && first+1<argc && !stateoutpath){stateoutpath=argv[first+1];first+=2;
         }else if(strcmp(argv[first],"-x")==0 && first+1<argc && config.exec_count<RYZ_PROCESS_ARGS){texts[config.exec_count++]=argv[first+1];first+=2;}
-        else if(strcmp(argv[first],"-i")==0 && first+1<argc && !input){
-            file=fopen(argv[first+1],"rb");if(!file)return 65;
-            input=malloc(RYZ_LINUX_FILE_MAX+1);out=malloc(RYZ_LINUX_FILE_MAX);if(!input || !out)return 65;
-            files.input_size=fread(input,1,RYZ_LINUX_FILE_MAX+1,file);
-            if(ferror(file) || files.input_size>RYZ_LINUX_FILE_MAX)return 65;
-            fclose(file);files.input=input;files.output=out;files.output_capacity=RYZ_LINUX_FILE_MAX;first+=2;
+        else if(strcmp(argv[first],"-i")==0 && first+1<argc && !input_path){
+            input_path=argv[first+1];first+=2;
         }else break;
     }
+    /* Reject contradictory grants before opening inputs or allocating the
+     * ELF and arena. Usage errors must also be clean under leak checking. */
+    if(!resources.resources.count && (config.job_locks || resources.resources.view_count || resources.control))return 64;
+    if(resources.resources.count && !config.root_tree)return 64;
     if(first>=argc || (config.terminal && (!config.large || network.count)) || (network.wall_milliseconds && !network.count))return 64;
     if(config.arena_bytes_max>(config.large>=RYZ_VM_PROFILE?RYZ_PROFILE_SPAN(config.large):150994944U))return 64;
 #ifdef __linux__
     if(config.large>=RYZ_VM_PROFILE)config.release=discard_pages;
 #endif
+    if(input_path){
+        file=fopen(input_path,"rb");if(!file)return 65;
+        input=malloc(RYZ_LINUX_FILE_MAX+1);out=malloc(RYZ_LINUX_FILE_MAX);
+        if(!input || !out){free(input);free(out);fclose(file);return 65;}
+        files.input_size=fread(input,1,RYZ_LINUX_FILE_MAX+1,file);
+        if(ferror(file) || files.input_size>RYZ_LINUX_FILE_MAX){
+            free(input);free(out);fclose(file);return 65;
+        }
+        fclose(file);files.input=input;files.output=out;files.output_capacity=RYZ_LINUX_FILE_MAX;
+    }
     if(network.count)config.network=&network;
     if(stateinpath || stateoutpath)config.filesystem=&fs;
     if(stateinpath){
@@ -153,10 +164,7 @@ int main(int argc,char **argv)
             }
         }else{grants[gi].image=image;grants[gi].size=(size_t)n;}
     }
-    if(config.job_locks && !resources.resources.count)return 64;
-    if(resources.resources.count && !config.root_tree)return 64;
     if(resources.resources.count){if(!resource_cli_prepare(&resources)){resource_cli_close(&resources);return 65;}config.resources=&resources.resources;}
-    else if(resources.resources.view_count || resources.control)return 64;
     status=ryz_vm_run_jobs_elf(image,(size_t)n,arena,ryz_job_span(&config),input?&files:NULL,&args,&config,sink,NULL,&result);
     fprintf(stderr,"COMPACT_JOBS_RESULT status=%d exited=%d exit=%u steps=%u syscalls=%u forks=%u execs=%u peak=%u blocked=%u pipebytes=%llu rip=%llx\n",status,result.exited,(unsigned)result.exit_status,(unsigned)result.executed_steps,(unsigned)result.syscall_count,(unsigned)result.forks,(unsigned)result.execs,(unsigned)result.peak_tasks,(unsigned)result.blocked_syscalls,(unsigned long long)result.pipe_bytes,(unsigned long long)result.last_rip);
     fprintf(stderr,"COMPACT_RESOURCE_STATS arena_peak=%llu shared_peak=%u\n",(unsigned long long)result.arena_peak_bytes,(unsigned)result.shared_peak_pages);
