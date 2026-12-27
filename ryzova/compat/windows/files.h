@@ -49,6 +49,10 @@ typedef struct InputCopy {
     uint32_t size;
     unsigned char data[CW_FILE_LIMIT];
 } InputCopy;
+/* For launchers that have already checked every virtual name.
+ * Only the trusted launch source is opened, independent of its alias. */
+const char *cw_capture_snapshot(const char *,InputCopy *);
+int cw_wide_component(const uint16_t *,unsigned);
 int cw_input_name(const CwInputFile *,char *);
 const char *cw_capture_inputs(const CwInputFile *,uint32_t,InputCopy **);
 /* Read-only snapshots have no host paths or descriptors after admission. */

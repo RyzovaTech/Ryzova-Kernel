@@ -733,7 +733,7 @@ static int
 launchscale(Scale *s,int argc,char **argv)
 {
     int i,inspect=0,rc;
-    char *path=NULL;
+    char *path=NULL,*workdir=NULL;
     CliGrant inputs[CliMaxFiles];
     unsigned files=0;
     uint64_t length;
@@ -751,6 +751,8 @@ launchscale(Scale *s,int argc,char **argv)
             inputs[files].input.name=argv[++i];
             inputs[files++].input.source=argv[++i];
         }
+        else if(s->cli && !strcmp(argv[i],"-workdir") && !workdir && i+1<argc)
+            workdir=argv[++i];
         else if(!strcmp(argv[i],"-stdin") && s->cli && !s->cli->input)s->cli->input=1;
         else if(!strcmp(argv[i],"-stdio"))s->stdio=1;
         else if(!strcmp(argv[i],"-inspect"))inspect=1;
@@ -768,7 +770,7 @@ launchscale(Scale *s,int argc,char **argv)
     if(s->cli){
         char *name,*tail,*args[128];
         int k;
-        if(i+2>argc || inspect || s->pipes || s->display || cw_present)return CW_API;
+        if((workdir && !files) || i+2>argc || inspect || s->pipes || s->display || cw_present)return CW_API;
         name=argv[i+1];
         for(tail=name;*tail;tail++)if(*tail=='/' || *tail=='\\')name=tail+1;
         s->cli->module[0]='C';s->cli->module[1]=':';s->cli->module[2]='\\';
@@ -789,7 +791,7 @@ launchscale(Scale *s,int argc,char **argv)
     if(rc)return rc;
     rc=admit(s);
     if(rc)return rc;
-    if(files && (rc=cli_attach_files(s,inputs,files))!=CW_OK)return rc;
+    if(files && (rc=cli_attach_files(s,inputs,files,workdir))!=CW_OK)return rc;
     if(path && (s->swap=scratch(path))<0)return CW_API;
     return execute(s);
 }

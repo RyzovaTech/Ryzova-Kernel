@@ -351,7 +351,7 @@ static const CwFileOps input_ops={
     input_open,input_read,input_write,input_size,input_flush,input_close
 };
 
-static const char *capture_input(const char *path,InputCopy *file) {
+const char *cw_capture_snapshot(const char *path,InputCopy *file) {
     int fd;
     long got;
     uint32_t expected=0;
@@ -359,6 +359,9 @@ static const char *capture_input(const char *path,InputCopy *file) {
     const char *error=NULL;
 #ifdef CW_PLAN9
     Dir *d;
+#endif
+    file->size=0;
+#ifdef CW_PLAN9
     fd=open((char *)path,OREAD);
     if(fd<0)return "input file open failed";
     d=dirfstat(fd);
@@ -418,9 +421,8 @@ const char *cw_capture_inputs(const CwInputFile *inputs,uint32_t count,InputCopy
         }
         for(j=0;j<i;j++)if(name_conflict(copy->path,files[j].path))break;
         if(j<i){error="ambiguous input file name";break;}
-        copy->size=0;
     }
-    for(i=0;i<count && !error;i++)error=capture_input(inputs[i].source,&files[i]);
+    for(i=0;i<count && !error;i++)error=cw_capture_snapshot(inputs[i].source,&files[i]);
     if(error)free(files);
     else *out=files;
     return error;
@@ -486,6 +488,31 @@ static int reserved(const char *s,unsigned int n) {
     if(!strcmp(stem,"con") || !strcmp(stem,"prn") || !strcmp(stem,"aux") || !strcmp(stem,"nul") || !strcmp(stem,"conin$") || !strcmp(stem,"conout$") || !strcmp(stem,"clock$"))return 1;
     return i==4 && (!memcmp(stem,"com",3) || !memcmp(stem,"lpt",3)) && stem[3]>='1' && stem[3]<='9';
 }
+/* Only device-name detection sees a folded stem. Never replace or
+ * truncate units in the UTF-16 spelling used for lookup and enumeration. */
+int cw_wide_component(const uint16_t *s,unsigned n) {
+    char stem[64];
+    unsigned i,k=0;
+    if(!n || n>63 || s[n-1]==' ' || s[n-1]=='.')return 0;
+    for(i=0;i<n;i++){
+        unsigned c=s[i];
+        if(c<32 || (c>=127 && c<=159) || c=='/' || c=='\\' || c==':' ||
+           c=='<' || c=='>' || c=='"' || c=='|' || c=='?' || c=='*' || c=='~')return 0;
+        if(c>=0xd800 && c<=0xdfff){
+            if(c>=0xdc00 || i+1>=n || s[i+1]<0xdc00 || s[i+1]>0xdfff)return 0;
+            i++;
+        }
+    }
+    while(k<n && s[k]!='.'){
+        unsigned c=s[k];
+        if(c>='A' && c<='Z')c+=32;
+        if(c==0xb9 || c==0xb2 || c==0xb3)c='1'; /* COM/LPT superscript digits */
+        stem[k++]=(char)(c<128?c:'_');
+    }
+    while(k && stem[k-1]==' ')k--;
+    return !reserved(stem,k);
+}
+
 int cw_file_path(const uint16_t *input,char *out,uint32_t *drive) {
     unsigned int i=0,n=0,component=0,parts=0;char current[64];
     *drive='C';

@@ -33,7 +33,7 @@ struct CliView {
 typedef struct CliNode CliNode;
 typedef struct CliOpen CliOpen;
 struct CliNode {
-    char path[CW_PATH_LIMIT+1];
+    uint16_t path[CW_PATH_LIMIT+1];
     unsigned parent,leaf;
     CliSource *file;
 };
@@ -59,6 +59,7 @@ struct CliInputs {
     CliOpen handles[CW_FILE_HANDLES];
     CliCursor cursors[CW_FILE_HANDLES];
     unsigned count,used,serial,reads,bytes,listed;
+    unsigned workspace,cwd;
 };
 
 static void
@@ -72,20 +73,14 @@ cli_release_files(CliInputs *fs)
     free(fs);
 }
 
-static unsigned
-cli_lookup(CliInputs *fs,const char *name)
-{
-    unsigned i;
-    for(i=0;i<fs->used;i++)if(!strcmp(fs->nodes[i].path,name))return i;
-    return CliNodes;
-}
+static int cli_file_error(Scale *,uint64_t *,uint64_t,unsigned);
+#include "scale_paths.h"
 
 static int cli_pin(CliSource *,const char *);
 
 static int
-cli_attach_files(Scale *s,CliGrant *inputs,unsigned count)
+cli_attach_files(Scale *s,CliGrant *inputs,unsigned count,const char *workdir)
 {
-    CwInputFile small[CW_INPUT_FILES];
     unsigned copies=0;
     uint64_t total=0;
     unsigned i,required=(1U<<CW_CREATE_FILE)|(1U<<CW_READ_FILE)|
@@ -97,19 +92,17 @@ cli_attach_files(Scale *s,CliGrant *inputs,unsigned count)
     s->cli->files=fs;
     for(i=0;i<count;i++)fs->sources[i].fd=-1;
     fs->count=count;
+    fs->workspace=workdir!=NULL;
     fs->next_base=CliViewBase;
     fs->used=1; /* C:\ */
     for(i=0;i<count;i++){
         unsigned j,parent=0,leaf=0;
-        char path[CW_PATH_LIMIT+1];
-        if(!cw_input_name(&inputs[i].input,path))return CW_API;
-        if(!inputs[i].mapped){
-            if(copies==CW_INPUT_FILES)return CW_API;
-            small[copies++]=inputs[i].input;
-        }
+        uint16_t path[CW_PATH_LIMIT+1];
+        if(cli_alias(fs,&inputs[i].input,path))return CW_API;
+        if(!inputs[i].mapped && ++copies>CW_INPUT_FILES)return CW_API;
         for(j=0;;j++){
             unsigned id;
-            char end=path[j];
+            uint16_t end=path[j];
             if(end && end!='/')continue;
             path[j]=0;
             id=cli_lookup(fs,path);
@@ -118,18 +111,32 @@ cli_attach_files(Scale *s,CliGrant *inputs,unsigned count)
                 if(fs->used==CliNodes)return CW_BOUNDS;
                 id=fs->used++;
                 node=&fs->nodes[id];
-                strcpy(node->path,path);
+                memcpy(node->path,path,(j+1)*sizeof *path);
                 node->parent=parent;
                 node->leaf=leaf;
             }else if(!end || fs->nodes[id].file)return CW_API;
             if(!end){fs->nodes[id].file=&fs->sources[i];break;}
+            /* Reuse the first granted spelling of each shared directory. */
+            if(fs->workspace)memcpy(path,fs->nodes[id].path,j*sizeof *path);
             path[j]=end;
             leaf=j+1;
             parent=id;
         }
     }
     /* Validate the complete mixed namespace before opening any source. */
-    if(copies && cw_capture_inputs(small,copies,&fs->copies))return CW_API;
+    if(workdir){
+        uint16_t name[CW_PATH_LIMIT+1],path[CW_PATH_LIMIT+1];
+        if(!cw_launch_text(workdir,name,CW_PATH_LIMIT+1))return CW_API;
+        if(name[0]!='.' || name[1]){
+            if(cli_resolve(fs,name,path,NULL,1))return CW_API;
+            fs->cwd=cli_lookup(fs,path);
+            if(fs->cwd==CliNodes || fs->nodes[fs->cwd].file)return CW_API;
+        }
+    }
+    if(copies){
+        fs->copies=calloc(copies,sizeof *fs->copies);
+        if(!fs->copies)return CW_MEMORY;
+    }
     copies=0;
     for(i=0;i<count;i++){
         CliSource *file=&fs->sources[i];
@@ -139,46 +146,11 @@ cli_attach_files(Scale *s,CliGrant *inputs,unsigned count)
             if(total>UINT64_C(34359738368))return CW_BOUNDS;
             fs->paged++;
         }else{
+            if(cw_capture_snapshot(inputs[i].input.source,&fs->copies[copies]))return CW_API;
             file->size=fs->copies[copies].size;
             file->copy=fs->copies[copies++].data;
         }
     }
-    return CW_OK;
-}
-
-/* Accept the extended local drive prefix used by Rust. Never reinterpret
- * device, UNC, drive-relative, parent or non-ASCII names as local aliases. */
-static int
-cli_path(Scale *s,uint64_t at,char *path,unsigned *glob)
-{
-    uint16_t wide[260],*p=wide;
-    unsigned char bytes[2];
-    unsigned i;
-    uint32_t drive;
-    int absolute=0;
-    for(i=0;i<260;i++){
-        if(!transfer(s,at+2*i,bytes,2,CW_R))return CW_MEMORY;
-        wide[i]=rd_u16(bytes);
-        if(!wide[i])break;
-        if(wide[i]>=127)return CW_API;
-        if(wide[i]=='/')wide[i]='\\';
-    }
-    if(!i || i==260)return CW_API;
-    if(i>=4 && p[0]=='\\' && p[1]=='\\' && p[2]=='?' && p[3]=='\\'){p+=4;i-=4;}
-    if(i>=3 && (p[0]=='C'||p[0]=='c') && p[1]==':' && p[2]=='\\'){
-        absolute=1;p+=3;i-=3;
-    }else if(p!=wide)return CW_API;
-    if(i && p[0]=='\\')return CW_API;
-    if(i>=2 && p[0]=='.' && p[1]=='\\'){p+=2;i-=2;absolute=1;}
-    if(i && p[0]=='\\')return CW_API;
-    if(glob && i && p[i-1]=='*' && (i==1 || p[i-2]=='\\')){
-        *glob=1;
-        p[--i]=0;
-        if(i)p[--i]=0;
-        absolute=1;
-    }
-    if((!i && absolute) || (i==1 && *p=='.')){*path=0;return CW_OK;}
-    if(i>CW_PATH_LIMIT || (i>1 && p[1]==':') || cw_file_path(p,path,&drive))return CW_API;
     return CW_OK;
 }
 
@@ -263,7 +235,7 @@ cli_find(Scale *s,CliOpen *h,uint64_t at,uint64_t *result,int first)
     CliInputs *fs=s->cli->files;
     unsigned char data[592];
     CliNode *node;
-    char *name;
+    uint16_t *name;
     unsigned i=h->next,j;
     if(i){
         for(;i<fs->used;i++)if(fs->nodes[i].parent==h->node)break;
@@ -343,6 +315,8 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     unsigned n;
     uint64_t out,size;
     memset(b,0,sizeof b);
+    if(fs->workspace && (!strcmp(f,"GetCurrentDirectoryW") || !strcmp(f,"SetCurrentDirectoryW")))
+        return cli_directory(s,a,result,f[0]=='S');
     if(!strcmp(f,"FormatMessageW")){
         uint64_t x[3];
         const char *msg=NULL;
@@ -369,7 +343,7 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
        !strcmp(f,"GetFileAttributesExW") || !strcmp(f,"FindFirstFileExW") ||
        !strcmp(f,"FindFirstFileW") || !strcmp(f,"GetFullPathNameW")){
         unsigned id,glob=0;
-        char path[CW_PATH_LIMIT+1];
+        uint16_t path[CW_PATH_LIMIT+1];
         int rc=cli_path(s,a[0],path,(f[0]=='F' || !strcmp(f,"GetFullPathNameW"))?&glob:NULL);
         uint64_t error=f[0]!='G'?UINT64_MAX:!strcmp(f,"GetFileAttributesW")?UINT32_MAX:0;
         if(rc==CW_MEMORY)return rc;
@@ -390,7 +364,8 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
             *result=j+1;
             if((unsigned)a[1]>j){
                 if(!transfer(s,a[2],buf,2*(j+1),CW_W))return CW_MEMORY;
-                putle(b,j==3?0:a[2]+2*leaf,8);
+                id=fs->workspace && !glob?cli_lookup(fs,path):CliNodes;
+                putle(b,j==3 || (id!=CliNodes && !fs->nodes[id].file)?0:a[2]+2*leaf,8);
                 if(a[3] && !transfer(s,a[3],b,8,CW_W))return CW_MEMORY;
                 *result=j;
             }
