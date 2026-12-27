@@ -82,6 +82,14 @@ int main(int argc,char **argv)
             if(resources.store_path || first+1>=argc || argv[first+1][0]!='/')return 64;
             resources.store_path=argv[first+1];first+=2;
         }
+        else if(!strcmp(argv[first],"--wal-index")){
+            if(first+1>=argc || resources.resources.wal_index)return 64;
+            resources.resources.wal_index=argv[first+1];first+=2;
+        }
+        else if(!strcmp(argv[first],"--store-mib")){
+            if(first+1>=argc || !resource_cli_mib(&resources,argv[first+1]))return 64;
+            first+=2;
+        }
         else if(!strcmp(argv[first],"--job-locks")){
             if(config.job_locks)return 64;
             config.job_locks=1;first++;
@@ -108,6 +116,8 @@ int main(int argc,char **argv)
     }
     /* Reject contradictory grants before opening inputs or allocating the
      * ELF and arena. Usage errors must also be clean under leak checking. */
+    if(resources.resources.wal_index && !resources.resources.store_mib)return 64;
+    if(resources.resources.store_mib && (!resources.store_path || config.large!=RYZ_COW_PROFILE))return 64;
     if(resources.store_path && !config.job_locks)return 64;
     if(!resources.resources.count && (config.job_locks || resources.resources.view_count || resources.control))return 64;
     if(resources.resources.count && !config.root_tree)return 64;

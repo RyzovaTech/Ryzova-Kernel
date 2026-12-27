@@ -8,20 +8,99 @@ static int resource_find(RyzLinuxWorld *w,const char *path)
 }
 static const char *resource_relative(RyzLinuxWorld *w,unsigned int i,const char *path)
 {const char *p=path+strlen(w->resources->mounts[i].path);return *p=='/'?p+1:p;}
-static int resource_rights(RyzLinuxProcess *p,unsigned int i,unsigned int rights)
-{
-    RyzLinuxWorld *w=p->world;const RyzFsMount *m=&w->resources->mounts[i];unsigned int bit=1U<<i;
-    if((w->resource_revoked&bit) || ((rights&1) && !(p->fs_read_mask&bit)) || ((rights&2) && !(p->fs_write_mask&bit)) || (rights & ~m->rights))return -13;
-    if(m->allowed && !m->allowed(m->context,rights)){w->resource_revoked|=bit;return -13;}
-    return 0;
-}
+#include "resource_rights.h"
 /* Only the explicitly locked store gets larger writes in large jobs.
- * Per-call transfers, total traffic and revocation are unchanged. */
+ * The optional MiB grant is validated at job setup. */
 static unsigned int resource_limit(RyzLinuxWorld *w,unsigned int i)
 {
-    if(w->large_jobs && w->resources->store==i+1)return RYZ_FS_STORE_MAX;
+    if(w->large_jobs && w->resources->store==i+1){
+        unsigned int mib=w->resources->store_mib;
+        return (mib?mib:1)*RYZ_FS_STORE_MAX;
+    }
     return w->large_jobs && w->resources->mounts[i].rights==RYZ_FS_READ?
         RYZ_FS_LARGE_READ:RYZ_LINUX_FILE_MAX;
+}
+/* A single explicitly named, volatile WAL index per locked job. Reserve a
+ * vnode for the regular shared-page machinery but never link or export it.
+ * All access goes through the mount checks and record-lock implementation. */
+static int resource_index(RyzLinuxWorld *w,unsigned int i,const char *name)
+{
+    return w->index_node && i+1==w->resources->store &&
+           !strcmp(name,w->resources->wal_index);
+}
+static int resource_index_install(RyzLinuxWorld *w)
+{
+    const RyzFsResources *r=w->resources;
+    const RyzFsMount *m;
+    const char *name=r->wal_index;
+    RyzFsCall c;
+    int slot;
+    size_t n;
+    if(!name)return 1;
+    if(!r->store || !r->store_mib)return 0;
+    m=&r->mounts[r->store-1];
+    if(!(m->rights&RYZ_FS_WRITE) || (m->allowed && !m->allowed(m->context,3)))return 0;
+    n=strlen(name);
+    if(n<=4 || n+strlen(m->path)+1>=RYZ_NS_PATH_MAX || strchr(name,'/') ||
+       strcmp(name+n-4,"-shm"))return 0;
+    /* Refuse to shadow an external file, including an inaccessible one. */
+    memset(&c,0,sizeof c);
+    c.operation=RYZ_FS_STAT;c.path=name;c.handle=-1;c.file_limit=RYZ_LINUX_FILE_MAX;
+    if(m->call(m->context,&c)!=-2)return 0;
+    slot=vfs_slot(w);
+    if(slot<0)return 0;
+    w->index_node=(unsigned int)slot;
+    return 1;
+}
+static void index_stat(RyzVnode *node,RyzFsStat *s)
+{
+    s->device=UINT64_MAX;s->inode=node->inode;
+    s->mode=0100000|node->permissions;s->size=node->size;s->mtime=node->mtime;
+}
+static int64_t index_call(RyzLinuxWorld *w,RyzFsCall *c)
+{
+    RyzVnode *node=&w->nodes[w->index_node];
+    unsigned int i;
+    size_t n;
+    if(c->operation==RYZ_FS_OPEN){
+        if(c->flags&0200000)return -20;
+        if(!node->used){
+            if(!(c->flags&0100))return -2;
+            if(w->mapped_nodes[w->index_node])return -16;
+            for(i=0;i<RYZ_WORLD_DESCRIPTIONS;i++)if(w->resource_open[i].index_file)return -16;
+            memset(node,0,sizeof(*node));
+            node->used=1;node->permissions=c->mode;node->inode=w->next_inode++;
+        }
+        if(c->flags&01000){memset(node->bytes,0,sizeof node->bytes);node->size=0;}
+        index_stat(node,&c->stat);
+        return 0; /* Internal handle, never passed to a host callback. */
+    }
+    if(!node->used && c->handle<0)return -2;
+    switch(c->operation){
+    case RYZ_FS_STAT:index_stat(node,&c->stat);return 0;
+    case RYZ_FS_UNLINK:node->used=0;return 0;
+    case RYZ_FS_TRUNCATE:
+        if(c->offset>sizeof node->bytes)return -27;
+        n=(size_t)c->offset;
+        if(n<node->size)memset(node->bytes+n,0,sizeof node->bytes-n);
+        if(n>node->size)memset(node->bytes+node->size,0,n-node->size);
+        node->size=n;return 0;
+    case RYZ_FS_READ_OP:
+        if(c->offset>=node->size)return 0;
+        n=node->size-(size_t)c->offset;
+        if(n>c->size)n=c->size;
+        memcpy(c->bytes,node->bytes+(size_t)c->offset,n);
+        return n;
+    case RYZ_FS_WRITE_OP:
+        if(c->offset>sizeof node->bytes || c->size>sizeof node->bytes-c->offset)return -27;
+        if(!c->size)return 0;
+        n=(size_t)c->offset;
+        if(n>node->size)memset(node->bytes+node->size,0,n-node->size);
+        memcpy(node->bytes+n,c->bytes,c->size);
+        if(n+c->size>node->size)node->size=n+c->size;
+        return c->size;
+    default:return -95;
+    }
 }
 static int64_t resource_call(RyzLinuxProcess *p,unsigned int i,unsigned int rights,RyzFsCall *c)
 {
@@ -30,7 +109,20 @@ static int64_t resource_call(RyzLinuxProcess *p,unsigned int i,unsigned int righ
     if(w->resource_calls>=RYZ_FS_CALLS)return -28;
     c->file_limit=resource_limit(w,i);
     c->entry_limit=w->large_jobs>=RYZ_APP_PROFILE && m->rights==RYZ_FS_READ?RYZ_FS_APP_ENTRIES:RYZ_VFS_NODES;
-    w->resource_calls++;return m->call(m->context,c);
+    w->resource_calls++;
+    if(w->index_node && i+1==w->resources->store){
+        if(c->operation==RYZ_FS_RENAME && resource_index(w,i,c->other))return -18;
+        if(resource_index(w,i,c->path))return index_call(w,c);
+        if(c->operation==RYZ_FS_LIST && !c->path[0] && w->nodes[w->index_node].used){
+            if(!c->offset){
+                memcpy(c->name,w->resources->wal_index,strlen(w->resources->wal_index)+1);
+                index_stat(&w->nodes[w->index_node],&c->stat);
+                return 1;
+            }
+            c->offset--;
+        }
+    }
+    return m->call(m->context,c);
 }
 static void resource_cleanup(RyzLinuxWorld *w)
 {
@@ -39,7 +131,8 @@ static void resource_cleanup(RyzLinuxWorld *w)
     for(i=0;i<RYZ_WORLD_DESCRIPTIONS;i++)if(w->resource_open[i].used && !w->descriptions[i].refs){
         RyzFsOpen *o=&w->resource_open[i];const RyzFsMount *m=&w->resources->mounts[o->mount];
         memset(&call,0,sizeof call);call.operation=RYZ_FS_CLOSE;call.handle=o->handle;
-        m->call(m->context,&call);memset(o,0,sizeof(*o));
+        if(!o->index_file)m->call(m->context,&call);
+        memset(o,0,sizeof(*o));
     }
 }
 void ryz_resource_exec_view(RyzLinuxProcess *p,const char *path)
@@ -65,6 +158,8 @@ int ryz_resources_install(RyzLinuxWorld *w)
     const RyzFsResources *r=w->resources;size_t i,j,n;unsigned int mask,node;char path[RYZ_NS_PATH_MAX],*part,*end;int next;
     if(!r)return 1;
     if(r->store && (!w->job_locks || r->store>r->count))return 0;
+    if(r->store_mib && (!r->store || w->large_jobs!=RYZ_COW_PROFILE ||
+       r->store_mib<2 || r->store_mib>RYZ_STORE_MIB_MAX))return 0;
     if(!w->root_tree || !r->count || r->count>RYZ_FS_MOUNTS || !r->mounts || r->view_count>16U || (r->view_count && !r->views))return 0;
     mask=(1U<<r->count)-1;
     for(i=0;i<r->count;i++)if(!resource_valid_path(r->mounts[i].path) || !r->mounts[i].call || !(r->mounts[i].rights&1) || (r->mounts[i].rights&~3U))return 0;
@@ -97,7 +192,7 @@ int ryz_resources_install(RyzLinuxWorld *w)
         }
         w->resource_anchors[i]=node;
     }
-    return 1;
+    return resource_index_install(w);
 }
 static int resource_directory(RyzLinuxProcess *p,const char *path,int *handled)
 {
@@ -131,7 +226,9 @@ static int64_t resource_stat(RyzLinuxProcess *p,unsigned int i,RyzFsCall *c,uint
     unsigned char *out;int64_t result=resource_call(p,i,1,c);if(result<0)return result;
     if(c->stat.size>c->file_limit)return -27;
     if(!buffer(p,address,144,1,&out))return -14;
-    memset(out,0,144);encode(out,((uint64_t)p->ns.namespace_id<<8)|16U|i,8);encode(out+8,c->stat.inode,8);encode(out+16,1,8);
+    memset(out,0,144);
+    encode(out,((uint64_t)p->ns.namespace_id<<8)|(resource_index(p->world,i,c->path)?32U:16U)|i,8);
+    encode(out+8,c->stat.inode,8);encode(out+16,1,8);
     encode(out+24,c->stat.mode,4);encode(out+28,p->ns.uid,4);encode(out+32,p->ns.gid,4);encode(out+48,c->stat.size,8);encode(out+56,4096,8);encode(out+64,(c->stat.size+511)/512,8);
     encode(out+72,c->stat.mtime,8);encode(out+88,c->stat.mtime,8);encode(out+104,c->stat.mtime,8);return 0;
 }
@@ -139,6 +236,14 @@ static int64_t resource_io_at(RyzLinuxProcess *p,uint64_t fd,uint64_t address,ui
 {
     RyzLinuxFD *f=&p->fds[fd];RyzFsOpen *o=&p->world->resource_open[f->description-1];RyzFsCall c;int64_t n;unsigned char *data;
     unsigned int limit=resource_limit(p->world,o->mount);
+    uint64_t *used=&p->world->resource_bytes,budget=RYZ_FS_TRAFFIC;
+    const RyzFsResources *resources=p->world->resources;
+    /* Count both directions across all descriptors and children. Keep
+     * the original pool separate for application code and other mounts. */
+    if(resources->store_mib && resources->store==o->mount+1){
+        used=&p->world->store_bytes;
+        budget=8U*limit;
+    }
     if((write && f->mode==0) || (!write && f->mode==1))return -9;
     if(o->directory)return -21;
     if(count>RYZ_LINUX_IO_MAX){
@@ -150,10 +255,10 @@ static int64_t resource_io_at(RyzLinuxProcess *p,uint64_t fd,uint64_t address,ui
     if(write && f->append){c.operation=RYZ_FS_STAT;n=resource_call(p,o->mount,2,&c);if(n<0)return n;offset=c.stat.size;}
     if(write && (offset>limit || count>limit-offset))return -27;
     if(!write && offset>(UINT64_MAX>>1))return -22;
-    if(count>RYZ_FS_TRAFFIC-p->world->resource_bytes)return -28;
+    if(*used>budget || count>budget-*used)return -28;
     c.operation=write?RYZ_FS_WRITE_OP:RYZ_FS_READ_OP;c.bytes=data;c.size=(size_t)count;c.offset=offset;
     n=resource_call(p,o->mount,write?2:1,&c);if(n<0)return n;if((uint64_t)n>count)return -5;
-    p->world->resource_bytes+=(uint64_t)n;if(!positioned)set_offset(p,fd,(size_t)(offset+(uint64_t)n));return n;
+    *used+=(uint64_t)n;if(!positioned)set_offset(p,fd,(size_t)(offset+(uint64_t)n));return n;
 }
 static int64_t resource_io(RyzLinuxProcess *p,uint64_t fd,uint64_t address,uint64_t count,int write)
 {return resource_io_at(p,fd,address,count,write,p->fds[fd].offset,0);}
@@ -285,6 +390,7 @@ static int64_t resource_dispatch(RyzLinuxProcess *p,const RyzLinuxRegs *r,int *h
         result=resource_call(p,(unsigned int)i,rights,&c);if(result<0){w->descriptions[id-1].used=0;return result;}
         if(creating)w->resource_creates++;
         o=&w->resource_open[id-1];o->inode=c.stat.inode;o->device=c.stat.device;
+        o->index_file=resource_index(w,(unsigned int)i,c.path);
         o->used=1;o->mount=(unsigned int)i;o->handle=result;o->directory=(c.stat.mode&0170000)==0040000;memcpy(o->path,path,strlen(path)+1);
         f=&p->fds[k];memset(f,0,sizeof(*f));f->open=1;f->node=RYZ_NS_RESOURCE;f->description=id;f->mode=(int)(flags&3);f->append=(flags&02000)!=0;f->cloexec=(flags&02000000)!=0;return k;
     }

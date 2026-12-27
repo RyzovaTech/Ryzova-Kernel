@@ -5,6 +5,7 @@
 #endif
 #include "app_pages.h"
 #include "memory_files.h"
+#include "resource_rights.h"
 
 int ryz_memory_access(RyzLinuxMemory *m, uint64_t address, uint64_t size, unsigned int flags)
 {
@@ -18,7 +19,7 @@ int ryz_memory_access(RyzLinuxMemory *m, uint64_t address, uint64_t size, unsign
     end = (address - m->base + size - 1) / RYZ_PAGE;
     /* The common scalar access needs just one live permission check.
        Mapped files still require refresh, write tracking and bus faults. */
-    if(start == end && !m->file_count){
+    if(start == end && !m->file_dirty && !(VM_PAGES(m)[start]&RYZ_SHARED_FILE)){
         if((VM_PAGES(m)[start] & (RYZ_MAP | access)) != (RYZ_MAP | access))return 0;
         if(!m->vm)return 1;
         if(!(m->vm->state[start]&RYZ_READY))return app_fault(m,(size_t)start);
@@ -117,6 +118,20 @@ static int64_t dynamic_memory(RyzLinuxMemory *m,const RyzLinuxRegs *r)
             if(offset & (RYZ_PAGE-1) || offset>UINT64_MAX-size)return -22;
             if(p->fds[r->r8].mode==1)return -13;
             if(p->fds[r->r8].node==RYZ_NS_EXEC){if(shared)return -13;file=&p->world->execs[p->fds[r->r8].vnode];}
+            else if(p->fds[r->r8].node==RYZ_NS_RESOURCE){
+                RyzLinuxFD *fd=&p->fds[r->r8];
+                RyzFsOpen *o;
+                int error;
+                if(!fd->description || !p->world->index_node)return -19;
+                o=&p->world->resource_open[fd->description-1];
+                if(!o->index_file)return -19;
+                error=resource_rights(p,o->mount,fd->mode==2?3:1);
+                if(error)return error;
+                if(!shared || (prot&4))return -1;
+                if((prot&2) && p->fds[r->r8].mode!=2)return -13;
+                if(offset>=RYZ_LINUX_FILE_MAX || size>RYZ_LINUX_FILE_MAX-offset)return -22;
+                vnode=p->world->index_node;node=&p->world->nodes[vnode];
+            }
             else if(p->fds[r->r8].node==RYZ_NS_VFS){
                 vnode=RYZ_VFS_INDEX(p->world,p->fds[r->r8].vnode);node=&p->world->nodes[vnode];
                 if(node->directory)return -19;

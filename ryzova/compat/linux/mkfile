@@ -3,7 +3,7 @@
 
 TARG=compact-linux
 OFILES=elf64.$O namespace.$O syscall.$O subset_vm.$O memory.$O process.$O cpu.$O jobs.$O native_runner.$O
-HFILES=x11.h /sys/include/ryzw11.h pager.h paged_runner.h segment_io.h jobs_futex.h jobs_process.h resource_fs.h resource_cli.h resource_plan9.h syscall_resources.h filesystem_tree.h memory_files.h network_cli.h network_plan9.h filesystem_state.h portable.h elf64.h namespace.h syscall.h subset_vm.h process.h jobs.h syscall_vfs.h syscall_net.h jobs_signals.h jobs_timers.h jobs_threads.h
+HFILES=x11.h /sys/include/ryzw11.h pager.h paged_runner.h segment_io.h jobs_futex.h jobs_process.h resource_fs.h resource_rights.h resource_cli.h resource_plan9.h syscall_resources.h filesystem_tree.h memory_files.h network_cli.h network_plan9.h filesystem_state.h portable.h elf64.h namespace.h syscall.h subset_vm.h process.h jobs.h syscall_vfs.h syscall_net.h jobs_signals.h jobs_timers.h jobs_threads.h
 HFILES=$HFILES paged_abi.h demand_memory.h demand_files.h demand_threads.h demand_tasks.h demand_robust.h demand_pressure.h
 HFILES=$HFILES /sys/include/ryzmem.h /sys/include/ryzpager.h /sys/include/ryzexec.h
 BIN=/$objtype/bin

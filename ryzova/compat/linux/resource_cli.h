@@ -9,6 +9,13 @@ typedef struct ResourceCLI {
     int marker;
 #endif
 } ResourceCLI;
+static int resource_cli_mib(ResourceCLI *c,const char *value)
+{
+    if(c->resources.store_mib || value[0]<'2' || value[0]>'9' || value[1] ||
+       (unsigned int)(value[0]-'0')>RYZ_STORE_MIB_MAX)return 0;
+    c->resources.store_mib=(unsigned int)(value[0]-'0');
+    return 1;
+}
 /* The lock is a launcher resource, never a guest descriptor. Only one
  * mount may be writable. Readers using this option serialize too. */
 #ifndef RYZ_PLAN9

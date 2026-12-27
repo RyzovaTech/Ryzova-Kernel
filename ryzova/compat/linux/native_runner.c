@@ -57,7 +57,7 @@ main(int argc, char **argv)
     const char *env[RYZ_PROCESS_ARGS];
     char *grant_text[RYZ_PROCESS_ARGS],*eq;
     RyzLinuxExec grants[RYZ_PROCESS_ARGS];
-    int drive=0, imagefd,profile;
+    int drive=0, imagefd,profile,hjfs=0,syncfd=-1;
     Dir *info;
     RyzElf64Source backing;
     size_t gi;
@@ -94,6 +94,18 @@ main(int argc, char **argv)
             if(resources->store_path || argi+1>=argc || argv[argi+1][0]!='/')sysfatal("invalid store lock");
             resources->store_path=argv[argi+1];argi+=2;
         }
+        else if(!strcmp(argv[argi],"--wal-index")){
+            if(argi+1>=argc || resources->resources.wal_index)sysfatal("invalid wal index");
+            resources->resources.wal_index=argv[argi+1];argi+=2;
+        }
+        else if(!strcmp(argv[argi],"--store-mib")){
+            if(argi+1>=argc || !resource_cli_mib(resources,argv[argi+1]))sysfatal("invalid store MiB");
+            argi+=2;
+        }
+        else if(!strcmp(argv[argi],"--hjfs-sync")){
+            if(hjfs)sysfatal("duplicate hjfs sync option");
+            hjfs=1;argi++;
+        }
         else if(!strcmp(argv[argi],"--job-locks")){
             if(config.job_locks)sysfatal("invalid job locks option");
             config.job_locks=1;argi++;
@@ -124,13 +136,17 @@ main(int argc, char **argv)
         else break;
     }
     if(config.arena_bytes_max>(config.large>=RYZ_VM_PROFILE?RYZ_PROFILE_SPAN(config.large):150994944U))sysfatal("invalid aggregate arena budget");
+    if(resources->resources.wal_index && !resources->resources.store_mib)sysfatal("wal index requires --store-mib");
+    if(resources->resources.store_mib && (!resources->store_path || config.large!=RYZ_COW_PROFILE))
+        sysfatal("store MiB requires --store-lock and --vm-cow");
+    if(hjfs && !resources->store_path)sysfatal("hjfs sync requires --store-lock");
     if(config.large>=RYZ_VM_PROFILE)config.release=discard_pages;
     if(argi>=argc || (config.terminal && (!config.large || network.count || ryz_linux_present)) ||
        (network.wall_milliseconds && !network.count) ||
        ((config.exec_count || config.max_steps || config.arena_bytes_max || stateinpath ||
          stateoutpath || network.count || network.wall_milliseconds) && !jobsmode) ||
        (!processmode && (argc-argi!=1 || args.envc!=0))){
-        fprint(2, "usage: compact-linux [--drive] [-b steps | (--large | --app | --vm | --vm-fork | --vm-cow) steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control] [--job-locks [--store-lock guest-mount]]] [-p | -j [-x guest-path[=host-ELF]] [-B arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
+        fprint(2, "usage: compact-linux [--drive] [-b steps | (--large | --app | --vm | --vm-fork | --vm-cow) steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control] [--job-locks [--store-lock guest-mount [--store-mib 2..8 [--wal-index name-shm]] [--hjfs-sync]]]] [-p | -j [-x guest-path[=host-ELF]] [-B arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
         exits("usage");
     }
     if(rfork(RFNAMEG|RFENVG) < 0)
@@ -186,6 +202,13 @@ main(int argc, char **argv)
     if(resources->resources.count && !config.root_tree)sysfatal("mounts require -r");
     if(resources->resources.count){if(!resource_cli_prepare(resources)){resource_cli_close(resources);sysfatal(resources->store_path ? "store lock unavailable or invalid grant" : "invalid filesystem resource grant");}config.resources=&resources->resources;}
     else if(resources->resources.view_count || resources->control)sysfatal("filesystem options require a mount");
+    if(hjfs){
+        /* Only the trusted launcher can select this local service. */
+        if(!(resources->mounts[resources->resources.store-1].rights&RYZ_FS_WRITE))
+            sysfatal("hjfs sync requires a writable store");
+        syncfd=open("/srv/hjfs.cmd",OWRITE);
+        if(syncfd<0)sysfatal("open hjfs sync service: %r");
+    }
     if(filemode){
         input = malloc(RYZ_LINUX_FILE_MAX + 1);
         fileout = malloc(RYZ_LINUX_FILE_MAX);
@@ -252,7 +275,21 @@ main(int argc, char **argv)
             (uvlong)result.vm_read_copies,(uvlong)result.vm_handoffs);
     if(processmode && status != RYZ_VM_OK)
         fprint(2,"COMPACT_PROCESS_FAULT rip=%llux\n",result.last_rip);
-    resource_cli_close(resources);free(resources);
+    if(hjfs && status==RYZ_VM_OK && result.exited && !result.exit_status){
+        /* Queue the data flush under the lock. The second request also
+         * covers removal of the ORCLOSE marker. The command pipe has
+         * no completion reply and must never implement guest fsync. */
+        if(write(syncfd,"sync\n",5)!=5)sysfatal("request hjfs data sync");
+        if(close(resources->marker)<0)sysfatal("release store marker");
+        resources->resources.store=0;
+        resource_cli_close(resources);
+        if(write(syncfd,"sync\n",5)!=5 || close(syncfd)<0)sysfatal("request hjfs directory sync");
+        fprint(2,"COMPACT_STORE_SYNC hjfs=requested acknowledged=0\n");
+    }else{
+        if(syncfd>=0)close(syncfd);
+        resource_cli_close(resources);
+    }
+    free(resources);
     if(stateoutpath && filesystem.output_size){
         fd=create(stateoutpath,OWRITE|OEXCL,0600);if(fd<0)sysfatal("create new filesystem snapshot (never overwrite): %r");
         used=0;while(used<filesystem.output_size){

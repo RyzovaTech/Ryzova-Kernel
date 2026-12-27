@@ -10,6 +10,7 @@
 #define RYZ_FS_TRAFFIC (4U*1024U*1024U)
 #define RYZ_FS_LARGE_READ (1024U*1024U)
 #define RYZ_FS_STORE_MAX (1024U*1024U)
+#define RYZ_STORE_MIB_MAX 8U
 #define RYZ_FS_APP_ENTRIES 128U
 #define RYZ_FS_CALLS 65536U
 #define RYZ_FS_RESTRICT UINT64_C(0x46534e53)
@@ -39,9 +40,11 @@ typedef struct RyzFsResources {
     const RyzFsMount *mounts;size_t count;
     const RyzFsView *views;size_t view_count;
     unsigned int store; /* One-based mount index held exclusively by launcher, or zero. */
+    unsigned int store_mib; /* Zero preserves the original shared traffic budget. */
+    const char *wal_index; /* Optional volatile -shm basename in the store. */
 } RyzFsResources;
 typedef struct RyzFsOpen {
-    int used;unsigned int mount,directory;
+    int used;unsigned int mount,directory,index_file;
     uint64_t device,inode;
     int64_t handle;
     char path[RYZ_NS_PATH_MAX];

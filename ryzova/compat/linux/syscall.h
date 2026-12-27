@@ -138,7 +138,8 @@ typedef struct RyzLinuxWorld {
     const RyzFsResources *resources;
     RyzFsOpen resource_open[RYZ_WORLD_DESCRIPTIONS];
     unsigned int resource_anchors[RYZ_FS_MOUNTS],resource_revoked,resource_calls,resource_creates;
-    uint64_t resource_bytes;
+    uint64_t resource_bytes,store_bytes;
+    unsigned int index_node;
     unsigned int large_jobs;
     uint64_t mapped_peak,unmapped_bytes;
     unsigned int root_tree; /* Explicit guest root profile; never host authority. */
