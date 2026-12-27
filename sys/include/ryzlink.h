@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* K9. Bind explicit, fixed-base private PE images. File names from a guest
+/* K9. Bind explicit private PE images. File names from a guest
  * are lookup keys only. All addresses in the binding table are guest VAs. */
 #ifndef RYZ_LINK_H
 #define RYZ_LINK_H
@@ -7,6 +7,7 @@
 enum {
     K9Libraries=4, K9Imports=2048, K9Exports=2048, K9Name=96,
     K9Pages=8, K9Reads=4096,
+    K14Bytes=256*1024, K14Fixups=65536,
     /* Each edge may need ordinary and delay terminators plus a handle. */
     K13Tables=1+2*K9Libraries,
     K9Slots=K9Imports+3*(K9Libraries+1)*K9Libraries
@@ -22,9 +23,15 @@ struct K13Table {
     RyzMemWord file;
     unsigned rva,first,slots;
 };
+typedef struct K14Fix K14Fix;
+struct K14Fix {
+    unsigned site,target; /* both relative to the preferred base */
+};
 struct K9Module {
     int fd;
-    RyzMemWord length,base,end;
+    RyzMemWord length,base,end,load;
+    unsigned reloc,relbytes,nfix;
+    K14Fix *fix;
     unsigned id,edges,delay,delbytes,unwind,unbytes;
     K13Table table[K13Tables];
     unsigned tables;
@@ -36,6 +43,7 @@ struct K9Module {
 struct K9Link {
     K9Module files[K9Libraries+1];
     unsigned count,segments,imports,slots,reads,bytes,fills,delayed,delayfills;
+    unsigned relbytes,fixups,rebased,patches;
     PgSegment loads[RyzMemRegions];
     RyzMemWord targets[K9Slots];
 };
@@ -45,7 +53,8 @@ struct K9Index {
     unsigned used,next;
     unsigned order[K9Exports],seen[K9Exports];
     char names[K9Exports][K9Name];
-    RyzMemWord va[K9Exports],tag[K9Pages];
+    unsigned rva[K9Exports];
+    RyzMemWord tag[K9Pages];
     unsigned char page[K9Pages][PgSize];
 };
 
@@ -108,12 +117,32 @@ k9offset(K9Module *m,RyzMemWord rva,unsigned n,unsigned rights,RyzMemWord *off)
     return 0;
 }
 
+/* Relocation sites are ordered by RVA, independently of raw section order.
+ * The same index protects linker metadata and serves clean page faults. */
+static unsigned
+k14lower(K9Module *m,RyzMemWord rva)
+{
+    unsigned lo=0,hi=m->nfix,mid;
+
+    while(lo<hi){
+        mid=lo+(hi-lo)/2;
+        if(m->fix[mid].site<rva)lo=mid+1;
+        else hi=mid;
+    }
+    return lo;
+}
+
 static int
 k13overlap(K9Module *m,RyzMemWord rva,unsigned n)
 {
     K13Table *t;
     unsigned i;
 
+    if(m->nfix){
+        if(rva<m->reloc+m->relbytes && m->reloc<rva+n)return 1;
+        i=k14lower(m,rva>7?rva-7:0);
+        if(i<m->nfix && m->fix[i].site<rva+n)return 1;
+    }
     for(i=0;i<m->tables;i++){
         t=&m->table[i];
         if(t->slots && rva<(RyzMemWord)t->rva+8*t->slots && t->rva<rva+n)return 1;
@@ -139,6 +168,69 @@ k9meta(K9Index *x,K9Module *m,RyzMemWord rva,unsigned char *p,unsigned n)
         off+=part;
         n-=part;
     }
+    return 1;
+}
+
+/* K14 supports internal guest pointers in backed data, never instructions.
+ * The destination can be in a mapped zero-fill tail, but not in a gap. */
+static int
+k14internal(K9Module *m,RyzMemWord va)
+{
+    PgSegment *s;
+    unsigned i;
+
+    for(i=1;i<m->image.count;i++){
+        s=&m->image.loads[i];
+        if(va>=s->address && va-s->address<s->memory_bytes)return 1;
+    }
+    return 0;
+}
+
+static int
+k14relocs(K9Index *x,K9Module *m,unsigned dir,unsigned bytes)
+{
+    K9Link *g=x->link;
+    unsigned char b[8];
+    unsigned at=0,page=0,size,i,entry,site,before;
+    RyzMemWord off,va;
+    K14Fix *f;
+
+    if(!bytes)return 1;
+    if(dir%4 || bytes%4 || bytes>K14Bytes-g->relbytes ||
+       !k9offset(m,dir,bytes,PgR,&off))return 0;
+    g->relbytes+=bytes;
+    /* Each site takes at least two directory bytes. Charge all modules. */
+    m->fix=malloc((bytes/2)*sizeof *m->fix);
+    if(!m->fix)return 0;
+    while(at<bytes){
+        if(bytes-at<8 || !k9meta(x,m,dir+at,b,8) || dm32(b)<=page)return 0;
+        page=dm32(b);
+        size=dm32(b+4);
+        if(page%PgSize || size<12 || size%4 || size>bytes-at)return 0;
+        before=m->nfix;
+        for(i=8;i<size;i+=2){
+            if(!k9meta(x,m,dir+at+i,b,2))return 0;
+            entry=dm16(b);
+            if(!entry && i+2==size)break; /* one ABSOLUTE padding word */
+            site=page|(entry&4095);
+            if((entry>>12)!=10 || site%8 || g->fixups==K14Fixups ||
+               (m->nfix && site<=m->fix[m->nfix-1].site) ||
+               ((RyzMemWord)site+8>dir && site<dir+bytes) ||
+               !k9meta(x,m,site,b,8))return 0;
+            va=dm64(b);
+            if(!k14internal(m,va))return 0;
+            f=&m->fix[m->nfix++];
+            f->site=site;
+            f->target=(unsigned)(va-m->base);
+            g->fixups++;
+        }
+        if(before==m->nfix)return 0;
+        at+=size;
+    }
+    /* From now on neither this directory nor its sites can double as
+     * exports, import metadata, module handles or address tables. */
+    m->reloc=dir;
+    m->relbytes=bytes;
     return 1;
 }
 
@@ -205,7 +297,7 @@ k9exports(K9Index *x,K9Module *m,char *path)
         rva=dm32(b);
         if((rva>=m->exports && rva-m->exports<m->exbytes) ||
            !k9offset(m,rva,1,PgR|PgX,&off))return 0;
-        x->va[m->start+i]=m->base+rva;
+        x->rva[m->start+i]=rva;
         name=x->names[m->start+i];
         if(!k9meta(x,m,names+4*i,b,4) || !k9string(x,m,dm32(b),name) ||
            (i && strcmp(x->names[m->start+i-1],name)>=0) ||
@@ -229,7 +321,7 @@ k9resolve(K9Index *x,K9Module *m,K9Module *dep,RyzMemWord value)
     if(value>>63){
         if(value&0x7fffffffffff0000ULL)return 0;
         lo=(unsigned)value-dep->ordinal;
-        return lo<dep->symbols?x->va[dep->start+lo]:0;
+        return lo<dep->symbols?dep->load+x->rva[dep->start+lo]:0;
     }
     if(value>0xffffffffULL || (value&1) || !k9meta(x,m,value,hint,2) ||
        !k9string(x,m,value+2,name))return 0;
@@ -238,7 +330,7 @@ k9resolve(K9Index *x,K9Module *m,K9Module *dep,RyzMemWord value)
     while(lo<hi){
         mid=(lo+hi)/2;
         cmp=strcmp(name,x->names[mid]);
-        if(!cmp)return x->va[x->order[mid]];
+        if(!cmp)return dep->load+x->rva[x->order[mid]];
         if(cmp<0)hi=mid;
         else lo=mid+1;
     }
@@ -365,7 +457,7 @@ k13delay(K9Index *x,K9Module *m)
         if(!k9meta(x,m,(RyzMemWord)m->delay+32*((i-1)/2),h,32))return 0;
         dep=k13provider(x,m,dm32(h+4),&seen);
         if(!dep)return 0;
-        g->targets[m->table[i].first]=dep->base;
+        g->targets[m->table[i].first]=dep->load;
         list=dm32(h+16);
         t=&m->table[i+1];
         for(j=0;j<t->slots;j++){
@@ -451,15 +543,87 @@ k9open(K9Module *m,char *path)
     return 1;
 }
 
+/* Return a conflicting span's end. Unassigned modules have load zero. */
+static RyzMemWord
+k14conflict(K9Link *g,RyzMemWord start,RyzMemWord bytes)
+{
+    K9Module *m;
+    unsigned i;
+    RyzMemWord end;
+
+    for(i=0;i<g->count;i++){
+        m=&g->files[i];
+        if(!m->load)continue;
+        end=m->load+(m->end-m->base);
+        if(start<end && m->load<start+bytes)return end;
+    }
+    return 0;
+}
+
+/* Reserve fixed images first. Give movable libraries their preferred
+ * addresses in basename order before placing any displaced modules.
+ * All addresses are in the interpreter's private guest address space. */
+static int
+k14place(K9Link *g)
+{
+    K9Module *order[K9Libraries],*m;
+    unsigned i,j,n=0;
+    RyzMemWord at,next,bytes;
+    PgSegment *s;
+
+    for(i=0;i<g->count;i++){
+        m=&g->files[i];
+        if(!m->nfix){
+            if(k14conflict(g,m->base,m->end-m->base))return 0;
+            m->load=m->base;
+            continue;
+        }
+        for(j=n;j && strcmp(order[j-1]->name,m->name)>0;j--)
+            order[j]=order[j-1];
+        order[j]=m;
+        n++;
+    }
+    for(i=0;i<n;i++){
+        m=order[i];
+        if(!k14conflict(g,m->base,m->end-m->base))m->load=m->base;
+    }
+    for(i=0;i<n;i++){
+        m=order[i];
+        if(m->load)continue;
+        bytes=m->end-m->base;
+        at=0x200000000ULL;
+        for(;;){
+            if(at>0x7fff00000000ULL-bytes)return 0;
+            next=k14conflict(g,at,bytes);
+            if(!next)break;
+            at=(next+65535)&~65535ULL;
+        }
+        m->load=at;
+        g->rebased++;
+    }
+    for(i=0;i<g->count;i++){
+        m=&g->files[i];
+        for(j=0;j<m->image.count;j++){
+            s=&g->loads[g->segments++];
+            *s=m->image.loads[j];
+            s->address=m->load+(s->address-m->base);
+            s->map_start=m->load+(s->map_start-m->base);
+            s->map_end=m->load+(s->map_end-m->base);
+            /* pg_fault adds offsets within this file, never to a host VA. */
+            s->file_offset|=(RyzMemWord)i<<32;
+        }
+    }
+    return 1;
+}
+
 static int
 k9build(K9Index *x,unsigned n,char **paths)
 {
     K9Link *g=x->link;
-    K9Module *m,*prev;
-    unsigned i,j;
+    K9Module *m;
+    unsigned i,j,segments=0;
     RyzMemWord total=0;
     unsigned char *h,*o;
-    PgSegment *s;
 
     for(i=0;i<=n;i++){
         m=&g->files[i];
@@ -473,11 +637,8 @@ k9build(K9Index *x,unsigned n,char **paths)
         m->end=m->base+dm32(o+56);
         total+=m->end-m->base;
         if(total>ryzmem_bytes(RyzMemMaxMiB) ||
-           m->image.count>RyzMemRegions-g->segments)return 0;
-        for(j=0;j<i;j++){
-            prev=&g->files[j];
-            if(m->base<prev->end && prev->base<m->end)return 0;
-        }
+           m->image.count>RyzMemRegions-segments)return 0;
+        segments+=m->image.count;
         m->exports=dm32(o+112);
         m->exbytes=dm32(o+116);
         m->imports=dm32(o+120);
@@ -488,15 +649,10 @@ k9build(K9Index *x,unsigned n,char **paths)
         m->delbytes=dm32(o+220);
         m->unwind=dm32(o+136);
         m->unbytes=dm32(o+140);
-        if(!k13layout(x,m))return 0;
+        if(!k14relocs(x,m,dm32(o+152),dm32(o+156)) || !k13layout(x,m))return 0;
         if(i && !k9exports(x,m,paths[i-1]))return 0;
-        for(j=0;j<m->image.count;j++){
-            s=&g->loads[g->segments++];
-            *s=m->image.loads[j];
-            /* pg_fault adds offsets within this file, never to a host VA. */
-            s->file_offset|=(RyzMemWord)i<<32;
-        }
     }
+    if(!k14place(g))return 0;
     for(i=0;i<g->count;i++)if(!k9imports(x,&g->files[i]))return 0;
     /* Transitive closure. Refuse cycles and grants unreachable from the EXE. */
     for(i=1;i<g->count;i++)
@@ -513,7 +669,10 @@ k9drop(K9Link *g)
 
     if(!g)return;
     /* The caller owns the primary image descriptor. */
-    for(i=1;i<g->count;i++)if(g->files[i].fd>=0)close(g->files[i].fd);
+    for(i=0;i<g->count;i++){
+        free(g->files[i].fix);
+        if(i && g->files[i].fd>=0)close(g->files[i].fd);
+    }
     free(g);
 }
 

@@ -27,7 +27,8 @@ non-executable backing. Their slots cannot alias other patches or the
 metadata used to resolve them. Bound and unload tables, timestamps and
 legacy VA descriptors fail closed.
 
-The runner patches the guest handle with the provider's preferred base
+The runner patches the guest handle with the provider's load address
+(see [K14](TOS1-K14.md) for relocatable DLLs)
 and resolves names or ordinals to guest code addresses. Clean refaults
 reapply only the patches intersecting that page. Dirty restores keep
 guest writes. Inputs stay open read-only and must remain stable. There

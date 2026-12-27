@@ -54,6 +54,36 @@ dm_read(void *context,uint64_t off,unsigned char *buf,size_t bytes)
     return 1;
 }
 
+/* Find the original section by file offset. Clean fills contain a whole
+ * guest page or the final backed part of one. Dirty restores bypass us. */
+static int
+dm_rebase(K9Link *g,K9Module *m,RyzMemWord off,unsigned char *buf,size_t bytes)
+{
+    unsigned i,j,k;
+    RyzMemWord rva,at,va;
+    PgSegment *s;
+    K14Fix *f;
+
+    for(i=0;i<m->image.count;i++){
+        s=&m->image.loads[i];
+        if(off<s->file_offset || off-s->file_offset>=s->file_bytes)continue;
+        if(bytes>s->file_bytes-(off-s->file_offset))return 0;
+        rva=(s->address-m->base)+(off-s->file_offset);
+        if(rva%PgSize)return 0;
+        for(j=k14lower(m,rva);j<m->nfix;j++){
+            f=&m->fix[j];
+            at=f->site-rva;
+            if(at>=bytes)break;
+            if(bytes-at<8 || dm64(buf+at)!=m->base+f->target)return 0;
+            va=m->load+f->target;
+            for(k=0;k<8;k++)buf[at+k]=(unsigned char)(va>>(8*k));
+            g->patches++;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 /* Read a page into the guest frame. Reapply only this page's bindings
  * on clean refaults. Dirty restores go through the ordinary K8 pager. */
 static int
@@ -68,6 +98,7 @@ dm_linkread(void *context,uint64_t tag,unsigned char *buf,size_t bytes)
     if((tag>>32)>=g->count || bytes>PgSize)return 0;
     m=&g->files[tag>>32];
     if(!k9readfile(m,off,buf,(unsigned)bytes))return 0;
+    if(m->load!=m->base && !dm_rebase(g,m,off,buf,bytes))return 0;
     for(k=0;k<m->tables;k++){
         t=&m->table[k];
         at=t->file;
@@ -224,6 +255,14 @@ dm_run(int mac,int argc,char **argv)
         fprintf(stderr,"K9_LINK libs=%u imports=%u metadata_reads=%u metadata_bytes=%u iat_fills=%u\n",
 #endif
                n,g->imports,g->reads,g->bytes,g->fills);
+        if(g->fixups){
+#ifdef CW_PLAN9
+            fprint(2,"K14_RELOC rebased=%ud fixups=%ud patches=%ud\n",
+#else
+            fprintf(stderr,"K14_RELOC rebased=%u fixups=%u patches=%u\n",
+#endif
+                   g->rebased,g->fixups,g->patches);
+        }
         if(g->delayed){
 #ifdef CW_PLAN9
             fprint(2,"K13_DELAY ordinary=%ud delayed=%ud patch_fills=%ud\n",

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""K3/K8/K9/K11/K13 AMD64 demand execution, with a hard host address-space ceiling."""
+"""K3/K8/K9/K11/K13/K14 AMD64 demand execution, with a hard host address-space ceiling."""
 from pathlib import Path
 import os
 import plistlib
@@ -133,6 +133,125 @@ class DemandTest(unittest.TestCase):
                 (self.d/'small-app').write_bytes(make(code))
                 result = self.invoke('foreign', kind, '4', 'small-app')
                 self.assertGreater(self.receipt(result, 4)['restored'], 130000)
+
+    def test_k14_gnu_base_collision_and_grant_order(self):
+        link.gnu_pair(self.d)
+        names = ['alpha.dll', 'beta.dll', 'pair.exe']
+        images = [(self.d/n).read_bytes() for n in names]
+        for data in images[:2]:
+            opt = struct.unpack_from('<I', data, 60)[0]+24
+            self.assertEqual(struct.unpack_from('<Q', data, opt+24)[0], 0x180000000)
+        for a, b in [('alpha.dll', 'beta.dll'), ('beta.dll', 'alpha.dll')]:
+            args = ['1', '--dll', a, '--dll', b, 'pair.exe']
+            plan = self.invoke('work', 'plan', 'auto', '--demand', *args)
+            self.assertIn(b'mode=demand-rebased ', plan.stdout)
+            self.assertNotIn(a.encode(), plan.stdout)
+            self.invoke('vector', 'auto', '--demand', *args)
+            result = self.invoke('foreign', 'pe', *args)
+            self.assertIn(b'K14_RELOC rebased=1 fixups=1 patches=1\n', result.stderr)
+            self.assertIn(b'remaining=0 steps=14 code=0', result.stderr)
+        self.assertEqual(images, [(self.d/n).read_bytes() for n in names])
+
+    def test_k14_rebased_delay_handle_and_clean_refault(self):
+        link.rebase_images(self.d)
+        args = ['1', '--dll', 'shift.dll', '--dll', 'base.dll', 'rebase.exe']
+        plan = self.invoke('work', 'plan', 'auto', '--memory', '1', '--demand', *args)
+        self.assertIn(b'mode=demand-delay-rebased ', plan.stdout)
+        result = self.invoke('foreign', 'pe', *args)
+        fields = self.receipt(result, 1, packed=False)
+        self.assertEqual((fields['rebased'], fields['fixups'], fields['patches']), (1, 1024, 2048))
+        self.assertEqual((fields['ordinary'], fields['delayed']), (538, 735))
+        self.assertGreater(fields['evictions'], 1000)
+        self.assertEqual(fields['charged_peak'], 256)
+
+    def test_k14_placement_reserves_all_preferences_before_fallback(self):
+        # Both DLLs can move. Preserve base.dll's preferred span even if
+        # shift.dll is granted first. Check the exact handle in guest code.
+        preferred = 0x200000000
+        next_base = preferred+((link.VIRTUAL+65535) & ~65535)
+        path = self.d/'order.exe'
+        for base, shift, handle, moved in [
+                (preferred, 0x180000000, 0x180000000, 0),
+                (preferred, link.PREFERRED, next_base, 1),
+                (link.PREFERRED, link.PREFERRED, next_base, 2),
+                (0x300000000, 0x300000000, preferred, 1)]:
+            with self.subTest(base=base, shift=shift):
+                (self.d/'base.dll').write_bytes(link.movable('base.dll', base=base))
+                (self.d/'shift.dll').write_bytes(link.movable('shift.dll', 'base.dll', base=shift))
+                path.write_bytes(link.image(link.PREFERRED, dep='shift.dll', delayed=2, provider=handle))
+                for a, b in [('shift.dll', 'base.dll'), ('base.dll', 'shift.dll')]:
+                    args = ['1', '--dll', a, '--dll', b, path.name]
+                    self.invoke('vector', 'auto', '--demand', *args)
+                    r = self.invoke('foreign', 'pe', *args)
+                    expected = f'rebased={moved} fixups=2048 patches={1024*moved}\n'
+                    self.assertIn(expected.encode(), r.stderr)
+
+    def test_k14_swap_preserves_dirty_pointer_and_fixup_cap(self):
+        path = self.d/'mutable.dll'
+        client = link.image(link.PREFERRED, dep=path.name, pressure=True)
+        # First result is 41. Subsequent calls must observe the cleared
+        # pointer after swap-in and return 42 instead.
+        self.assertEqual(client[524], 42)
+        client[524] = 41
+        (self.d/'writable.exe').write_bytes(client)
+        args = ['1', '--swap', '2', '--dll', path.name, 'writable.exe']
+        for n in (65537, 65536):
+            path.write_bytes(link.movable(path.name, count=n, base=link.PREFERRED, dirty=True))
+            if n == 65537:
+                self.invoke('vector', 'auto', '--demand', *args, status=1)
+                r = self.invoke('foreign', 'pe', *args, status=65)
+                self.assertIn(b'peak_pages=0', r.stderr)
+                self.assertIn(b'remaining=0 steps=0', r.stderr)
+                continue
+            self.invoke('vector', 'auto', '--demand', *args)
+            fields = self.receipt(self.invoke('foreign', 'pe', *args), 1)
+            self.assertEqual((fields['fixups'], fields['patches']), (65536, 1024))
+            self.assertGreater(fields['writes'], 0)
+            self.assertGreater(fields['reads'], 0)
+            self.assertEqual(fields['remaining_slots'], 0)
+
+    def test_k14_bad_relocations_fail_before_guest_and_recover(self):
+        link.rebase_images(self.d)
+        path = self.d/'shift.dll'
+        good = path.read_bytes()
+        args = ['1', '--dll', path.name, '--dll', 'base.dll', 'rebase.exe']
+        self.invoke('vector', 'auto', '--demand', *args)
+
+        def denied(data):
+            path.write_bytes(data)
+            self.invoke('vector', 'auto', '--demand', *args, status=1)
+            r = self.invoke('foreign', 'pe', *args, status=65)
+            self.assertIn(b'peak_pages=0', r.stderr)
+            self.assertIn(b'remaining=0 steps=0', r.stderr)
+            self.assertNotIn(b'K9_LINK', r.stderr)
+
+        directory, length = struct.unpack_from('<II', good, link.OPT+152)
+        raw = link.RAW-link.DATA
+        rel = raw+directory
+        slot = raw+link.SITES
+        for pos, fmt, value in [
+                (0x96, 'H', 0x2023), (link.OPT+152, 'II', (0, 0)),
+                (link.OPT+152, 'I', directory+1), (link.OPT+156, 'I', length-4),
+                (rel, 'I', link.SITES+1), (rel, 'I', 0x1000),
+                (rel, 'I', 0xfffff000), (rel+4, 'I', 8), (rel+4, 'I', 14),
+                (rel+4, 'I', length+4), (rel+8, 'H', 0x3000), (rel+8, 'H', 0xa001),
+                (rel+10, 'H', 0xa000), (rel+12, 'H', 0), (rel+1032, 'I', link.SITES),
+                (rel+1032, 'I', directory), (slot, 'Q', 0), (slot, 'Q', 0x180000001),
+                (slot, 'Q', 0x180001fff), (slot, 'Q', 0x180000000+link.VIRTUAL),
+                (slot, 'Q', 0xffffffffffffffff)]:
+            with self.subTest(pos=pos, value=value):
+                data = bytearray(good)
+                struct.pack_into('<'+fmt, data, pos, *(value if isinstance(value, tuple) else [value]))
+                denied(data)
+        # A structurally valid internal pointer in an export record still
+        # cannot be both linker metadata and a relocation site.
+        data = bytearray(good)
+        struct.pack_into('<I', data, link.OPT+156, 12)
+        struct.pack_into('<IIHH', data, rel, link.DATA, 12, 0xa048, 0)
+        struct.pack_into('<Q', data, link.RAW+72, 0x180001000)
+        denied(data)
+        path.write_bytes(good)
+        self.invoke('foreign', 'pe', *args)
 
     def test_k13_mixed_private_delay_imports_and_refaults(self):
         link.images(self.d)

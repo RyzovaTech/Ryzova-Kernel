@@ -7,6 +7,8 @@ paths and the static Linux runner keep their previous admission rules.
 
 [K13](TOS1-K13.md) extends this ordinary-import profile with eager
 binding of private delay imports under the same aggregate limits.
+[K14](TOS1-K14.md) also supports relocating eligible private DLLs when
+their preferred address ranges overlap.
 
 ## Launch
 

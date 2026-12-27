@@ -252,7 +252,10 @@ corecheck(CorePlan *p, char *requested)
 				graph = k9plan(w->fd, w->bytes, p->ndll, p->dll);
 				if(!graph)
 					return "unsupported private PE dependency graph";
-				w->mode = graph->delayed ? "demand-delay" : "demand-linked";
+				if(graph->rebased)
+					w->mode = graph->delayed ? "demand-delay-rebased" : "demand-rebased";
+				else
+					w->mode = graph->delayed ? "demand-delay" : "demand-linked";
 				k9drop(graph);
 				return corememory(p);
 			}

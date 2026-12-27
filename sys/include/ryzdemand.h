@@ -61,7 +61,7 @@ dm_add(DemandImage *image,RyzMemSpace *map,RyzMemWord length,RyzMemWord va,
     return 1;
 }
 
-/* Fixed-base console PE32+. Only the explicit private linker may take
+/* Console PE32+ at its preferred base. Only the explicit private linker may take
  * images with directories. It validates their contents before pg_start. */
 enum { DmPlain, DmClient, DmLibrary };
 static int
@@ -96,9 +96,10 @@ dm_pe(DemandImage *image,const unsigned char *h,RyzMemWord length,int kind)
         if(!rva && !bytes)continue;
         if(kind==DmPlain || i>=dm32(o+108) || !rva || !bytes ||
            rva>=size || bytes>size-rva ||
-           (i!=1 && i!=12 && i!=13 && !(i==0 && kind==DmLibrary) &&
+           (i!=1 && i!=12 && i!=13 && !(kind==DmLibrary && (i==0 || i==5)) &&
             !(i==3 && dm32(o+216))))return 0;
     }
+    if(dm32(o+152) && (dm16(h+pe+22)&1))return 0;
     if(kind==DmLibrary && (entry || !dm32(o+112)))return 0;
     if(kind==DmClient && !dm32(o+120) && !dm32(o+216))return 0;
     ryzmem_space(&map,size);
