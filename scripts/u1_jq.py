@@ -378,7 +378,8 @@ def main(image):
                    'K7_CAPACITY_OK', 'K7_ADAPTIVE_OK', 'K7_ORDER_OK', 'K7_RECOVERY_OK',
                    'K11_QUOTA_OK', 'K11_SWAP_OK', 'K12_LOOP_OK', 'K13_DELAY_OK', 'K13_BUNDLE_OK',
                    'K14_GNU_OK', 'K14_REFAULT_OK', 'K15_GNU_OK', 'K15_CHAIN_OK',
-                   'K16_L20_OK', 'K16_W24_OK', 'K16_M26_OK', 'K16_H20_OK'):
+                   'K16_L20_OK', 'K16_W24_OK', 'K16_M26_OK', 'K16_H20_OK',
+                   'K17_M27_OK', 'K17_W25_OK', 'K17_L20_OK', 'K17_H22_OK'):
         if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
             raise ValueError('missing combined launch evidence: ' + marker)
     if not re.search(rb'(?m)^C9_ADAPTER_OK\r?$', log):
