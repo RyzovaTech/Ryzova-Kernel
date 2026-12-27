@@ -395,10 +395,17 @@ static int name_conflict(const char *a,const char *b) {
     return (!*a && (!*b || *b=='/')) || (!*b && *a=='/');
 }
 
+int cw_input_name(const CwInputFile *input,char *path) {
+    uint16_t name[CW_PATH_LIMIT+1];
+    uint32_t drive;
+    return input && input->name && input->source && *input->source &&
+           !strchr(input->name,':') && cw_launch_text(input->name,name,CW_PATH_LIMIT+1) &&
+           !cw_file_path(name,path,&drive) && drive=='C';
+}
+
 const char *cw_capture_inputs(const CwInputFile *inputs,uint32_t count,InputCopy **out) {
     InputCopy *files;
-    uint16_t name[CW_PATH_LIMIT+1];
-    uint32_t drive,i,j;
+    uint32_t i,j;
     const char *error=NULL;
     if(!out || !inputs || !count || count>CW_INPUT_FILES)return "invalid input file attachment";
     *out=NULL;
@@ -406,9 +413,7 @@ const char *cw_capture_inputs(const CwInputFile *inputs,uint32_t count,InputCopy
     if(!files)return "input file allocation failed";
     for(i=0;i<count;i++){
         InputCopy *copy=&files[i];
-        if(!inputs[i].name || !inputs[i].source || !*inputs[i].source ||
-           strchr(inputs[i].name,':') || !cw_launch_text(inputs[i].name,name,CW_PATH_LIMIT+1) ||
-           cw_file_path(name,copy->path,&drive) || drive!='C'){
+        if(!cw_input_name(&inputs[i],copy->path)){
             error="invalid input file name";break;
         }
         for(j=0;j<i;j++)if(name_conflict(copy->path,files[j].path))break;

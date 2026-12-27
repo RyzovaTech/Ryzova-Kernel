@@ -49,6 +49,7 @@ typedef struct InputCopy {
     uint32_t size;
     unsigned char data[CW_FILE_LIMIT];
 } InputCopy;
+int cw_input_name(const CwInputFile *,char *);
 const char *cw_capture_inputs(const CwInputFile *,uint32_t,InputCopy **);
 /* Read-only snapshots have no host paths or descriptors after admission. */
 const char *cw_attach_inputs(CwMachine *,const CwInputFile *,uint32_t);

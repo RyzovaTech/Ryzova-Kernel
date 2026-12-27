@@ -1,29 +1,73 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* The CLI process owns an immutable tree built only from admitted aliases.
- * No provider, descriptor or host path survives into the guest call path. */
-enum { CliNodes=1+16*CW_INPUT_FILES, CliDisk=1, CliFind };
+/* Only the launcher resolves host paths. Guest names index this fixed tree.
+ * A snapshot owns bytes. A paged source owns one pinned, read-only fd. */
+enum { CliMaxFiles=32, CliNodes=1+16*CliMaxFiles, CliDisk=1, CliFind, CliMapping,
+       CliViews=16, CliFrames=64, CliGranularity=65536, CliReadLimit=64*1024*1024 };
+typedef struct CliGrant CliGrant;
+typedef struct CliSource CliSource;
+typedef struct CliFrame CliFrame;
+typedef struct CliView CliView;
+struct CliGrant {
+    CwInputFile input;
+    int mapped;
+};
+struct CliSource {
+    uint64_t size;
+    int fd;
+    unsigned char *copy;
+#ifdef CW_PLAN9
+    unsigned version;
+#else
+    struct timespec modified;
+#endif
+};
+struct CliFrame {
+    CliSource *source;
+    uint64_t offset;
+    unsigned char data[SPage];
+};
+struct CliView {
+    CliSource *source;
+    uint64_t base,offset,length;
+};
 typedef struct CliNode CliNode;
 typedef struct CliOpen CliOpen;
 struct CliNode {
     char path[CW_PATH_LIMIT+1];
     unsigned parent,leaf;
-    InputCopy *file;
+    CliSource *file;
+};
+typedef struct CliCursor CliCursor;
+struct CliCursor {
+    uint64_t position;
+    unsigned refs;
 };
 struct CliOpen {
-    uint64_t token,position;
+    CliCursor *cursor;
+    uint64_t token,maximum;
     unsigned kind,node,readable,share,next;
 };
 struct CliInputs {
     InputCopy *copies;
+    CliSource sources[CliMaxFiles];
+    CliFrame *frames;
+    CliView views[CliViews];
+    uint64_t next_base;
+    unsigned paged,maps,views_created,active,peak,unmapped,loads,fetched,view_bytes,copy_bytes;
+    int fault;
     CliNode nodes[CliNodes];
     CliOpen handles[CW_FILE_HANDLES];
+    CliCursor cursors[CW_FILE_HANDLES];
     unsigned count,used,serial,reads,bytes,listed;
 };
 
 static void
 cli_release_files(CliInputs *fs)
 {
+    unsigned i;
     if(!fs)return;
+    for(i=0;i<fs->count;i++)if(fs->sources[i].fd>=0)close(fs->sources[i].fd);
+    free(fs->frames);
     free(fs->copies);
     free(fs);
 }
@@ -36,9 +80,14 @@ cli_lookup(CliInputs *fs,const char *name)
     return CliNodes;
 }
 
+static int cli_pin(CliSource *,const char *);
+
 static int
-cli_attach_files(Scale *s,CwInputFile *inputs,unsigned count)
+cli_attach_files(Scale *s,CliGrant *inputs,unsigned count)
 {
+    CwInputFile small[CW_INPUT_FILES];
+    unsigned copies=0;
+    uint64_t total=0;
     unsigned i,required=(1U<<CW_CREATE_FILE)|(1U<<CW_READ_FILE)|
         (1U<<CW_CLOSE_HANDLE)|(1U<<CW_GET_FILE_SIZE);
     CliInputs *fs;
@@ -46,13 +95,18 @@ cli_attach_files(Scale *s,CwInputFile *inputs,unsigned count)
     fs=calloc(1,sizeof *fs);
     if(!fs)return CW_MEMORY;
     s->cli->files=fs;
-    if(cw_capture_inputs(inputs,count,&fs->copies))return CW_API;
+    for(i=0;i<count;i++)fs->sources[i].fd=-1;
     fs->count=count;
+    fs->next_base=CliViewBase;
     fs->used=1; /* C:\ */
     for(i=0;i<count;i++){
         unsigned j,parent=0,leaf=0;
         char path[CW_PATH_LIMIT+1];
-        strcpy(path,fs->copies[i].path);
+        if(!cw_input_name(&inputs[i].input,path))return CW_API;
+        if(!inputs[i].mapped){
+            if(copies==CW_INPUT_FILES)return CW_API;
+            small[copies++]=inputs[i].input;
+        }
         for(j=0;;j++){
             unsigned id;
             char end=path[j];
@@ -67,11 +121,26 @@ cli_attach_files(Scale *s,CwInputFile *inputs,unsigned count)
                 strcpy(node->path,path);
                 node->parent=parent;
                 node->leaf=leaf;
-            }
-            if(!end){fs->nodes[id].file=&fs->copies[i];break;}
+            }else if(!end || fs->nodes[id].file)return CW_API;
+            if(!end){fs->nodes[id].file=&fs->sources[i];break;}
             path[j]=end;
             leaf=j+1;
             parent=id;
+        }
+    }
+    /* Validate the complete mixed namespace before opening any source. */
+    if(copies && cw_capture_inputs(small,copies,&fs->copies))return CW_API;
+    copies=0;
+    for(i=0;i<count;i++){
+        CliSource *file=&fs->sources[i];
+        if(inputs[i].mapped){
+            if(!cli_pin(file,inputs[i].input.source))return CW_API;
+            total+=file->size;
+            if(total>UINT64_C(34359738368))return CW_BOUNDS;
+            fs->paged++;
+        }else{
+            file->size=fs->copies[copies].size;
+            file->copy=fs->copies[copies++].data;
         }
     }
     return CW_OK;
@@ -132,23 +201,38 @@ cli_handle(CliInputs *fs,uint64_t token,unsigned kind)
     return NULL;
 }
 
+#include "scale_maps.h"
+
 static int
 cli_file_read(Scale *s,uint64_t token,uint64_t at,unsigned *bytes)
 {
     CliInputs *fs=s->cli->files;
     CliOpen *h=cli_handle(fs,token,CliDisk);
-    InputCopy *file;
+    CliSource *file;
     unsigned n=*bytes;
+    int rc;
     if(!h || !h->readable)return CW_API;
     file=fs->nodes[h->node].file;
     if(!file)return CW_API;
-    if(h->position>=file->size)n=0;
-    else if(n>file->size-h->position)n=file->size-(unsigned)h->position;
-    if(n>CW_STREAM_LIMIT-fs->bytes)return CW_BOUNDS;
-    if(n && !transfer(s,at,file->data+(unsigned)h->position,n,CW_W))return CW_MEMORY;
+    if(h->cursor->position>=file->size)n=0;
+    else if(n>file->size-h->cursor->position)n=(unsigned)(file->size-h->cursor->position);
+    if(n>CW_FILE_LIMIT)n=CW_FILE_LIMIT;
+    if(n>CliReadLimit-fs->bytes-fs->view_bytes)return CW_BOUNDS;
+    if(n && !transfer(s,at,NULL,n,CW_W))return CW_MEMORY;
+    if(n){
+        unsigned done=0;
+        while(done<n){
+            unsigned take=n-done;
+            if(take>sizeof s->cli->src)take=sizeof s->cli->src;
+            rc=cli_fetch(fs,file,h->cursor->position+done,s->cli->src,take);
+            if(rc)return rc;
+            if(!transfer(s,at+done,s->cli->src,take,CW_W))return CW_MEMORY;
+            done+=take;
+        }
+    }
     fs->reads++;
     fs->bytes+=n;
-    h->position+=n;
+    h->cursor->position+=n;
     *bytes=n;
     return CW_OK;
 }
@@ -167,7 +251,10 @@ cli_info(CliNode *node,unsigned char *b,int byhandle)
     putle(b,cli_attrs(node),4);
     for(i=4;i<28;i+=8)putle(b+i,UINT64_C(116444736000000000),8);
     if(byhandle)putle(b+28,1,4);
-    if(node->file)putle(b+(byhandle?36:32),node->file->size,4);
+    if(node->file){
+        putle(b+(byhandle?32:28),node->file->size>>32,4);
+        putle(b+(byhandle?36:32),node->file->size,4);
+    }
 }
 
 static int
@@ -232,6 +319,11 @@ cli_file_open(Scale *s,char *f,uint64_t *a,uint64_t *result,unsigned id,unsigned
         rc=cli_find(s,h,!strcmp(f,"FindFirstFileW")?a[1]:a[2],result,1);
         if(rc || *result!=1)return rc;
     }else{
+        for(i=0;i<CW_FILE_HANDLES;i++)if(!fs->cursors[i].refs)break;
+        if(i==CW_FILE_HANDLES)return CW_BOUNDS;
+        h->cursor=&fs->cursors[i];
+        h->cursor->position=0;
+        h->cursor->refs=1;
         h->readable=readable;
         h->share=share;
     }
@@ -248,8 +340,8 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     CliOpen *h;
     CliNode *node;
     unsigned char b[64];
-    unsigned n,size;
-    uint64_t out;
+    unsigned n;
+    uint64_t out,size;
     memset(b,0,sizeof b);
     if(!strcmp(f,"FormatMessageW")){
         uint64_t x[3];
@@ -321,6 +413,11 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         if(!strcmp(f,"FindNextFileW"))return cli_find(s,h,a[1],result,0);
         h->kind=0;*result=1;return CW_OK;
     }
+    if(!strcmp(f,"DuplicateHandle"))return cli_duplicate(s,a,result);
+    if(!strcmp(f,"CreateFileMappingW") || !strcmp(f,"CreateFileMappingA") ||
+       !strcmp(f,"MapViewOfFile") || !strcmp(f,"UnmapViewOfFile") ||
+       (!strcmp(f,"CloseHandle") && cli_handle(fs,a[0],CliMapping)))
+        return cli_map_call(s,f,a,result);
     if(a[0]>=SStdin && a[0]<=SStderr)return CW_UNIMPLEMENTED;
     h=cli_handle(fs,a[0],CliDisk);
     if(!h){
@@ -332,7 +429,7 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     node=&fs->nodes[h->node];
     size=node->file?node->file->size:0;
     out=a[1];
-    if(!strcmp(f,"CloseHandle")){h->kind=0;return CW_OK;}
+    if(!strcmp(f,"CloseHandle")){h->cursor->refs--;h->kind=0;return CW_OK;}
     if(!strcmp(f,"GetFileType"))return CW_OK;
     if(!strcmp(f,"GetFinalPathNameByHandleW")){
         unsigned i,j=0;
@@ -350,9 +447,6 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         }
         return CW_OK;
     }
-    /* No mapped sections. A caller requesting writable mappings on a
-     * read-only handle can retry with ordinary synchronous reads. */
-    if(!strcmp(f,"CreateFileMappingW"))return cli_file_error(s,result,0,(unsigned)a[2]==2?50:5);
     if(!strcmp(f,"ReadFile")){
         int rc;
         uint64_t extra;
@@ -371,10 +465,10 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         if(!(s->masks[0]&(1U<<CW_SET_FILE_POINTER)))return CW_API;
         if(!h->readable || !node->file)return cli_file_error(s,result,0,5);
         if((unsigned)a[3]>2)return cli_file_error(s,result,0,87);
-        pos=(unsigned)a[3]==0?0:(unsigned)a[3]==1?h->position:size;
+        pos=(unsigned)a[3]==0?0:(unsigned)a[3]==1?h->cursor->position:size;
         pos+=a[1];
         if(pos>>63)return cli_file_error(s,result,0,131);
-        h->position=pos;
+        h->cursor->position=pos;
         if(!a[2])return CW_OK;
         putle(b,pos,8);n=8;out=a[2];
     }else if(!strcmp(f,"GetFileInformationByHandle")){
@@ -386,7 +480,7 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
             for(i=0;i<32;i+=8)putle(b+i,UINT64_C(116444736000000000),8);
             putle(b+32,cli_attrs(node),4);n=40;break;
         case 1:
-            putle(b,(size+4095U)&~4095U,8);putle(b+8,size,8);
+            putle(b,(size+4095U)&~UINT64_C(4095),8);putle(b+8,size,8);
             b[16]=1;b[21]=!node->file;n=24;break;
         case 9:putle(b,cli_attrs(node),4);n=8;break;
         case 18:b[0]=1;putle(b+8,h->node+1,4);n=24;break;

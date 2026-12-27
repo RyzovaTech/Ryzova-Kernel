@@ -699,6 +699,7 @@ execute(Scale *s)
             rc=cw_cpu_batch(m,&io,&count);
         }
         m->instructions+=count;
+        if(s->cli && s->cli->files && s->cli->files->fault)return s->cli->files->fault;
         if(rc || m->exited)return rc;
     }
     return CW_BUDGET;
@@ -733,7 +734,7 @@ launchscale(Scale *s,int argc,char **argv)
 {
     int i,inspect=0,rc;
     char *path=NULL;
-    CwInputFile inputs[CW_INPUT_FILES];
+    CliGrant inputs[CliMaxFiles];
     unsigned files=0;
     uint64_t length;
     s->masks[0]=CW_LEGACY_APIS;
@@ -744,9 +745,11 @@ launchscale(Scale *s,int argc,char **argv)
             s->cli=calloc(1,sizeof *s->cli);
             if(!s->cli)return CW_MEMORY;
         }
-        else if(!strcmp(argv[i],"-input-file") && s->cli && i+2<argc && files<CW_INPUT_FILES){
-            inputs[files].name=argv[++i];
-            inputs[files++].source=argv[++i];
+        else if(s->cli && i+2<argc && files<CliMaxFiles &&
+                (!strcmp(argv[i],"-input-file") || !strcmp(argv[i],"-map-file"))){
+            inputs[files].mapped=!strcmp(argv[i],"-map-file");
+            inputs[files].input.name=argv[++i];
+            inputs[files++].input.source=argv[++i];
         }
         else if(!strcmp(argv[i],"-stdin") && s->cli && !s->cli->input)s->cli->input=1;
         else if(!strcmp(argv[i],"-stdio"))s->stdio=1;
@@ -811,6 +814,7 @@ cw_scale(int argc,char **argv)
         Cli *c=s->cli;
         CliInputs *fs=c->files;
         if(fs && fs->count){
+            cli_map_report(fs);
 #ifdef CW_PLAN9
             fprint(2,"CW_FILES inputs=%ud opened=%ud reads=%ud bytes=%ud listed=%ud\n",
 #else
