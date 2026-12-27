@@ -255,6 +255,14 @@ dm_run(int mac,int argc,char **argv)
         fprintf(stderr,"K9_LINK libs=%u imports=%u metadata_reads=%u metadata_bytes=%u iat_fills=%u\n",
 #endif
                n,g->imports,g->reads,g->bytes,g->fills);
+        if(g->forwarders){
+#ifdef CW_PLAN9
+            fprint(2,"K15_FORWARD exports=%ud forwarded=%ud max_hops=%ud\n",
+#else
+            fprintf(stderr,"K15_FORWARD exports=%u forwarded=%u max_hops=%u\n",
+#endif
+                   g->forwarders,g->forwarded,g->hops);
+        }
         if(g->fixups){
 #ifdef CW_PLAN9
             fprint(2,"K14_RELOC rebased=%ud fixups=%ud patches=%ud\n",

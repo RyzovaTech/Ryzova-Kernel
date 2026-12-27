@@ -44,13 +44,16 @@ struct K9Link {
     K9Module files[K9Libraries+1];
     unsigned count,segments,imports,slots,reads,bytes,fills,delayed,delayfills;
     unsigned relbytes,fixups,rebased,patches;
+    unsigned forwarders,forwarded,hops;
     PgSegment loads[RyzMemRegions];
     RyzMemWord targets[K9Slots];
 };
 /* Discard the name index and metadata cache before guest execution. */
 struct K9Index {
     K9Link *link;
-    unsigned used,next;
+    unsigned used,next,bound;
+    /* One hop per export in ordinal order. A zero provider denotes code. */
+    unsigned provider[K9Exports],target[K9Exports];
     unsigned order[K9Exports],seen[K9Exports];
     char names[K9Exports][K9Name];
     unsigned rva[K9Exports];
@@ -235,18 +238,24 @@ k14relocs(K9Index *x,K9Module *m,unsigned dir,unsigned bytes)
 }
 
 static int
-k9string(K9Index *x,K9Module *m,RyzMemWord at,char *name)
+k9text(K9Index *x,K9Module *m,RyzMemWord at,char *name,unsigned limit)
 {
     unsigned i;
     unsigned char c;
 
-    for(i=0;i<K9Name;i++){
+    for(i=0;i<limit;i++){
         if(!k9meta(x,m,at+i,&c,1))return 0;
         name[i]=c;
         if(!c)return i!=0;
         if(c<33 || c>126)return 0;
     }
     return 0;
+}
+
+static int
+k9string(K9Index *x,K9Module *m,RyzMemWord at,char *name)
+{
+    return k9text(x,m,at,name,K9Name);
 }
 
 static int
@@ -295,7 +304,9 @@ k9exports(K9Index *x,K9Module *m,char *path)
     for(i=0;i<n;i++){
         if(!k9meta(x,m,functions+4*i,b,4))return 0;
         rva=dm32(b);
-        if((rva>=m->exports && rva-m->exports<m->exbytes) ||
+        /* In-directory RVAs are forwarder strings. Resolve them only
+         * after all DLL names and export permutations are known. */
+        if((rva<m->exports || rva-m->exports>=m->exbytes) &&
            !k9offset(m,rva,1,PgR|PgX,&off))return 0;
         x->rva[m->start+i]=rva;
         name=x->names[m->start+i];
@@ -310,31 +321,110 @@ k9exports(K9Index *x,K9Module *m,char *path)
     return 1;
 }
 
-static RyzMemWord
-k9resolve(K9Index *x,K9Module *m,K9Module *dep,RyzMemWord value)
+static K9Module*
+k9provider(K9Index *x,char *name)
 {
-    char name[K9Name];
-    unsigned char hint[2];
+    unsigned i;
+
+    if(!k9basename(name))return 0;
+    for(i=1;i<x->link->count;i++)
+        if(!strcmp(name,x->link->files[i].name))return &x->link->files[i];
+    return 0;
+}
+
+/* Both direct and forwarded references use the same global ordinal index.
+ * K9Exports is outside the table even when the full budget is in use. */
+static unsigned
+k9lookup(K9Index *x,K9Module *dep,char *name,unsigned ordinal)
+{
     unsigned lo,hi,mid;
     int cmp;
 
-    if(value>>63){
-        if(value&0x7fffffffffff0000ULL)return 0;
-        lo=(unsigned)value-dep->ordinal;
-        return lo<dep->symbols?dep->load+x->rva[dep->start+lo]:0;
+    if(!name){
+        lo=ordinal-dep->ordinal;
+        return lo<dep->symbols?dep->start+lo:K9Exports;
     }
-    if(value>0xffffffffULL || (value&1) || !k9meta(x,m,value,hint,2) ||
-       !k9string(x,m,value+2,name))return 0;
     lo=dep->start;
     hi=lo+dep->symbols;
     while(lo<hi){
         mid=(lo+hi)/2;
         cmp=strcmp(name,x->names[mid]);
-        if(!cmp)return dep->load+x->rva[x->order[mid]];
+        if(!cmp)return x->order[mid];
         if(cmp<0)hi=mid;
         else lo=mid+1;
     }
-    return 0;
+    return K9Exports;
+}
+
+/* Accept STEM.Name and STEM.#ordinal only. Strings must terminate inside
+ * the export directory. The stem indexes explicit grants, never a path. */
+static int
+k15forward(K9Index *x,K9Module *m,unsigned slot)
+{
+    char text[2*K9Name],dll[K9Name],*name;
+    unsigned at=x->rva[slot],left,n,ordinal=0,to;
+    K9Module *dep;
+
+    if(at<m->exports || at-m->exports>=m->exbytes)return 1;
+    left=m->exbytes-(at-m->exports);
+    if(at-m->exports<40 ||
+       !k9text(x,m,at,text,left<sizeof text?left:sizeof text))return 0;
+    name=strchr(text,'.');
+    if(!name)return 0;
+    n=name-text;
+    if(!n || n>K9Name-5)return 0;
+    memmove(dll,text,n);
+    strcpy(dll+n,".dll");
+    dep=k9provider(x,dll);
+    if(!dep || dep==m)return 0;
+    name++;
+    if(!*name || strlen(name)>=K9Name || strpbrk(name,"./\\:"))return 0;
+    if(*name=='#'){
+        if(!*++name || *name=='0')return 0;
+        for(;*name;name++){
+            if(*name<'0' || *name>'9')return 0;
+            ordinal=10*ordinal+(*name-'0');
+            if(ordinal>65535)return 0;
+        }
+        name=0;
+    }
+    to=k9lookup(x,dep,name,ordinal);
+    if(to==K9Exports)return 0;
+    x->provider[slot]=dep->id;
+    x->target[slot]=to;
+    m->edges|=1U<<dep->id;
+    x->link->forwarders++;
+    return 1;
+}
+
+static RyzMemWord
+k9resolve(K9Index *x,K9Module *m,K9Module *dep,RyzMemWord value)
+{
+    char name[K9Name];
+    unsigned char hint[2];
+    unsigned slot,hops=0;
+
+    if(value>>63){
+        if(value&0x7fffffffffff0000ULL)return 0;
+        slot=k9lookup(x,dep,0,(unsigned)value);
+    }else{
+        if(value>0xffffffffULL || (value&1) || !k9meta(x,m,value,hint,2) ||
+           !k9string(x,m,value+2,name))return 0;
+        slot=k9lookup(x,dep,name,0);
+    }
+    if(slot==K9Exports)return 0;
+    /* Bind once per import, independent of the number of page refills.
+     * The delay handle stays with the initial provider in k13delay. */
+    for(;;){
+        x->bound|=1U<<dep->id;
+        if(!x->provider[slot])break;
+        if(++hops>=K9Libraries)return 0;
+        dep=&x->link->files[x->provider[slot]];
+        slot=x->target[slot];
+    }
+    if(hops)x->link->forwarded++;
+    if(hops>x->link->hops)x->link->hops=hops;
+    return dep->load+x->rva[slot];
 }
 
 /* Reserve every patch before reading any symbol or export. Metadata cannot
@@ -429,18 +519,15 @@ k13layout(K9Index *x,K9Module *m)
 static K9Module*
 k13provider(K9Index *x,K9Module *m,unsigned rva,unsigned *seen)
 {
-    unsigned i;
+    K9Module *dep;
     char name[K9Name];
 
-    if(!k9string(x,m,rva,name) || !k9basename(name))return 0;
-    for(i=1;i<x->link->count;i++){
-        if(strcmp(name,x->link->files[i].name))continue;
-        if(*seen&(1U<<i))return 0;
-        *seen|=1U<<i;
-        m->edges|=1U<<i;
-        return &x->link->files[i];
-    }
-    return 0;
+    if(!k9string(x,m,rva,name))return 0;
+    dep=k9provider(x,name);
+    if(!dep || (*seen&(1U<<dep->id)))return 0;
+    *seen|=1U<<dep->id;
+    m->edges|=1U<<dep->id;
+    return dep;
 }
 
 static int
@@ -653,13 +740,21 @@ k9build(K9Index *x,unsigned n,char **paths)
         if(i && !k9exports(x,m,paths[i-1]))return 0;
     }
     if(!k14place(g))return 0;
+    for(i=1;i<g->count;i++){
+        m=&g->files[i];
+        for(j=0;j<m->symbols;j++)
+            if(!k15forward(x,m,m->start+j))return 0;
+    }
     for(i=0;i<g->count;i++)if(!k9imports(x,&g->files[i]))return 0;
     /* Transitive closure. Refuse cycles and grants unreachable from the EXE. */
     for(i=1;i<g->count;i++)
         for(j=0;j<g->count;j++)
             if(g->files[j].edges&(1U<<i))g->files[j].edges|=g->files[i].edges;
     for(i=1;i<g->count;i++)if(g->files[i].edges&(1U<<i))return 0;
-    return g->files[0].edges==(1U<<g->count)-2;
+    /* Even dormant forwarders participate in cycle checks. They cannot
+     * justify an unused grant. In a DAG every DLL needs a real incoming
+     * import or a traversed hop, leaving the EXE as the sole root. */
+    return g->files[0].edges==(1U<<g->count)-2 && x->bound==g->files[0].edges;
 }
 
 static void

@@ -207,7 +207,7 @@ def gnu_pair(folder):
 SITES = 0x10000
 
 
-def movable(name, dep=None, count=1024, base=0x180000000, dirty=False):
+def movable(name, dep=None, count=1024, base=0x180000000, dirty=False, answer=41):
     """Exercise relocations across pages. Validate pointers inside guest code."""
     result = image(base, name, dep, exports=IMPORTS if dep else 1)
     assert len(result) <= RAW+SITES-DATA
@@ -247,7 +247,7 @@ def movable(name, dep=None, count=1024, base=0x180000000, dirty=False):
         call(code, 0)
         code.extend(bytes.fromhex('4883c428 83c001 c3'))
     else:
-        code.extend(bytes.fromhex('b829000000 c3'))
+        code.extend(struct.pack('<BIB', 0xb8, answer, 0xc3))
     result[512:512+len(code)] = code
     struct.pack_into('<I', result, 0x188+8, len(code))
     return result
@@ -258,3 +258,70 @@ def rebase_images(folder):
     (folder/'base.dll').write_bytes(image(0x180000000, 'base.dll'))
     (folder/'rebase.exe').write_bytes(image(PREFERRED, dep='shift.dll', imports=IMPORTS,
                                              pressure=True, delayed=DELAYED, provider=0x200000000))
+
+
+def linked_forwarder(folder, linker=None):
+    """GNU name or LLVM ordinal forwarder. Keep all linker outputs unchanged."""
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        def run(*args, source=None):
+            subprocess.run(args, cwd=tmp, check=True, text=True, input=source)
+
+        call_value = ('movabs $__imp_value,%rdx\ncall *(%rdx)' if linker
+                      else 'call *__imp_value(%rip)')
+        for unit, code in [('calc', '.global answer\nanswer: mov $42,%eax\nret'),
+                           ('stub', 'ud2'),
+                           ('app', '.global start\nstart: sub $40,%rsp\n' + call_value
+                            + '\nadd $40,%rsp\nsub $42,%eax\nret')]:
+            run('as', '--64', '-o', unit+'.o', source='.text\n'+code+'\n')
+            if linker:
+                run('objcopy', '-O', 'pe-x86-64', unit+'.o', unit+'.obj')
+        if linker:
+            flags = [linker, '/fixed', '/nodefaultlib', '/subsystem:console', '/timestamp:0']
+            run(*flags, '/dll', '/noentry', '/export:answer', '/out:calc.dll', 'calc.obj')
+            run(*flags, '/dll', '/noentry', '/export:value=calc.#1', '/base:0x1c0000000',
+                '/out:relay.dll', 'stub.obj')
+            run(*flags, '/entry:start', '/out:fwd.exe', 'app.obj', 'relay.lib')
+        else:
+            (Path(tmp)/'relay.def').write_text('LIBRARY relay.dll\nEXPORTS\n value = CaLc.answer\n')
+            flags = ['ld', '-mi386pep', '--disable-reloc-section', '--disable-dynamicbase',
+                     '--no-insert-timestamp', '--subsystem', 'console']
+            run(*flags, '--image-base', '0x180000000', '--dll', '--export-all-symbols',
+                '-e', '0', '-o', 'calc.dll', 'calc.o')
+            run(*flags, '--image-base', '0x1c0000000', '--dll', '--out-implib', 'relay.a',
+                '-e', '0', '-o', 'relay.dll', 'relay.def', 'stub.o')
+            run(*flags, '--image-base', '0x400000', '-e', 'start', '-o', 'fwd.exe',
+                'app.o', 'relay.a')
+        for name in ('fwd.exe', 'relay.dll', 'calc.dll'):
+            (folder/name).write_bytes((Path(tmp)/name).read_bytes())
+
+
+def forwarder(name, base, targets, ordinal=1):
+    """Replace selected EAT slots with forwarders. None keeps the code export."""
+    result = image(base, name, exports=len(targets))
+    struct.pack_into('<I', result, RAW+64+16, ordinal)
+    functions, = struct.unpack_from('<I', result, RAW+64+28)
+    for i, target in enumerate(targets):
+        if target is None:
+            continue
+        struct.pack_into('<I', result, RAW+functions-DATA+4*i, DATA+len(result)-RAW)
+        result.extend(target.encode('ascii')+b'\0')
+    # Terminate the directory at the last NUL, before raw section padding.
+    struct.pack_into('<I', result, OPT+116, len(result)-RAW-64)
+    result.extend(bytes(-len(result) % 512))
+    struct.pack_into('<I', result, 0x188+40+16, len(result)-RAW)
+    return result
+
+
+def forward_images(folder):
+    """A three-hop chain ending at a rebased provider. Only worker returns 42."""
+    (folder/'chain.exe').write_bytes(image(PREFERRED, dep='front.dll', imports=IMPORTS,
+                                            pressure=True, delayed=DELAYED))
+    (folder/'front.dll').write_bytes(forwarder('front.dll', 0x180000000,
+                                               ['Via.#65535']*IMPORTS))
+    (folder/'via.dll').write_bytes(forwarder('via.dll', 0x1c0000000,
+                                             [None, 'mid.func0000'], ordinal=65534))
+    (folder/'mid.dll').write_bytes(forwarder('mid.dll', 0x240000000, ['WORKER.#1']))
+    (folder/'worker.dll').write_bytes(movable('worker.dll', answer=42))
