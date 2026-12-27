@@ -84,3 +84,6 @@ and shared offsets, pread, readv, EBADF, overlapping copies, a 3 MiB resize
 and writev. The M8 native workflow replays both binaries plus both M7
 descriptor probes and both M21 Objective-C clients. The tos1_m22 record in
 qualification.json contains input and output hashes and six sets of counters.
+
+For private writable files, directory descriptors and explicit child images,
+see the [M23 extension](TOS1-M23.md).

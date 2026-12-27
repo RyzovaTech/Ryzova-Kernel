@@ -10,6 +10,7 @@ m22_control(M20Graph *g,unsigned fd,unsigned cmd,unsigned value,Mac21Word *r)
     unsigned target;
     if(cmd==1){*r=(p->cloexec>>fd)&1;return 1;}
     if(cmd==3){
+        if(d->node){*r=d->nonblock|d->access|d->append;return 1;}
         *r=d->nonblock | (d->kind==M22Writer || d->kind==M22Output || d->kind==M22Error);
         return 1;
     }
@@ -22,9 +23,10 @@ m22_control(M20Graph *g,unsigned fd,unsigned cmd,unsigned value,Mac21Word *r)
         if(value>1)return m22_errno(g,r,UINT64_MAX,22);
         p->cloexec=(p->cloexec&~(1U<<fd))|(value<<fd);
     }else if(cmd==4){
-        if(value&~7U)return m22_errno(g,r,UINT64_MAX,22);
+        if(value&~(d->kind==M23Local?15U:7U))return m22_errno(g,r,UINT64_MAX,22);
         if((value&4) && d->kind<=M22Error)return m22_errno(g,r,UINT64_MAX,45);
         d->nonblock=value&4;
+        d->append=value&8;
     }else{
         if(value>=M22Fds)return m22_errno(g,r,UINT64_MAX,22);
         target=m22_slot(p,value);
@@ -45,6 +47,7 @@ m22_ready(Mac22 *p,Mac22Fd *d)
     if(d->kind==M22Reader)return (q->used?1:0) | (!q->writers?16:0);
     if(d->kind==M22Writer)return !q->readers?8:q->used<M22PipeSize?4:0;
     if(d->kind==M22Input)return p->options.input?0:1;
+    if(d->kind==M23Local)return (d->access!=1?1:0)|(d->access?4:0);
     return d->kind==M22File?1:4;
 }
 

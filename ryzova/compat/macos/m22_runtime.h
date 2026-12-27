@@ -8,17 +8,20 @@ enum {
     M22CallLimit=65536, M22WorkLimit=128*1024*1024, M22IOLimit=8*1024*1024,
     M22StringLimit=1024*1024
 };
+#include "m23_types.h"
 typedef struct Mac22Opts Mac22Opts;
 typedef struct Mac22Fd Mac22Fd;
 typedef struct Mac22Pipe Mac22Pipe;
 typedef struct Mac22 Mac22;
 struct Mac22Opts {
-    int enabled, input, argc;
+    int enabled, input, argc, vfs;
+    char *program, *image;
     char *alias, *path, **argv;
 };
-enum { M22Input=1, M22Output, M22Error, M22File, M22Reader, M22Writer };
+enum { M22Input=1, M22Output, M22Error, M22File, M22Reader, M22Writer, M23Local };
 struct Mac22Fd {
-    unsigned refs, kind, pipe, nonblock;
+    unsigned refs, kind, pipe, nonblock, access, append;
+    Mac23Node *node;
     uint64_t offset;
 };
 struct Mac22Pipe {
@@ -29,9 +32,14 @@ struct Mac22 {
     Mac22Opts options;
     Mac8Heap heap;
     Mac22Fd *fd[M22Fds], description[M22Fds];
-    Mac22Pipe pipes[M22Pipes];
+    Mac22Pipe storage[M22Pipes], *pipes;
+    Mac23World *world;
+    Mac23Node *cwd;
+    Mac23Task *task;
+    Mac23Stream streams[M23Streams];
+    unsigned mask, pid, cpu;
     int file;
-    uint64_t length, base, area, imports;
+    uint64_t length, base, area, imports[2];
     unsigned cloexec, calls, work, input, output, moved, opens, allocations, peak, errors;
     unsigned char buf[PgSize], other[PgSize];
 };
@@ -51,10 +59,12 @@ static const char *m22_names[]={
 };
 #define M22_FDS (sizeof m22_fds/sizeof m22_fds[0])
 #define M22_COUNT (M22_FDS+sizeof m22_names/sizeof m22_names[0])
+#define M23_COUNT (M22_COUNT+sizeof m23_names/sizeof m23_names[0])
 
 static const char *
 m22_name(unsigned i)
 {
+    if(i>=M22_COUNT)return m23_names[i-M22_COUNT];
     return i<M22_FDS?m22_fds[i]:m22_names[i-M22_FDS];
 }
 
@@ -62,9 +72,9 @@ static uint64_t
 m22_bind(Mac22 *p,const char *name)
 {
     unsigned i;
-    for(i=0;i<M22_COUNT && i<64;i++){
+    for(i=0;i<(p->options.vfs?M23_COUNT:M22_COUNT) && i<128;i++){
         if(strcmp(name,m22_name(i)))continue;
-        p->imports|=UINT64_C(1)<<i;
+        p->imports[i/64]|=UINT64_C(1)<<(i%64);
         return M22_BASE+16*i;
     }
     return 0;
@@ -77,6 +87,14 @@ m22_parse(Mac22Opts *o,int *count,char ***args,int inspect)
     int i=2,n=*count,j;
     unsigned k;
     o->enabled=1;
+    if(i<n && !strcmp(v[i],"--vfs")){
+        o->vfs=1;i++;
+        if(i<n && !strcmp(v[i],"--child")){
+            if(i+3>=n || !*v[i+1] || !*v[i+2] || strlen(v[i+1])>255 ||
+               strchr(v[i+1],'/') || !strcmp(v[i+1],".") || !strcmp(v[i+1],".."))return 0;
+            o->program=v[i+1];o->image=v[i+2];i+=3;
+        }
+    }
     if(i<n && !strcmp(v[i],"--stdin")){o->input=1;i++;}
     if(i<n && !strcmp(v[i],"--read-only")){
         if(i+3>=n)return 0;
@@ -137,6 +155,7 @@ m22_errno(M20Graph *g,Mac21Word *result,uint64_t value,unsigned error)
 
 #include "m22_memory.h"
 #include "m22_fd.h"
+#include "m23_process.h"
 
 /* The first page stores errno, argc, pointers and the two null-terminated
  * vectors. The next three pages store the strings. No host environment
@@ -152,12 +171,15 @@ m22_start(M20Graph *g,PgSegment *heap)
     unsigned i,k,n,used=0;
     int j;
     char *arg;
-    if(s->ceiling-s->brk<M22Storage){g->error="posix-space";return 0;}
-    if(o->path && !m22_grant(p)){g->error="posix-grant";return 0;}
+    unsigned bytes=M22Storage+(o->vfs?M23DirBytes:0);
+    p->pipes=p->storage;
+    p->cpu=g->page;
+    if(s->ceiling-s->brk<bytes){g->error="posix-space";return 0;}
+    if(!p->task && o->path && !m22_grant(p)){g->error="posix-grant";return 0;}
     p->base=s->brk;
     p->area=p->base+M22ArgBytes;
-    heap->memory_bytes+=M22Storage;
-    heap->map_end=s->brk=p->area+Mac8HeapBytes;
+    heap->memory_bytes+=bytes;
+    heap->map_end=s->brk=p->base+bytes;
     io->argc=o->argc;
     io->argv=p->base+64;
     io->envp=io->argv+(io->argc+1)*8;
@@ -182,7 +204,8 @@ m22_start(M20Graph *g,PgSegment *heap)
             n-=k;arg+=k;next+=k;
         }
     }
-    for(i=0;i<3;i++)m22_attach(p,i,M22Input+i,0);
+    if(!p->task)for(i=0;i<3;i++)m22_attach(p,i,M22Input+i,0);
+    if(o->vfs && !m23_start(p)){g->error="vfs-start";return 0;}
     return 1;
 }
 
@@ -193,14 +216,19 @@ m22_call(M20Graph *g,Mac21Word pc,Mac21Word *a,Mac21Word *r)
     const char *name;
     unsigned i;
     unsigned char ptr[8];
-    if(pc%16 || pc-M22_BASE>=M22_COUNT*16)return 0;
+    if(pc%16 || pc-M22_BASE>=M23_COUNT*16)return 0;
     i=(unsigned)((pc-M22_BASE)/16);
-    if(i>=64 || !(p->imports&(UINT64_C(1)<<i)))return 0;
+    if(i>=128 || !(p->imports[i/64]&(UINT64_C(1)<<(i%64))))return 0;
     if(p->calls>=M22CallLimit){g->error="posix-budget";return 0;}
     p->calls++;
     name=m22_name(i);
     *r=0;
-    if(!strcmp(name,"___error"))*r=p->base;
+    if(i>=M22_COUNT){
+        if(!p->world || !m23_service(g,name,a,r)){
+            if(!g->error)g->error="vfs-service";
+            return 0;
+        }
+    }else if(!strcmp(name,"___error"))*r=p->base;
     else if(!strcmp(name,"__NSGetArgc"))*r=p->base+4;
     else if(!strcmp(name,"__NSGetArgv"))*r=p->base+8;
     else if(!strcmp(name,"__NSGetEnviron"))*r=p->base+16;
@@ -225,6 +253,8 @@ m22_finish(Mac22 *p)
 {
     unsigned i;
     for(i=0;i<M22Fds;i++)if(p->fd[i])m22_close(p,i);
+    if(p->world)m23_finish(p);
+    if(p->task){free(p);return;}
     if(p->file>=0)close(p->file);
 #ifdef CW_PLAN9
     fprint(2,"M22_POSIX services=%ud work=%ud input=%ud output=%ud pipe_bytes=%ud opens=%ud allocs=%ud peak_blocks=%ud live_blocks=%ud errors=%ud\n",

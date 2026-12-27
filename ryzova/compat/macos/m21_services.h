@@ -62,7 +62,7 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
 static int
 m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
 {
-    Mac21Word args[5],result;
+    Mac21Word args[6],result;
     uint64_t ret,sp=m->r[4];
     int action;
     /* An optimized main can tail-jump to a system stub, leaving only
@@ -76,6 +76,7 @@ m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
     args[2]=m->r[2];
     args[3]=m->r[1];
     args[4]=m->r[8];
+    args[5]=m->r[9];
     action=m21_service(g,m->ip,args,&result);
     if(action==Mac22Exit || (tail && action==Mac21Return)){
         m->exit_code=result&255;

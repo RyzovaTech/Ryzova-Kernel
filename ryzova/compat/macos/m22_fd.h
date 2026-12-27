@@ -31,6 +31,7 @@ m22_attach(Mac22 *p,unsigned fd,unsigned kind,unsigned pipe)
     for(i=0;i<M22Fds;i++){
         d=&p->description[i];
         if(d->refs)continue;
+        memset(d,0,sizeof *d);
         d->refs=1;
         d->nonblock=0;
         d->offset=0;
@@ -43,13 +44,19 @@ m22_attach(Mac22 *p,unsigned fd,unsigned kind,unsigned pipe)
     }
 }
 
+#include "m23_nodes.h"
+
 static void
 m22_close(Mac22 *p,unsigned fd)
 {
     Mac22Fd *d=p->fd[fd];
+    unsigned i;
+    for(i=0;i<M23Streams;i++)
+        if(p->streams[i].fd==fd)p->streams[i].description=NULL;
     p->cloexec&=~(1U<<fd);
     p->fd[fd]=NULL;
     if(--d->refs)return;
+    if(d->node)m23_release(p->world,d->node);
     if(d->kind==M22Reader)p->pipes[d->pipe].readers--;
     if(d->kind==M22Writer)p->pipes[d->pipe].writers--;
 }
@@ -103,9 +110,10 @@ static int
 m22_seek(M20Graph *g,Mac22Fd *d,uint64_t delta,unsigned whence,Mac21Word *r)
 {
     uint64_t origin;
-    if(d->kind!=M22File)return m22_errno(g,r,UINT64_MAX,29);
+    if(d->kind!=M22File && d->kind!=M23Local)return m22_errno(g,r,UINT64_MAX,29);
+    if(d->node && d->node->dir)return m22_errno(g,r,UINT64_MAX,21);
     if(whence>2)return m22_errno(g,r,UINT64_MAX,22);
-    origin=whence==0?0:whence==1?d->offset:g->posix->length;
+    origin=whence==0?0:whence==1?d->offset:d->node?d->node->size:g->posix->length;
     /* Both origin and a valid result must fit a signed Darwin off_t. */
     if((origin+delta)>>63)return m22_errno(g,r,UINT64_MAX,22);
     *r=d->offset=origin+delta;
@@ -127,9 +135,13 @@ m22_io(M20Graph *g,Mac22Fd *d,Mac22Vec *v,unsigned count,int writing,
     unsigned char *buf=p->buf;
     long got;
     int ring=d->kind==M22Reader || d->kind==M22Writer;
-    if(writing!=(d->kind==M22Output || d->kind==M22Error || d->kind==M22Writer))
+    if(d->kind==M23Local){
+        if(d->node->dir)return m22_errno(g,r,UINT64_MAX,21);
+        if((writing && !d->access) || (!writing && d->access==1))
+            return m22_errno(g,r,UINT64_MAX,9);
+    }else if(writing!=(d->kind==M22Output || d->kind==M22Error || d->kind==M22Writer))
         return m22_errno(g,r,UINT64_MAX,9);
-    if(positioned && d->kind!=M22File)return m22_errno(g,r,UINT64_MAX,29);
+    if(positioned && d->kind!=M22File && d->kind!=M23Local)return m22_errno(g,r,UINT64_MAX,29);
     if(positioned && offset>>63)return m22_errno(g,r,UINT64_MAX,22);
     if(!positioned)offset=d->offset;
     for(i=0;i<count;i++){
@@ -138,6 +150,15 @@ m22_io(M20Graph *g,Mac22Fd *d,Mac22Vec *v,unsigned count,int writing,
         total+=(unsigned)v[i].size;
     }
     if(!total)return 1;
+    if(d->kind==M23Local){
+        if(!writing){
+            if(offset>=d->node->size)return 1;
+            if(total>d->node->size-offset)total=(unsigned)(d->node->size-offset);
+        }else{
+            if(!positioned && d->append)offset=d->node->size;
+            if(offset>M23Size-total)return m22_errno(g,r,UINT64_MAX,27);
+        }
+    }
     if(d->kind==M22Input && !p->options.input)return 1;
     if(d->kind==M22File){
         if(offset>=p->length)return 1;
@@ -155,13 +176,20 @@ m22_io(M20Graph *g,Mac22Fd *d,Mac22Vec *v,unsigned count,int writing,
         g->error="posix-io-budget";
         return 0;
     }
+    if(d->kind==M23Local && writing && !m23_reserve(p->world,d->node,offset,total))
+        return m22_errno(g,r,UINT64_MAX,28);
     for(i=0;i<count && done<total;i++){
         while(v[i].size && done<total){
             n=total-done;
             if(n>PgSize)n=PgSize;
             if(n>v[i].size)n=(unsigned)v[i].size;
             if(writing && !m22_copy(g,v[i].at,buf,n,PgR))return 0;
-            if(ring){
+            if(d->kind==M23Local){
+                m23_transfer(d->node,offset+done,buf,n,writing);
+                got=n;
+                if(writing)p->output+=n;
+                else p->input+=n;
+            }else if(ring){
                 pos=writing?(q->head+q->used)%M22PipeSize:q->head;
                 k=M22PipeSize-pos;
                 if(k>n)k=n;
@@ -190,7 +218,7 @@ m22_io(M20Graph *g,Mac22Fd *d,Mac22Vec *v,unsigned count,int writing,
                 else p->input+=got;
             }
             if(!writing && !m22_copy(g,v[i].at,buf,(unsigned)got,PgW))return 0;
-            if(d->kind==M22File && !positioned)d->offset+=got;
+            if((d->kind==M22File || d->kind==M23Local) && !positioned)d->offset=offset+done+got;
             done+=got;
             if(got<(long)n || d->kind==M22Input){*r=done;return 1;}
             v[i].size-=n;
@@ -202,6 +230,7 @@ m22_io(M20Graph *g,Mac22Fd *d,Mac22Vec *v,unsigned count,int writing,
 }
 
 #include "m22_events.h"
+#include "m23_vfs.h"
 
 static int
 m22_fd(M20Graph *g,const char *name,Mac21Word *a,Mac21Word *r)
@@ -215,7 +244,10 @@ m22_fd(M20Graph *g,const char *name,Mac21Word *a,Mac21Word *r)
     int writing,positioned;
     if(!strcmp(name,"_poll"))return m22_poll(g,a,r);
     if(!strncmp(name,"_select",7))return m22_select(g,a,r);
-    if(!strcmp(name,"_open"))return m22_open(g,a[0],(unsigned)a[1],r);
+    if(!strcmp(name,"_open")){
+        if(p->world)return m23_open(g,M23Cwd,a[0],(unsigned)a[1],(unsigned)a[2],r);
+        return m22_open(g,a[0],(unsigned)a[1],r);
+    }
     if(!strcmp(name,"_pipe"))return m22_pipe(g,a[0],r);
     if(!strcmp(name,"_puts")){
         d=p->fd[1];
@@ -245,7 +277,8 @@ m22_fd(M20Graph *g,const char *name,Mac21Word *a,Mac21Word *r)
     if(!strcmp(name,"_isatty"))return m22_errno(g,r,0,25);
     if(!strcmp(name,"_lseek"))return m22_seek(g,d,a[1],(unsigned)a[2],r);
     writing=!strcmp(name,"_write") || !strcmp(name,"_writev");
-    positioned=!strcmp(name,"_pread");
+    positioned=!strcmp(name,"_pread") || !strcmp(name,"_pwrite");
+    if(!strcmp(name,"_pwrite"))writing=1;
     if(!strcmp(name,"_writev") || !strcmp(name,"_readv")){
         n=(unsigned)a[2];
         if(!n || n>M22Vectors)return m22_errno(g,r,UINT64_MAX,22);

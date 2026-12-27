@@ -19,6 +19,7 @@ import compact_macos_m19_check as m19
 import compact_macos_m20_check as m20
 import compact_macos_m21_check as m21
 import compact_macos_m22_check as m22
+import compact_macos_m23_check as m23
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
@@ -465,6 +466,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 m20_checks = m20.guest_checks(commands, markers, output, url, references)
                 m21_checks = m21.guest_checks(commands, markers, output, url, references)
                 m22_checks = m22.guest_checks(commands, markers, output, url, references)
+                m23_checks = m23.guest_checks(commands, markers, output, url, references)
                 for key in PROBES:
                     probe_checks(commands, markers, output, url, key, probes[key])
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
@@ -545,7 +547,10 @@ def verify(image, bootstrap, references, output, sqlite=False):
                     # Budget the extra guest work without changing the dialog
                     # deadline, instruction limits or required evidence.
                     stream_seconds = len(binaries) * (20 + 2 * 20)
-                    run = session(image, commands, output, 'fresh', 240 + stream_seconds, markers)
+                    # M23 adds two downloads and two launches per CPU,
+                    # one of which also starts a second interpreter.
+                    vfs_seconds = 15 * len(binaries)
+                    run = session(image, commands, output, 'fresh', 240 + stream_seconds + vfs_seconds, markers)
                     remote_route = transport_evidence(route, commit, run)
         finally:
             server.shutdown()
@@ -634,6 +639,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt["tos1_m20"] = m20.guest_receipt(run, m20_checks, digest_line)
         receipt["tos1_m21"] = m21.guest_receipt(run, m21_checks, digest_line)
         receipt["tos1_m22"] = m22.guest_receipt(run, m22_checks, digest_line)
+        receipt["tos1_m23"] = m23.guest_receipt(run, m23_checks, digest_line)
         for key, (_, _, label, _) in PROBES.items():
             receipt[label.lower()] = probe_receipt(run, key, probes[key])
         input_digest = hashlib.sha256(INPUT).hexdigest()

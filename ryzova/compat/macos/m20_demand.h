@@ -116,7 +116,7 @@ m20_report(M20Graph *g,PgPool *pool,int status,unsigned steps,unsigned code)
 }
 
 static int
-m20_run(int argc,char **argv)
+m20_launch(int argc,char **argv,Mac23Task *task)
 {
     char *paths[M20Files];
     unsigned files=1,steps=0,code=0,i;
@@ -156,6 +156,7 @@ m20_run(int argc,char **argv)
         if(!g->posix){free(g);return 65;}
         memset(g->posix,0,sizeof *g->posix);
         g->posix->options=opts;
+        g->posix->task=task;
         g->posix->file=-1;
     }
     g->files=files;
@@ -165,10 +166,11 @@ m20_run(int argc,char **argv)
     pool.limit=limit*(RyzMemMiB/PgSize);
     pool.demand=1;
     if(m20_plan(g,paths,inspect)){
-        if(inspect)status=CW_OK;
+        if(task && g->page!=task->parent->cpu)g->error="child-cpu";
+        else if(inspect)status=CW_OK;
         else if(swapmib && !pg_swap_open(&store,&pool,swapmib))g->error="swap-open";
         else if(pg_start(&space,&pool,g->image.loads,g->image.count,g,m20_fill,
-                         (objc?Mac21Storage:0)+(g->posix?M22Storage:0))){
+                         (objc?Mac21Storage:0)+(g->posix?M22Storage:0)+(opts.vfs?M23DirBytes:0))){
             if(!m21_prepare(g,&space)){
                 if(!g->error)g->error="objc-metadata";
             }else if(g->page==16384)
@@ -185,8 +187,18 @@ m20_run(int argc,char **argv)
     }
     for(i=0;i<files;i++)if(g->file[i].fd>=0)close(g->file[i].fd);
     if(g->posix)m22_finish(g->posix);
-    m20_report(g,&pool,status,steps,code);
+    if(task){
+        task->ok=!status && !pool.live && !pool.packed;
+        task->code=code;
+        task->peak=pool.peak;
+    }else m20_report(g,&pool,status,steps,code);
     free(g);
     if(status || pool.live || pool.packed)return 65;
     return code>255?1:(int)code;
+}
+
+static int
+m20_run(int argc,char **argv)
+{
+    return m20_launch(argc,argv,NULL);
 }

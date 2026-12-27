@@ -16,6 +16,7 @@ import compact_macos_m15_objc as objc
 import compact_macos_m20_check as m20
 import compact_macos_m21_check as m21
 import compact_macos_m22_check as m22
+import compact_macos_m23_check as m23
 
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY_ARGS, QUERY_STDOUT, RELEASE, VERSION_STDOUT
 TARGETS = {
@@ -192,6 +193,7 @@ def capture(arch, out):
               demand_probe=m20.capture(out) if arch=="x86_64" else None,
               paged_objc=m21.capture(arch, out),
               posix_probe=m22.capture(arch, out),
+              vfs_probe=m23.capture(arch, out),
               objc_probe=objc.capture(arch, out),
               **{key: capture_probe(arch, out, key) for key in PROBES},
               **plist_hashes))
@@ -212,6 +214,8 @@ def audit(references, runner, out, limits):
             m21.verify(arch, directory, receipt["paged_objc"])
         if "posix_probe" in receipt:
             m22.verify(arch, directory, receipt["posix_probe"])
+        if "vfs_probe" in receipt:
+            m23.verify(arch, directory, receipt["vfs_probe"])
         objc.verify(arch, directory, receipt["objc_probe"])
         for key, (probe_name, _, _, _) in PROBES.items():
             verify_probe(arch, key, (directory/probe_name).read_bytes(), receipt[key])
