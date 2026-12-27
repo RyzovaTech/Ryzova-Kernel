@@ -9,12 +9,13 @@ enum {
     M22StringLimit=1024*1024
 };
 #include "m23_types.h"
+#include "m24_types.h"
 typedef struct Mac22Opts Mac22Opts;
 typedef struct Mac22Fd Mac22Fd;
 typedef struct Mac22Pipe Mac22Pipe;
 typedef struct Mac22 Mac22;
 struct Mac22Opts {
-    int enabled, input, argc, vfs;
+    int enabled, input, argc, vfs, ipc;
     char *program, *image;
     char *alias, *path, **argv;
 };
@@ -34,12 +35,13 @@ struct Mac22 {
     Mac22Fd *fd[M22Fds], description[M22Fds];
     Mac22Pipe storage[M22Pipes], *pipes;
     Mac23World *world;
+    Mac24 *ipc;
     Mac23Node *cwd;
     Mac23Task *task;
     Mac23Stream streams[M23Streams];
     unsigned mask, pid, cpu;
     int file;
-    uint64_t length, base, area, imports[2];
+    uint64_t length, base, area, imports[3];
     unsigned cloexec, calls, work, input, output, moved, opens, allocations, peak, errors;
     unsigned char buf[PgSize], other[PgSize];
 };
@@ -61,9 +63,12 @@ static const char *m22_names[]={
 #define M22_COUNT (M22_FDS+sizeof m22_names/sizeof m22_names[0])
 #define M23_COUNT (M22_COUNT+sizeof m23_names/sizeof m23_names[0])
 
+#define M24_COUNT (M23_COUNT+sizeof m24_names/sizeof m24_names[0])
+
 static const char *
 m22_name(unsigned i)
 {
+    if(i>=M23_COUNT)return m24_names[i-M23_COUNT];
     if(i>=M22_COUNT)return m23_names[i-M22_COUNT];
     return i<M22_FDS?m22_fds[i]:m22_names[i-M22_FDS];
 }
@@ -72,7 +77,12 @@ static uint64_t
 m22_bind(Mac22 *p,const char *name)
 {
     unsigned i;
-    for(i=0;i<(p->options.vfs?M23_COUNT:M22_COUNT) && i<128;i++){
+    unsigned limit=p->options.ipc?M24_COUNT:p->options.vfs?M23_COUNT:M22_COUNT;
+    if(p->options.ipc){
+        for(i=0;i<sizeof m24_globals/sizeof m24_globals[0];i++)
+            if(!strcmp(name,m24_globals[i]))return M24Global+16*i;
+    }
+    for(i=0;i<limit && i<192;i++){
         if(strcmp(name,m22_name(i)))continue;
         p->imports[i/64]|=UINT64_C(1)<<(i%64);
         return M22_BASE+16*i;
@@ -89,6 +99,7 @@ m22_parse(Mac22Opts *o,int *count,char ***args,int inspect)
     o->enabled=1;
     if(i<n && !strcmp(v[i],"--vfs")){
         o->vfs=1;i++;
+        if(i<n && !strcmp(v[i],"--ipc")){o->ipc=1;i++;}
         if(i<n && !strcmp(v[i],"--child")){
             if(i+3>=n || !*v[i+1] || !*v[i+2] || strlen(v[i+1])>255 ||
                strchr(v[i+1],'/') || !strcmp(v[i+1],".") || !strcmp(v[i+1],".."))return 0;
@@ -156,6 +167,7 @@ m22_errno(M20Graph *g,Mac21Word *result,uint64_t value,unsigned error)
 #include "m22_memory.h"
 #include "m22_fd.h"
 #include "m23_process.h"
+#include "m24_runtime.h"
 
 /* The first page stores errno, argc, pointers and the two null-terminated
  * vectors. The next three pages store the strings. No host environment
@@ -171,7 +183,7 @@ m22_start(M20Graph *g,PgSegment *heap)
     unsigned i,k,n,used=0;
     int j;
     char *arg;
-    unsigned bytes=M22Storage+(o->vfs?M23DirBytes:0);
+    unsigned bytes=M22Storage+(o->vfs?M23DirBytes:0)+(o->ipc?M24Storage:0);
     p->pipes=p->storage;
     p->cpu=g->page;
     if(s->ceiling-s->brk<bytes){g->error="posix-space";return 0;}
@@ -206,6 +218,7 @@ m22_start(M20Graph *g,PgSegment *heap)
     }
     if(!p->task)for(i=0;i<3;i++)m22_attach(p,i,M22Input+i,0);
     if(o->vfs && !m23_start(p)){g->error="vfs-start";return 0;}
+    if(o->ipc && !m24_start(g)){g->error="ipc-start";return 0;}
     return 1;
 }
 
@@ -216,14 +229,19 @@ m22_call(M20Graph *g,Mac21Word pc,Mac21Word *a,Mac21Word *r)
     const char *name;
     unsigned i;
     unsigned char ptr[8];
-    if(pc%16 || pc-M22_BASE>=M23_COUNT*16)return 0;
+    if(pc%16 || pc-M22_BASE>=M24_COUNT*16)return 0;
     i=(unsigned)((pc-M22_BASE)/16);
-    if(i>=128 || !(p->imports[i/64]&(UINT64_C(1)<<(i%64))))return 0;
+    if(i>=192 || !(p->imports[i/64]&(UINT64_C(1)<<(i%64))))return 0;
     if(p->calls>=M22CallLimit){g->error="posix-budget";return 0;}
     p->calls++;
     name=m22_name(i);
     *r=0;
-    if(i>=M22_COUNT){
+    if(i>=M23_COUNT){
+        if(!p->ipc || !m24_service(g,name,a,r)){
+            if(!g->error)g->error="ipc-service";
+            return 0;
+        }
+    }else if(i>=M22_COUNT){
         if(!p->world || !m23_service(g,name,a,r)){
             if(!g->error)g->error="vfs-service";
             return 0;
@@ -253,6 +271,7 @@ m22_finish(Mac22 *p)
 {
     unsigned i;
     for(i=0;i<M22Fds;i++)if(p->fd[i])m22_close(p,i);
+    if(p->ipc)m24_finish(p);
     if(p->world)m23_finish(p);
     if(p->task){free(p);return;}
     if(p->file>=0)close(p->file);

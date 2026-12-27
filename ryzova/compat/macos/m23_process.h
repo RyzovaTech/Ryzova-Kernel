@@ -4,7 +4,7 @@
 typedef struct Mac23Launch Mac23Launch;
 struct Mac23Launch {
     Mac23Task task;
-    char *argv[M22Args+6];
+    char *argv[M22Args+7];
     char data[M22ArgBytes-PgSize];
 };
 
@@ -15,7 +15,7 @@ m23_spawn(M20Graph *g,Mac21Word *a,Mac21Word *r)
     Mac23World *w=p->world;
     Mac23Launch *launch;
     unsigned char ptr[8];
-    unsigned i,used=0;
+    unsigned i,used=0,first=3;
     uint64_t value;
     char *name;
     int error;
@@ -42,8 +42,9 @@ m23_spawn(M20Graph *g,Mac21Word *a,Mac21Word *r)
     launch->argv[0]="1";
     launch->argv[1]="--posix";
     launch->argv[2]="--vfs";
-    launch->argv[3]=p->options.image;
-    launch->argv[4]="--";
+    if(p->ipc)launch->argv[first++]="--ipc";
+    launch->argv[first++]=p->options.image;
+    launch->argv[first++]="--";
     for(i=0;i<=M22Args;i++){
         if(a[4]>UINT64_MAX-8*i || !m22_span(g,a[4]+8*i,8,PgR) ||
            !m22_copy(g,a[4]+8*i,ptr,8,PgR)){*r=14;goto done;}
@@ -53,11 +54,11 @@ m23_spawn(M20Graph *g,Mac21Word *a,Mac21Word *r)
         name=launch->data+used;
         error=m23_string(g,value,name,sizeof launch->data-used);
         if(error){*r=error==63?7:error;goto done;}
-        launch->argv[5+i]=name;
+        launch->argv[first+i]=name;
         used+=strlen(name)+1;
     }
-    if(!i || !*launch->argv[5]){*r=22;goto done;}
-    m20_launch(5+i,launch->argv,&launch->task);
+    if(!i || !*launch->argv[first]){*r=22;goto done;}
+    m20_launch(first+i,launch->argv,&launch->task);
     if(!launch->task.ok){*r=8;goto done;}
     if(launch->task.peak>w->childpeak)w->childpeak=launch->task.peak;
     w->status[w->started++]=(launch->task.code&255)<<8;

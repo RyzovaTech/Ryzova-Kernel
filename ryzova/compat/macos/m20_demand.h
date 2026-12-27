@@ -9,7 +9,7 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
     unsigned module=(unsigned)(tag/M20_STRIDE),i,j;
     M20Patch *p;
     M20File *f;
-    uint64_t off=tag%M20_STRIDE;
+    uint64_t off=tag%M20_STRIDE,target;
     if(module>=g->files || bytes>PgSize)return 0;
     f=&g->file[module];
     if(off>f->length || bytes>f->length-off || !dm_read(&f->fd,off,buf,bytes)){
@@ -29,7 +29,11 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
             if(!p->target){g->error="lazy-symbol";return 0;}
             g->resolved++;
         }
-        for(j=0;j<8;j++)buf[p->tag-tag+j]=(unsigned char)(p->target>>(8*j));
+        target=p->target;
+        /* Data imports need the guest arena chosen after link planning. */
+        if(g->posix && g->posix->options.ipc && (target==M24Global || target==M24Global+16))
+            target=g->posix->base+40+(target-M24Global)/4;
+        for(j=0;j<8;j++)buf[p->tag-tag+j]=(unsigned char)(target>>(8*j));
         g->applied++;
     }
     return 1;
@@ -170,7 +174,8 @@ m20_launch(int argc,char **argv,Mac23Task *task)
         else if(inspect)status=CW_OK;
         else if(swapmib && !pg_swap_open(&store,&pool,swapmib))g->error="swap-open";
         else if(pg_start(&space,&pool,g->image.loads,g->image.count,g,m20_fill,
-                         (objc?Mac21Storage:0)+(g->posix?M22Storage:0)+(opts.vfs?M23DirBytes:0))){
+                         (objc?Mac21Storage:0)+(g->posix?M22Storage:0)+(opts.vfs?M23DirBytes:0)+
+                         (opts.ipc?M24Storage:0))){
             if(!m21_prepare(g,&space)){
                 if(!g->error)g->error="objc-metadata";
             }else if(g->page==16384)

@@ -77,3 +77,6 @@ images and runs both workloads on each CPU profile. The tos1_m23 section of
 qualification.json records digests and counters. M22 and M20 counters
 describe the parent. M23_VFS covers the namespace, waits and child peak.
 The fresh session allows 15 additional seconds per CPU for this work.
+
+Add [M24](TOS1-M24.md) for task-local Mach rights, named mailboxes,
+XPC objects and synchronous Ryzova service requests.
