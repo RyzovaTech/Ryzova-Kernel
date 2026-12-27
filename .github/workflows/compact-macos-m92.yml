@@ -82,12 +82,22 @@ jobs:
         with:
           pattern: macos-m92-sqlite-*
           path: references
+      # Reuse the Phase 3 input for this PR. Verify both sources before decompression.
+      - name: Restore pinned 9front build image
+        uses: actions/cache/restore@v4
+        with:
+          path: 9front.qcow2.gz
+          key: ryzova-9front-11952-amd64-qcow2-gz-3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c
       - name: Prepare the pinned native build guest
         run: |
           sudo apt-get -o Acquire::Retries=2 update -qq
           sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends qemu-system-x86 qemu-utils mtools
           bash scripts/verify-foundation.sh
-          curl --fail --location --retry 3 --max-time 600 https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o bootstrap.qcow2.gz
+          if test -f 9front.qcow2.gz; then
+            mv 9front.qcow2.gz bootstrap.qcow2.gz
+          else
+            curl --fail --location --retry 3 --max-time 600 https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o bootstrap.qcow2.gz
+          fi
           echo '3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c  bootstrap.qcow2.gz' | sha256sum -c -
           gzip -dc bootstrap.qcow2.gz > bootstrap.qcow2
           qemu-img create -f qcow2 -F qcow2 -b bootstrap.qcow2 mac-m8.qcow2
