@@ -172,9 +172,10 @@ class Dispatch(DemandFixture):
         for arch in ref.CPUS:
             directory = refs/f'macos-m8-jq-{arch}'
             proof = json.loads((directory/'reference.json').read_text())
-            if 'dispatch_probe' not in proof:
+            if 'paged_dispatch' not in proof:
                 self.skipTest('reference predates M25')
-            app = ref.verify(arch, directory, proof['dispatch_probe'])
+            self.assertIn('dispatch_probe', proof)  # M9 keeps its own reference.
+            app = ref.verify(arch, directory, proof['paged_dispatch'])
             for key, output in ref.OUTPUT.items():
                 s = self.guest(app, output, argv=('probe', key))
                 self.assertEqual(s['completed'], 9 if key == 'work' else 3)

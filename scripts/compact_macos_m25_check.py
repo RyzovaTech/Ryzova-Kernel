@@ -47,7 +47,7 @@ def guest_checks(commands, markers, output, url, references):
     for arch in CPUS:
         directory = references/f'macos-m8-jq-{arch}'
         ref = json.loads((directory/'reference.json').read_text())
-        data = verify(arch, directory, ref['dispatch_probe'])
+        data = verify(arch, directory, ref['paged_dispatch'])
         name = 'gcd25-'+arch
         (output/name).write_bytes(data)
         exe = '/tmp/'+name
