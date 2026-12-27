@@ -7,9 +7,11 @@ trap 'rm -rf "$build"' EXIT
 port=../../../sys/src/9/port
 usb=../../../sys/src/cmd/nusb/lib
 auto=
+profiles=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
+    --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
     *) exit 2 ;;
 esac
@@ -24,6 +26,10 @@ if [ -n "$auto" ]; then
     set -- "$@" -DH19_RUNTIME
     plan="../h19/plan.c ../h15/key.c"
     native=../h15/native.c
+    if [ -n "$profiles" ]; then
+        set -- "$@" -DH20_RUNTIME
+        plan="$plan ../h20/profiles.c"
+    fi
 fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
@@ -58,6 +64,10 @@ fi
     ../h11/capacity.c ../h11/decode.c ../h9/port.c ../h8/config.c ../h8/broker.c ../h7/session.c \
     ../h7/layout.c ../h6/class.c ../h5/module.c ../h5/vm.c ../h4/manifest.c ../h4/store.c ../h3/sdk.c \
     ../h2/host.c "$build"/*.o ../hid.c "$port/ryzovadrvmatch.c" "$usb/m1class.c" -o "$build/h17test"
+if [ -n "$profiles" ]; then
+    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests python3 -B ../h20/tests/profiles.py
+    exit
+fi
 if [ -n "$auto" ]; then
     H17TEST="$build/h17test" PYTHONPATH=tests python3 -B ../h19/tests/plan.py
     exit

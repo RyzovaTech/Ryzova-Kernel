@@ -43,7 +43,8 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False, h20=False):
+    h19 = h19 or h20
     h18 = h18 or h19
     h17 = h17 or h18
     h16 = h16 or h17
@@ -109,6 +110,9 @@ def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=
     if h19:
         inputs.append(LAB + "/h19/mkfile")
         inputs.extend(str(p.relative_to(ROOT)) for p in ROOT.glob(LAB + "/h19/*.[ch]"))
+    if h20:
+        for name in ("h20.h", "profiles.c", "pointer.rzmod", "mkfile"):
+            inputs.append(LAB + "/h20/" + name)
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -234,7 +238,7 @@ def session(disk, output, label, stages, timeout=180, composite=None, manager=No
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action in ("h12-watch", "h13-watch", "h16-guard", "h17-guard", "h18-guard", "h19-guard"):
+                    if action in ("h12-watch", "h13-watch", "h16-guard", "h17-guard", "h18-guard", "h19-guard", "h20-guard"):
                         storage.exercise(request, qmp, wait, data, guest.stdin, start, marker)
                     elif action == "h11-motion":
                         wait(rb"^(?:H8_READY workers=1 protocol=report|" + marker + rb")\r?\n", start)
@@ -499,23 +503,8 @@ def h7tests():
         ("cat /dev/usb/ep3.1/ctl /dev/usb/ep4.1/ctl; ps | grep h[234567]", [])]
 
 
-def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False):
-    h18 = h18 or h19
-    h17 = h17 or h18
-    h16 = h16 or h17
-    h15 = h15 or h16
-    h14 = h14 or h15
-    h13 = h13 or h14
-    h12 = h12 or h13
-    h11 = h11 or h12
-    h10 = h10 or h11
-    h9 = h9 or h10
-    h8 = h8 or h9
-    h7 = h7 or h8
-    h6 = h6 or h7
-    h5 = h5 or h6
-    h4 = h4 or h5
-    h3 = h3 or h4
+def bootstrap(image, output, work, url, hashes):
+    """Build and check the kernel once for disposable guest overlays."""
     def fetch(name, digest):
         return (f"hget {url}/{name}.tgz >/tmp/{name}.tgz && sha1sum -2 256 /tmp/{name}.tgz",
                 [digest + "\t/tmp/" + name + ".tgz"])
@@ -542,6 +531,27 @@ def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=Fa
     setup = [(NETWORK, []), fetch("h2", hashes[1]),
              ("mkdir -p /tmp/src; cd /tmp/src && tar xzf /tmp/h2.tgz && "
               "cd examples/driver-sandbox/h2 && echo H2_UNPACKED", ["H2_UNPACKED"])]
+    return kernel, kernel_sha, raw, setup
+
+
+def verify(image, output, work, url, hashes, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False):
+    h18 = h18 or h19
+    h17 = h17 or h18
+    h16 = h16 or h17
+    h15 = h15 or h16
+    h14 = h14 or h15
+    h13 = h13 or h14
+    h12 = h12 or h13
+    h11 = h11 or h12
+    h10 = h10 or h11
+    h9 = h9 or h10
+    h8 = h8 or h9
+    h7 = h7 or h8
+    h6 = h6 or h7
+    h5 = h5 or h6
+    h4 = h4 or h5
+    h3 = h3 or h4
+    kernel, kernel_sha, raw, setup = bootstrap(image, output, work, url, hashes)
     extra = [
         ("mk h3check && echo H3_CHECK_OK; sha1sum -2 256 h3lab",
          ["PASS H3 class discovery and explicit approval",

@@ -38,6 +38,8 @@ The [H18 group supervisor](h18/README.md) stops new commands to an
 affected set of root ports while other groups continue to serve the terminal.
 [H19 discovery](h19/README.md) automatically groups attached direct xHCI
 ports for that supervisor and keeps uncertain relationships together.
+[H20 profiles](h20/README.md) list per-interface pointer, keyboard presence
+and disk capacity operations for one-use terminal approval.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

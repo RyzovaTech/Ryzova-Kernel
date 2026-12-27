@@ -9,6 +9,9 @@
 #define print printf
 #endif
 #include "h16.h"
+#ifdef H20_RUNTIME
+#include "../h20/h20.h"
+#endif
 
 #ifdef H17_RUNTIME
 #include "../h17/h17.h"
@@ -38,6 +41,9 @@ struct Slot {
 	H16Driver *driver;
 	char ticket[H9Ticket];
 	H16Request request;
+#ifdef H20_RUNTIME
+	H20Set caps;
+#endif
 };
 
 static Slot slots[H2MaxWorkers];
@@ -48,6 +54,11 @@ report(Slot *s)
 {
 	if(!s->match.id)
 		return print("H16_WAIT slot=%d hub=%d port=%d\n", s->number, s->hub, s->port) > 0;
+#ifdef H20_RUNTIME
+	if((s->state == Ready || s->state == Granted) &&
+	   !h20show(&s->caps, s->number, s->state == Granted ? &s->request : 0))
+		return 0;
+#endif
 	return print("H16_STATE slot=%d hub=%d port=%d id=%d driver=%s op=%s state=%s ticket=%s\n",
 		s->number, s->hub, s->port, s->match.id, s->driver->name, s->driver->operation,
 		states[s->state], s->ticket) > 0;
@@ -81,6 +92,9 @@ drop(Slot *s)
 #endif
 	s->ticket[0] = 0;
 	s->driver = 0;
+#ifdef H20_RUNTIME
+	memset(&s->caps, 0, sizeof s->caps);
+#endif
 	memset(&s->match, 0, sizeof s->match);
 	memset(&s->request, 0, sizeof s->request);
 	memset(&s->review, 0, sizeof s->review);
@@ -163,6 +177,9 @@ observe(Slot *s)
 	if(!h8connect(id) || !h9here(id, s->hub, s->port) ||
 	   !h11snapshot(&probe) || probe.id != id || !h11match(&probe, &match) ||
 	   !(driver = h16driver(&match)) || !driver->review(&match, &s->review) ||
+#ifdef H20_RUNTIME
+	   !h20identify(&s->caps, &probe, &match, &s->review) ||
+#endif
 	   !h11same(&match) || !h9here(id, s->hub, s->port)){
 		h8disconnect();
 		memset(&s->review, 0, sizeof s->review);
@@ -249,6 +266,17 @@ recover(Slot *s)
 }
 #endif
 
+static int
+prepare(Slot *s, int n, char **args)
+{
+#ifdef H20_RUNTIME
+	return h20prepare(&s->caps, s->driver, &s->review, &s->request, n, args);
+#else
+	return n > 0 && !strcmp(args[0], s->driver->operation) &&
+		s->driver->prepare(&s->review, &s->request, n-1, args+1);
+#endif
+}
+
 /* A zero return stops the broker. Only quit or clean EOF report success. */
 static int
 command(char *line, int *ok)
@@ -304,9 +332,8 @@ command(char *line, int *ok)
 		s->restarted = 1;
 		return rereview(s, Ready);
 	}
-	if(n >= 4 && s->state == Ready && !strcmp(a[0], "grant") &&
-	   !strcmp(a[3], s->driver->operation)){
-		if(s->driver->prepare(&s->review, &s->request, n-4, a+4)){
+	if(n >= 4 && s->state == Ready && !strcmp(a[0], "grant")){
+		if(prepare(s, n-3, a+3)){
 			if(!current(s))
 				return changed(s);
 			return transition(s, Granted);

@@ -60,6 +60,22 @@ sample(H8Review *review, H16Request *r, H2Event *event)
 	return h16sample(review, args, event);
 }
 
+char*
+h16module(char *name)
+{
+#ifdef H20_RUNTIME
+	if(!strcmp(name, "pointer"))
+		return "../h20/pointer.rzmod";
+#endif
+	if(!strcmp(name, "rotate"))
+		return "../h5/modules/rotate.rzmod";
+	if(!strcmp(name, "private"))
+		return "../h5/modules/private.rzmod";
+	if(!strcmp(name, "presence"))
+		return "../h6/presence.rzmod";
+	return 0;
+}
+
 static int
 hidprepare(H8Review *review, H16Request *r, int count, char **args)
 {
@@ -74,13 +90,8 @@ hidprepare(H8Review *review, H16Request *r, int count, char **args)
 		return 0;
 	r->iface = id;
 	strcpy(r->package, args[1]);
-	if(!strcmp(args[2], "rotate"))
-		r->path = "../h5/modules/rotate.rzmod";
-	else if(!strcmp(args[2], "private"))
-		r->path = "../h5/modules/private.rzmod";
-	else if(!strcmp(args[2], "presence"))
-		r->path = "../h6/presence.rzmod";
-	else
+	r->path = h16module(args[2]);
+	if(!r->path)
 		return 0;
 	strcpy(r->approval, args[3]);
 	return sample(review, r, 0);

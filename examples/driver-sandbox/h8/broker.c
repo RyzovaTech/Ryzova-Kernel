@@ -292,6 +292,15 @@ h8request(int id, int count, char *token, char **args, H8Review *review)
 #ifdef H16_RUNTIME
 #include "../h16/h16.h"
 
+#ifdef H20_RUNTIME
+#include "../h20/h20.h"
+H4Package*
+h20pick(Rzdevkey *key)
+{
+	return held ? h4pick(&registry, key) : 0;
+}
+#endif
+
 /* Record report bindings using control transfers only. The H7 worker
  * still parses the descriptor at execution, before opening data. */
 int

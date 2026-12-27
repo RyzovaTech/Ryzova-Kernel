@@ -28,6 +28,7 @@ struct H16Driver {
 	int (*publish)(int, H16Request*, H16Result*);
 };
 H16Driver *h16driver(H11Match*);
+char *h16module(char*);
 int h16inspect(H11Match*, H8Review*);
 int h16sample(H8Review*, char**, H2Event*);
 

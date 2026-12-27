@@ -55,6 +55,9 @@ int __real_h2start(unsigned, int*);
 int
 __wrap_h2start(unsigned kind, int *fd)
 {
+#ifdef H20_RUNTIME
+	h10print("TEST worker=%d\n", (int)kind);
+#endif
 	watching = __real_h2start(kind, fd);
 	return watching;
 }
@@ -157,6 +160,15 @@ h11snapshot(H11Probe *p)
 	if(p->id == 3 || p->id == 6){
 		memcpy(p->config, config, sizeof config);
 		p->length = sizeof config;
+#ifdef H20_RUNTIME
+		if(event("twin")){
+			/* Interface 1 uses the same layout as 2 on its own endpoint. */
+			p->config[25+7] = Pointer;
+			p->config[25+16] = sizeof motion;
+		}
+		if(event("other"))
+			p->device[8]++;
+#endif
 	}else{
 		memcpy(p->config, disk, sizeof disk);
 		p->length = sizeof disk;
@@ -183,6 +195,10 @@ h8descriptor(H8Interface *f, unsigned char *data)
 		memcpy(data, motion, sizeof motion);
 	else
 		memcpy(data, keys, sizeof keys);
+#ifdef H20_RUNTIME
+	if(event("malformed"))
+		data[0] = 0xff;
+#endif
 	if(report)
 		data[7]++;
 	return 1;
@@ -234,7 +250,11 @@ h8read(int fd, unsigned char *out)
 	printf("TEST input=%d interface=%d\n", pinned[slot], endpoint);
 	if(drop)
 		gone = 1;
+#ifdef H20_RUNTIME
+	if(endpoint == 2 || event("twin")){
+#else
 	if(endpoint == 2){
+#endif
 		memcpy(out, packet, sizeof packet);
 		return sizeof packet;
 	}
@@ -242,6 +262,12 @@ h8read(int fd, unsigned char *out)
 	out[0] = 11;
 	out[1] = 0;
 	out[2] = down ? 2 : 0;
+#ifdef H20_RUNTIME
+	if(down && event("chord"))
+		out[1] = 7;
+	if(!down && event("held"))
+		out[2] = 2;
+#endif
 	return 3;
 }
 
