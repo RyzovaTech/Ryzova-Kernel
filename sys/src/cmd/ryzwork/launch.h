@@ -7,7 +7,7 @@ struct CorePlan {
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
 	int input, stream;
-	int ndll;
+	int ndll, forwarders;
 	char *dll[K9Libraries];
 	char *memory, *scope, *swap;
 	int memory_mib, page_mib, swap_mib;
@@ -252,6 +252,7 @@ corecheck(CorePlan *p, char *requested)
 				graph = k9plan(w->fd, w->bytes, p->ndll, p->dll);
 				if(!graph)
 					return "unsupported private PE dependency graph";
+				p->forwarders = graph->forwarders;
 				if(graph->rebased)
 					w->mode = graph->delayed ? "demand-delay-rebased" : "demand-rebased";
 				else
@@ -486,14 +487,15 @@ corelaunch(int argc, char **argv, int preview)
 		return err;
 	if(preview){
 		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
-		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s%s%s args=%d check=%s\n",
+		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s%s%s%s args=%d check=%s\n",
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
 			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
 			p.objects ? (int)p.objects->n : p.ndll, p.key != 0, p.pages ? p.pages : "0",
 			p.stream ? " stream=1048576" : p.input ? " stdin=65536" : "",
 			p.memory ? " memory_mib=" : "", p.memory ? p.memory : "",
 			p.memory ? " scope=" : "", p.memory ? p.scope : "",
-			p.swap ? " swap_mib=" : "", p.swap ? p.swap : "", p.argc, p.ndll ? "imports" : "header");
+			p.swap ? " swap_mib=" : "", p.swap ? p.swap : "",
+			p.forwarders ? " forwarders=on" : "", p.argc, p.ndll ? "imports" : "header");
 		free(v);
 		return 0;
 	}

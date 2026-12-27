@@ -8,7 +8,8 @@ paths and the static Linux runner keep their previous admission rules.
 [K13](TOS1-K13.md) extends this ordinary-import profile with eager
 binding of private delay imports under the same aggregate limits.
 [K14](TOS1-K14.md) also supports relocating eligible private DLLs when
-their preferred address ranges overlap.
+their preferred address ranges overlap. [K15](TOS1-K15.md) permits
+bounded export forwarding between explicitly supplied private DLLs.
 
 ## Launch
 
@@ -49,7 +50,7 @@ from a guest table, calls host libraries or maps host executable code.
 * Each dependency has a separate lookup table and an initially matching
   address table. The IAT directory covers all slots in descriptor order,
   including null terminators. The loader requires a complete acyclic graph
-  with every grant used. Unresolved symbols, forwarders, unbacked metadata,
+  with every grant used. Unresolved symbols, invalid forwarders, unbacked metadata,
   duplicate names, overlapping images and malformed tables fail admission.
 * No dynamic discovery, runtime LoadLibrary API, relocations, delay imports,
   TLS, initialization hooks, exception tables, OS service imports or GUI.

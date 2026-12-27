@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""K3/K8/K9/K11/K13/K14 AMD64 demand execution, with a hard host address-space ceiling."""
+"""K3/K8/K9/K11/K13/K14/K15 AMD64 demand execution, with a hard host address-space ceiling."""
 from pathlib import Path
 import os
 import plistlib
@@ -133,6 +133,123 @@ class DemandTest(unittest.TestCase):
                 (self.d/'small-app').write_bytes(make(code))
                 result = self.invoke('foreign', kind, '4', 'small-app')
                 self.assertGreater(self.receipt(result, 4)['restored'], 130000)
+
+    def check_forwarder(self, linker=None):
+        link.linked_forwarder(self.d, linker)
+        files = ['relay.dll', 'calc.dll', 'fwd.exe']
+        before = [(self.d/name).read_bytes() for name in files]
+        self.assertIn(b'calc.#1\0' if linker else b'CaLc.answer\0', before[0])
+        for first, second in [('relay.dll', 'calc.dll'), ('calc.dll', 'relay.dll')]:
+            args = ['1', '--dll', first, '--dll', second, 'fwd.exe']
+            self.invoke('vector', 'auto', '--demand', *args)
+            plan = self.invoke('work', 'plan', 'auto', '--demand', *args)
+            self.assertIn(b' forwarders=on ', plan.stdout)
+            self.assertNotIn(first.encode(), plan.stdout)
+            run = self.invoke('foreign', 'pe', *args)
+            self.assertIn(b'K15_FORWARD exports=1 forwarded=1 max_hops=1\n', run.stderr)
+            self.assertIn(b'remaining=0 steps=%d code=0' % (8 if linker else 7), run.stderr)
+        self.assertEqual(before, [(self.d/name).read_bytes() for name in files])
+
+    def test_k15_gnu_name_forwarder(self):
+        self.check_forwarder()
+
+    def test_k15_llvm_ordinal_forwarder(self):
+        linker = os.environ.get('LLD_LINK') or shutil.which('lld-link')
+        if not linker:
+            self.skipTest('set LLD_LINK to the LLVM lld-link executable')
+        self.check_forwarder(os.path.abspath(linker))
+
+    def test_k15_full_chain_refaults(self):
+        from itertools import permutations
+        link.forward_images(self.d)
+        for order in permutations(['worker.dll', 'via.dll', 'front.dll', 'mid.dll']):
+            args = ['1', *(arg for dll in order for arg in ('--dll', dll)), 'chain.exe']
+            plan = self.invoke('work', 'plan', 'auto', '--memory', '1', '--demand', *args)
+            self.assertIn(b'mode=demand-delay-rebased ', plan.stdout)
+            self.assertIn(b' forwarders=on ', plan.stdout)
+            result = self.invoke('foreign', 'pe', *args)
+            fields = self.receipt(result, 1, packed=False)
+            self.assertEqual((fields['exports'], fields['forwarded'], fields['max_hops']),
+                             (539, 1272, 3))
+            self.assertEqual((fields['ordinary'], fields['delayed']), (537, 735))
+            self.assertEqual((fields['rebased'], fields['patches']), (1, 2048))
+            self.assertEqual((fields['libs'], fields['charged_peak']), (4, 256))
+            self.assertGreater(fields['evictions'], 1000)
+
+    def denied_forwarder(self, *dlls):
+        args = ['1', *(arg for dll in dlls for arg in ('--dll', dll)), 'api.exe']
+        self.invoke('vector', 'auto', '--demand', *args, status=1)
+        result = self.invoke('foreign', 'pe', *args, status=65)
+        self.assertIn(b'peak_pages=0', result.stderr)
+        self.assertIn(b'remaining=0 steps=0', result.stderr)
+        self.assertNotIn(b'K15_FORWARD', result.stderr)
+
+    def test_k15_invalid_forwarders_and_revalidation(self):
+        (self.d/'api.exe').write_bytes(link.image(link.PREFERRED, dep='api.dll'))
+        (self.d/'end.dll').write_bytes(link.movable('end.dll', base=0x1c0000000, answer=42))
+        path = self.d/'api.dll'
+        dlls = ['api.dll', 'end.dll']
+        args = ['1', '--dll', dlls[0], '--dll', dlls[1], 'api.exe']
+        good = link.forwarder(path.name, 0x180000000, ['END.func0000'])
+        path.write_bytes(good)
+        self.invoke('vector', 'auto', '--demand', *args)
+        self.denied_forwarder(path.name)  # end.dll exists on disk, but was never granted
+        for target in ('', 'end', '.func0000', 'end.', 'end..func0000', 'end.dll.func0000',
+                       '../end.func0000', 'dir/end.func0000', 'x\\end.func0000', 'x:end.func0000',
+                       'end.unknown', 'end.FUNC0000', 'api.func0000', 'os.func0000',
+                       'end.#', 'end.#0', 'end.#01', 'end.#-1', 'end.#2', 'end.#+1',
+                       'end.#1a', 'end.#65536', 'end.#4294967297', 'end.#1\n',
+                       'end.'+'a'*96, 'a'*92+'.func0000'):
+            with self.subTest(target=target):
+                path.write_bytes(link.forwarder(path.name, 0x180000000, [target]))
+                self.denied_forwarder(*dlls)
+        # The NUL exists in the file, just outside the declared directory.
+        short = bytearray(good)
+        size, = struct.unpack_from('<I', short, link.OPT+116)
+        struct.pack_into('<I', short, link.OPT+116, size-1)
+        path.write_bytes(short)
+        self.denied_forwarder(*dlls)
+        path.write_bytes(good)
+        self.invoke('foreign', 'pe', *args)
+
+    def test_k15_cycles_and_dormant_exports(self):
+        (self.d/'api.exe').write_bytes(link.image(link.PREFERRED, dep='api.dll', delayed=1))
+        api, end = self.d/'api.dll', self.d/'end.dll'
+        dlls = [api.name, end.name]
+        end.write_bytes(link.image(0x1c0000000, end.name))
+        # An unused forwarder alone cannot justify a spare grant.
+        api.write_bytes(link.forwarder(api.name, 0x180000000, [None, 'end.#1']))
+        self.denied_forwarder(*dlls)
+        # Malformed dormant records and cycles through inactive exports fail too.
+        api.write_bytes(link.forwarder(api.name, 0x180000000, ['end.#1', 'end.#2']))
+        self.denied_forwarder(*dlls)
+        api.write_bytes(link.forwarder(api.name, 0x180000000, ['end.#1']))
+        for targets in (['api.#1'], [None, 'api.#1']):
+            end.write_bytes(link.forwarder(end.name, 0x1c0000000, targets))
+            self.denied_forwarder(*dlls)
+        end.write_bytes(link.image(0x1c0000000, end.name, api.name))
+        self.denied_forwarder(*dlls)
+        end.write_bytes(link.movable(end.name, base=0x1c0000000, answer=42))
+        run = self.invoke('foreign', 'pe', '1', '--dll', api.name, '--dll', end.name, 'api.exe')
+        self.assertIn(b'exports=1 forwarded=2 max_hops=1', run.stderr)
+
+    def test_k15_permuted_names_and_export_budget(self):
+        (self.d/'api.exe').write_bytes(link.image(link.PREFERRED, dep='api.dll'))
+        # Name 0 maps to ordinal 2. Selecting by name index would return 41.
+        end = link.forwarder('end.dll', 0x1c0000000, [None, 'last.#1'])
+        ordinals, = struct.unpack_from('<I', end, link.RAW+64+36)
+        struct.pack_into('<2H', end, link.RAW+ordinals-link.DATA, 1, 0)
+        (self.d/'end.dll').write_bytes(end)
+        (self.d/'last.dll').write_bytes(link.movable('last.dll', base=0x240000000, answer=42))
+        for count in (2045, 2046):
+            api = link.forwarder('api.dll', 0x180000000, ['end.func0000']*count)
+            (self.d/'api.dll').write_bytes(api)
+            if count == 2045:
+                run = self.invoke('foreign', 'pe', '1', '--dll', 'api.dll', '--dll',
+                                  'end.dll', '--dll', 'last.dll', 'api.exe')
+                self.assertIn(b'exports=2046 forwarded=1 max_hops=2', run.stderr)
+            else:
+                self.denied_forwarder('api.dll', 'end.dll', 'last.dll')
 
     def test_k14_gnu_base_collision_and_grant_order(self):
         link.gnu_pair(self.d)

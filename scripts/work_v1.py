@@ -9,7 +9,8 @@ from work_pages import build as build_paged
 from phase9_process import FLAGS as LINUX_FLAGS
 from core_demand import fat_header, guest_images, swap_images
 from core_large import mach_image
-from core_link import images as link_images, gnu_images, gnu_pair, rebase_images
+from core_link import (images as link_images, gnu_images, gnu_pair, rebase_images,
+                       linked_forwarder, forward_images)
 from core_engine import images as engine_images
 from work_gui import INITIAL
 from compact_windows_w2 import pe
@@ -46,6 +47,8 @@ def integration_checks(files, url, out):
     gnu_images(files)
     gnu_pair(files)
     rebase_images(files)
+    linked_forwarder(files)
+    forward_images(files)
     fixed = bytearray((files / 'shift.dll').read_bytes())
     struct.pack_into('<II', fixed, 0x98+152, 0, 0)
     (files / 'k14-fixed').write_bytes(fixed)
@@ -163,6 +166,16 @@ def integration_script(url):
         f'hget {url}/shift.dll >shift.dll || exit k14replace',
         'ryz open --memory 1 --demand 1 --dll shift.dll --dll base.dll rebase.exe >[2]receipt || exit k14run',
         "grep 'K14_RELOC rebased=1 fixups=1024 patches=2048' receipt && grep -s 'charged_peak=256 ' receipt && grep -s 'remaining=0 .*code=0' receipt && echo K14_REFAULT_OK || exit k14fault",
+        f'for(app in fwd.exe relay.dll calc.dll chain.exe front.dll via.dll mid.dll worker.dll) hget {url}/$app >$app || exit k15get',
+        'if(ryz plan --demand 1 --dll relay.dll fwd.exe >[2]error) exit k15grant',
+        "grep -s 'unsupported private PE dependency graph' error || exit k15reason",
+        'ryz plan --demand 1 --dll calc.dll --dll relay.dll fwd.exe >plan || exit k15plan',
+        "grep 'forwarders=on ' plan || exit k15mode",
+        'ryz open --demand 1 --dll relay.dll --dll calc.dll fwd.exe >[2]receipt || exit k15run',
+        "grep 'K15_FORWARD exports=1 forwarded=1 max_hops=1' receipt && grep -s 'remaining=0 steps=7 code=0' receipt && echo K15_GNU_OK || exit k15call",
+        'ryz open --memory 1 --demand 1 --dll worker.dll --dll via.dll --dll front.dll --dll mid.dll chain.exe >[2]receipt || exit k15chain',
+        "grep 'K15_FORWARD exports=539 forwarded=1272 max_hops=3' receipt && grep -s 'rebased=1 fixups=1024 patches=2048' receipt || exit k15target",
+        "grep 'charged_peak=256 ' receipt && grep -s 'remaining=0 .*code=0' receipt && echo K15_CHAIN_OK || exit k15pressure",
         'ryz inspect --large client.exe >plan || exit k10pe',
         "grep 'imports=537 delay=0 ' plan && grep -s 'execution=off' plan || exit k10imports",
         f'hget {url}/k10-mach >k10-mach || exit k10get',
