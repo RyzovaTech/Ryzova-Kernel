@@ -43,6 +43,9 @@ and disk capacity operations for one-use terminal approval.
 [H21 automatic recovery](h21/README.md) rechecks a failed operation's
 attachment and reviews affected USB groups after a disconnect while
 keeping every data operation subject to fresh approval.
+[H22 broker replacement](h22/README.md) lets an operator replace a lost
+idle port process after unplugging its device and reviews the affected
+group before reopening it.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

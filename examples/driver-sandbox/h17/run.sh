@@ -9,10 +9,12 @@ usb=../../../sys/src/cmd/nusb/lib
 auto=
 profiles=
 recovery=
+replacement=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
     --recovery) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1 ;;
+    --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
     *) exit 2 ;;
@@ -24,6 +26,9 @@ if [ -n "$extra" ]; then
 fi
 if [ -n "$recovery" ]; then
     set -- "$@" -DH21_RUNTIME
+fi
+if [ -n "$replacement" ]; then
+    set -- "$@" -DH22_RUNTIME
 fi
 native=
 plan=
@@ -71,6 +76,10 @@ fi
     ../h2/host.c "$build"/*.o ../hid.c "$port/ryzovadrvmatch.c" "$usb/m1class.c" -o "$build/h17test"
 if [ -n "$profiles" ]; then
     python3 -B ../h20/tests/console.py
+fi
+if [ -n "$replacement" ]; then
+    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests python3 -B ../h22/tests/replacement.py
+    exit
 fi
 if [ -n "$recovery" ]; then
     H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests python3 -B ../h21/tests/recovery.py

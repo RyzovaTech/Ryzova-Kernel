@@ -12,7 +12,12 @@ h15walk(int bus)
 	int key, n, ok;
 	FILE *f;
 
+#ifdef H22_RUNTIME
+	/* Subsequent independent pairs represent vacancy checks. */
+	f = fopen(pass++ % 2 ? "second" : "first", "rb");
+#else
 	f = fopen(pass++ ? "second" : "first", "rb");
+#endif
 	if(!f)
 		return 0;
 	ok = 1;

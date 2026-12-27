@@ -22,6 +22,9 @@
 #include "../h17/h17.h"
 #ifdef H18_RUNTIME
 #include "../h18/h18.h"
+#ifdef H22_RUNTIME
+#include "../h19/h19.h"
+#endif
 #define Prefix "H18"
 #define Fields 3
 #define PortArgs "GROUP HUB PORT"
@@ -45,6 +48,9 @@ static int recovering;
 typedef struct Port Port;
 struct Port {
 	int hub, port, pid, fd, busy;
+#ifdef H22_RUNTIME
+	int replaced;
+#endif
 #ifdef H17_RUNTIME
 	H17Stream stream;
 #endif
@@ -79,6 +85,15 @@ h10print(char *fmt, ...)
 int
 h10done(void)
 {
+#ifdef H22_EXIT_TEST
+	/* Test target only. Exit the original mouse broker after its
+	 * first acknowledged command without running normal cleanup. */
+	if(ports[slot-1].port == 2 && !h22replacement()){
+		if(!h17print("H22_TEST broker-exit slot=%d\n", slot) || write(0, "+", 1) != 1)
+			return 0;
+		_exits("test broker loss");
+	}
+#endif
 	return write(0, "+", 1) == 1;
 }
 
@@ -135,6 +150,61 @@ offline(Port *p)
 	h10print("OFFLINE slot=%d\n", (int)(p-ports)+1);
 }
 
+#ifdef H22_RUNTIME
+/* Never block the terminal waiting for a broker. The supervisor is the
+ * only reader of its wait queue. #p reports the number of queued exits. */
+static int
+exited(void)
+{
+#ifdef H9_NATIVE
+	char path[48];
+	Dir *d;
+	int ready;
+
+	snprint(path, sizeof path, "#p/%d/wait", getpid());
+	d = dirstat(path);
+	if(!d)
+		return 0;
+	ready = d->length > 0;
+	free(d);
+	return ready ? waitpid() : 0;
+#else
+	int status;
+
+	return waitpid(-1, &status, WNOHANG);
+#endif
+}
+
+static void
+collect(void)
+{
+	int pid, i;
+	Port *p;
+
+	while((pid = exited()) > 0){
+		for(i = 0; i < nports; i++){
+			p = ports+i;
+			if(p->pid != pid)
+				continue;
+			if(p->fd >= 0)
+				offline(p);
+			p->pid = 0;
+			h10print("H22_REAP slot=%d pid=%d idle=%d\n", i+1, pid,
+				!p->busy && !p->stream.used);
+			break;
+		}
+		if(i == nports)
+			outputfailed = 1;
+	}
+}
+
+int
+h22replacement(void)
+{
+	return slot && ports[slot-1].replaced;
+}
+#endif
+
 static void
 refresh(void)
 {
@@ -160,6 +230,9 @@ refresh(void)
 				break;
 		}
 	}
+#ifdef H22_RUNTIME
+	collect();
+#endif
 #ifdef H17_RUNTIME
 #ifndef H18_RUNTIME
 	if(recovering == 1){
@@ -241,6 +314,111 @@ recover(void)
 #endif
 #endif
 
+/* Return zero in a child. Both startup and replacement children return
+ * through the same broker entry point and the normal H2 exit checks. */
+static int childfd;
+
+static int
+launch(int i)
+{
+	int pair[2], pid, j;
+	Port *p;
+
+	p = ports+i;
+#ifdef H9_NATIVE
+	if(pipe(pair) < 0)
+		return -1;
+	pid = rfork(RFPROC|RFFDG|RFNAMEG|RFNOTEG|RFREND);
+#else
+	if(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) < 0)
+		return -1;
+	pid = fork();
+#endif
+	if(pid == 0){
+		slot = i+1;
+		close(pair[0]);
+		for(j = 0; j < nports; j++)
+			if(ports[j].pid > 0 && ports[j].fd >= 0)
+				close(ports[j].fd);
+		childfd = pair[1];
+		return 0;
+	}
+	close(pair[1]);
+	if(pid < 0){
+		close(pair[0]);
+		return -1;
+	}
+	p->pid = pid;
+	p->fd = pair[0];
+#ifdef H17_RUNTIME
+	memset(&p->stream, 0, sizeof p->stream);
+	p->stream.slot = i+1;
+#endif
+	h10print("START slot=%d hub=%d port=%d pid=%d\n", i+1, p->hub, p->port, pid);
+	return pid;
+}
+
+static int
+broker(char **argv)
+{
+	char *args[5];
+	int input, ok;
+
+#ifdef H9_NATIVE
+	input = dup(childfd, 0);
+#else
+	input = dup2(childfd, 0);
+#endif
+	close(childfd);
+	if(input < 0)
+		return 0;
+	args[0] = argv[0];
+	args[1] = argv[1];
+	args[2] = argv[Fields*slot];
+	args[3] = argv[Fields*slot+1];
+	args[4] = 0;
+	ok = Portmain(4, args);
+	close(input);
+	return ok && !outputfailed;
+}
+
+#ifdef H22_RUNTIME
+static int
+replaceport(char *id)
+{
+	Port *p;
+	int i, pid;
+
+	if(id[0] < '1' || id[0] > '0'+nports || id[1]){
+		h10print("DENIED replacement slot\n");
+		return 1;
+	}
+	i = id[0]-'1';
+	p = ports+i;
+	if(outputfailed || p->pid || p->fd >= 0 || p->busy || p->stream.used ||
+	   p->replaced || !h22eligible(i, unavailable())){
+		h10print("DENIED replacement slot=%d unavailable\n", i+1);
+		return 1;
+	}
+	if(!h22vacant(p->hub, p->port)){
+		h10print("DENIED replacement slot=%d check-vacancy\n", i+1);
+		return 1;
+	}
+	p->replaced = 1;
+	pid = launch(i);
+	if(pid == 0)
+		return 0;
+	if(pid < 0){
+		p->replaced = 0;
+		h10print("DENIED replacement slot=%d spawn\n", i+1);
+		return 1;
+	}
+	h10print("H22_REPLACE slot=%d pid=%d\n", i+1, pid);
+	reviewports(h22begin(i));
+	return 1;
+}
+#endif
+
 static int
 dispatch(char *s)
 {
@@ -265,6 +443,10 @@ dispatch(char *s)
 	}
 #ifdef H17_RUNTIME
 #ifdef H18_RUNTIME
+#ifdef H22_RUNTIME
+	if(!strncmp(s, "replace ", 8))
+		return replaceport(s+8);
+#endif
 	if(!strncmp(s, "recover ", 8))
 		return recover(s+8);
 #else
@@ -409,9 +591,8 @@ int
 h3main(int argc, char **argv)
 #endif
 {
-	int i, j, pair[2], pid, ok, started, input;
+	int i, j, ok, started, live;
 	Port *p;
-	char *args[5];
 
 	if(argc < 2+MinPorts*Fields || argc > 2+Fields*H10Ports || (argc-2)%Fields ||
 	   strcmp(argv[1], Verb) || !h8dedicated())
@@ -435,54 +616,13 @@ h3main(int argc, char **argv)
 		h10print("DENIED registry\n");
 		return 0;
 	}
-	for(i = 0; i < nports; i++){
-#ifdef H9_NATIVE
-		if(pipe(pair) < 0)
+	for(i = 0; i < nports; i++)
+		if(launch(i) <= 0)
 			break;
-		pid = rfork(RFPROC|RFFDG|RFNAMEG|RFNOTEG|RFREND);
-#else
-		if(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) < 0)
-			break;
-		pid = fork();
-#endif
-		if(pid == 0){
-			slot = i+1;
-			close(pair[0]);
-			for(j = 0; j < H10Ports; j++)
-				if(ports[j].pid > 0)
-					close(ports[j].fd);
-#ifdef H9_NATIVE
-			input = dup(pair[1], 0);
-#else
-			input = dup2(pair[1], 0);
-#endif
-			close(pair[1]);
-			if(input < 0)
-				return 0;
-			args[0] = argv[0];
-			args[1] = argv[1];
-			args[2] = argv[Fields*(i+1)];
-			args[3] = argv[Fields*(i+1)+1];
-			args[4] = 0;
-			ok = Portmain(4, args);
-			close(input);
-			return ok && !outputfailed;
-		}
-		close(pair[1]);
-		if(pid < 0){
-			close(pair[0]);
-			break;
-		}
-		ports[i].pid = pid;
-		ports[i].fd = pair[0];
-#ifdef H17_RUNTIME
-		ports[i].stream.slot = i+1;
-#endif
-		h10print("START slot=%d hub=%d port=%d pid=%d\n", i+1,
-			ports[i].hub, ports[i].port, pid);
-	}
 	started = i;
 	ok = started == nports && terminal();
+	if(slot)
+		return broker(argv);
 #ifdef H17_RUNTIME
 #ifdef H18_RUNTIME
 	if(!h18finished())
@@ -492,10 +632,14 @@ h3main(int argc, char **argv)
 		ok = 0;
 #endif
 	/* Keep the channels open for the last outstanding replies. */
-	for(i = 0; i < started; i++)
+	live = 0;
+	for(i = 0; i < started; i++){
+		if(ports[i].pid > 0)
+			live++;
 		if(ports[i].fd < 0 || write(ports[i].fd, "quit\n", 5) != 5)
 			ok = 0;
-	for(i = 0; i < started; i++)
+	}
+	for(i = 0; i < live; i++)
 		if(!reap())
 			ok = 0;
 	for(i = 0; i < started; i++)

@@ -74,6 +74,17 @@ transition(Slot *s, int state)
 	if(serial == H2MaxSerial)
 		return 0;
 	h9ticket(s->ticket, ++serial);
+#ifdef H22_RUNTIME
+	/* The single replacement has a disjoint ticket namespace even if
+	 * the OS recycles a PID and a device number, or a clock repeats. */
+	if(h22replacement()){
+		if(!s->ticket[0] || strlen(s->ticket) >= H9Ticket-2)
+			return 0;
+		memmove(s->ticket+2, s->ticket, strlen(s->ticket)+1);
+		s->ticket[0] = 'r';
+		s->ticket[1] = '-';
+	}
+#endif
 	s->state = state;
 	return s->ticket[0] && report(s);
 }

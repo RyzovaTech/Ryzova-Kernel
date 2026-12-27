@@ -18,6 +18,9 @@ struct Group {
 #ifdef H21_RUNTIME
 	int attempts, manual;
 #endif
+#ifdef H22_RUNTIME
+	int replaceable;
+#endif
 };
 static Group groups[H10Ports+1];
 static int hubs[H10Ports], number[H10Ports];
@@ -121,6 +124,10 @@ h18lost(int i)
 	Group *g;
 
 	g = groups+number[i];
+#ifdef H22_RUNTIME
+	/* Loss during a hold, a barrier or another loss is terminal. */
+	g->replaceable = g->state == Open ? 1<<i : 0;
+#endif
 	if(g->state != Lost){
 		g->state = Lost;
 		h10print("GROUP lost group=%d slot=%d\n", number[i], i+1);
@@ -155,6 +162,30 @@ begin(Group *g, int n)
 	h10print("RECOVERY begin group=%d\n", n);
 	return g->pending;
 }
+
+#ifdef H22_RUNTIME
+int
+h22eligible(int i, int unavailable)
+{
+	Group *g;
+
+	g = groups+number[i];
+	return g->state == Lost && g->replaceable == (1<<i) && !g->pending &&
+		(g->members & unavailable) == (1<<i);
+}
+
+/* Called immediately after spawning, before reading any more input.
+ * Require every member to acknowledge. Preserve H21's attempt budget. */
+int
+h22begin(int i)
+{
+	Group *g;
+
+	g = groups+number[i];
+	g->replaceable = g->manual = 0;
+	return begin(g, number[i]);
+}
+#endif
 
 #ifdef H21_RUNTIME
 /* Bounded per group, including a second detach during the barrier.
