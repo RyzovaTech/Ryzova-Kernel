@@ -284,6 +284,165 @@ class Graphics(DemandFixture):
         load(a).call('CGBitmapContextGetData',None).call('write',1,None,8)
         self.assertEqual(self.guest(a.finish(0))[0],bytes.fromhex('ff0000ff00000000'))
 
+    def test_bounded_work_on_large_surface(self):
+        a = Canvas().start(1024,1024,ptr=0,info=0,gray=True).fp(1,1).context('SetGrayFillColor')
+        a.code.extend(b'\x41\xbe'+struct.pack('<I',80))
+        top = len(a.code)
+        a.rect('FillRect',1023,1023,1,1)
+        a.code.extend(b'\x49\xff\xce\x75')
+        a.code.extend(struct.pack('b',top-len(a.code)-1))
+        load(a).call('CGBitmapContextGetData',None)
+        a.code.extend(b'\x48\x05\xff\x03\0\0')  # last pixel of the first row
+        a.call('write',1,None,1)
+        out,s = self.guest(a.finish(0))
+        self.assertEqual((out,s['draws'],s['pixels']), (b'\xff',80,80))
+        self.assertLess(s['cg_work'],10000)
+
+    def test_fractional_bounds_clip_and_stride(self):
+        a = Canvas(bytes(2048)+b'\x00'*4+b'ab'+b'\x00'*4+b'cd').start(4,2,6,0,gray=True)
+        a.fp(1,1).context('SetGrayFillColor').rect('FillRect',-300,0,200,2)
+        a.rect('FillRect',2.5,1.5,100,100)
+        a.rect('ClipToRect',1,0,1,1).rect('FillRect',-1,-1,10,10)
+        out,s = self.guest(a.finish(12))
+        self.assertEqual(out,bytes.fromhex('00004080')+b'ab'+bytes.fromhex('00ff0000')+b'cd')
+        self.assertEqual(s['pixels'],3)
+
+    def test_separable_blends(self):
+        # d = (64,192,0), s = (192,64,255). Both branches of the light
+        # operators, the zero denominator cases and alpha are observable.
+        expected = ['60a100','404000','c0c0ff','ffff00','010400',
+                    '60a800','a160ff','8080ff','a0a0ff']
+        for mode in range(3,12):
+            with self.subTest(mode=mode):
+                a = Canvas().start(1,1).paint(64/255,192/255,0,1).rect('FillRect',0,0,1,1)
+                a.context('SetBlendMode',mode).paint(192/255,64/255,1,1).rect('FillRect',0,0,1,1)
+                self.assertEqual(self.guest(a.finish(4))[0].hex(),expected[mode-3]+'ff')
+        # Only the overlap is darkened. Color outside it must survive.
+        a = Canvas().start(1,1).paint(1,0,0,0.5).rect('FillRect',0,0,1,1)
+        a.context('SetBlendMode',4).paint(0,1,0,0.5).rect('FillRect',0,0,1,1)
+        self.assertEqual(self.guest(a.finish(4))[0].hex(),'404000c0')
+
+    def radial(self, values, flags=0, scale=1, reason='ok'):
+        a = Canvas(struct.pack('<4d',0,1,1,1)).start(6,1,info=0,gray=True)
+        save(load(a,1).call('CGGradientCreateWithColorComponents',None,DATA,0,2),2)
+        a.fp(scale,1).context('ScaleCTM').fp(*values)
+        a.code.extend(b'\x4c\x89\xe7\x4c\x89\xf6\xba'+struct.pack('<I',flags))
+        a.call('CGContextDrawRadialGradient')
+        load(a,2).call('CGGradientRelease',None)
+        return self.guest(a.finish(6),reason)
+
+    def test_concentric_gradient_and_extensions(self):
+        values = (0.5,0.5,1,0.5,0.5,3)
+        for flags in range(4):
+            out,s = self.radial(values,flags)
+            self.assertEqual(out,bytes([0,0,128,255]+[255 if flags&2 else 0]*2))
+            self.assertEqual((s['gradients'],s['pixels']),(1,3+bool(flags&1)+2*bool(flags&2)))
+        out,_ = self.radial((0.25,0.5,2,0.25,0.5,0),3,scale=2)
+        self.assertEqual(out,bytes([255,191,128,64,0,0]))
+
+    def test_moving_gradient_and_tangent(self):
+        # The outer boundary advances 4 pixels, the center moves by 1.
+        self.assertEqual(self.radial((0.5,0.5,0,1.5,0.5,3))[0],bytes([0,64,128,191,255,0]))
+        # Linear equation when the displacement equals the radius change.
+        self.assertEqual(self.radial((0.5,0.5,0,2.5,0.5,2))[0],bytes([0,64,128,191,255,0]))
+        # Equal radii give two roots. Use the later visible intersection.
+        self.assertEqual(self.radial((0.5,0.5,1,4.5,0.5,1))[0],bytes([64,128,191,255,191,255]))
+        self.assertEqual(self.radial((0,3,1,5,3,1),3)[1]['pixels'],0)
+        self.assertEqual(self.radial((0,0,1,0,0,1))[1]['pixels'],0)
+        for radius,flags in [(-1,0),(float('inf'),0),(1,4)]:
+            self.radial((0,0,0,0,0,radius),flags,reason='graphics-service')
+
+    def test_context_path_copy_in_user_coordinates(self):
+        a = Canvas().start(5,1,info=0,gray=True).fp(1,1).context('SetGrayFillColor')
+        a.fp(2,0).context('TranslateCTM').rect('AddRect',0,0,1,1)
+        save(a.context('CopyPath'),2).context('BeginPath')
+        a.code.extend(b'\x4c\x89\xe7\x4c\x89\xf6')
+        a.call('CGContextAddPath').context('FillPath')
+        load(a,2).call('CGPathRelease',None)
+        self.assertEqual(self.guest(a.finish(5))[0],bytes([0,0,255,0,0]))
+
+    def test_transformed_copies_and_mutability(self):
+        for mutable in (True,False):
+            a = Canvas(struct.pack('<6d',1,0,0,1,2,0)).start(4,1,info=0,gray=True)
+            a.stack(0,0,1,1)
+            save(a.call('CGPathCreateWithRect',0),2)
+            a.code.extend(b'\x48\x83\xc4\x20')
+            op = 'CGPathCreate'+('Mutable' if mutable else '')+'CopyByTransformingPath'
+            save(load(a,2).call(op,None,DATA),3)
+            load(a,2).call('CGPathRelease',None)
+            if mutable:
+                a.stack(0,0,1,1)
+                load(a,3).call('CGPathAddRect',None,0)
+                a.code.extend(b'\x48\x83\xc4\x20')
+            a.code.extend(b'\x4c\x89\xe7\x4c\x89\xfe')
+            a.call('CGContextAddPath').fp(1,1).context('SetGrayFillColor').context('FillPath')
+            load(a,3).call('CGPathRelease',None)
+            self.assertEqual(self.guest(a.finish(4))[0],bytes([255*mutable,0,255,0]))
+
+    def test_reusable_stroke_and_disjoint_pairs(self):
+        a = Canvas(struct.pack('<8d',0,0.5,1,0.5,4,0.5,5,0.5)).start(5,2,info=0,gray=True)
+        a.fp(1,1).context('SetGrayStrokeColor').fp(0.5,1).context('SetGrayFillColor')
+        a.fp(1,1.5).context('MoveToPoint').fp(4,1.5).context('AddLineToPoint')
+        a.context('StrokeLineSegments',DATA,4).context('ReplacePathWithStrokedPath')
+        a.context('FillPath')
+        self.assertEqual(self.guest(a.finish(10))[0],bytes([0,128,128,128,0,255,0,0,0,255]))
+        self.guest(Canvas().start().context('StrokeLineSegments',DATA,3),'graphics-service')
+
+    def test_arm64_radial_abi(self):
+        # Chained ARM64 imports. The six CGFloat arguments use D0 through D5,
+        # leaving the options word in X2 and the gradient handle in X1.
+        code,imports = [0xaa1e03f3],[]  # preserve LR in X19
+
+        def call(name):
+            code.extend([0x90000030, 0xf9400210 | len(imports) << 10, 0xd63f0200])
+            imports.append((2 if name == 'write' else 1, ('_'+name).encode()))
+
+        def imm(rd,n):
+            code.append(0xd2800000 | n << 5 | rd)
+
+        def mov(rd,rn):
+            code.append(0xaa0003e0 | rn << 16 | rd)
+
+        def data(rd,offset):
+            code.extend([0x90000040 | rd, 0x91000000 | offset << 10 | rd << 5 | rd])
+
+        call('CGColorSpaceCreateDeviceGray')
+        mov(20,0)
+        data(0,128)
+        for reg,n in enumerate((6,1,8,6),1):
+            imm(reg,n)
+        mov(5,20)
+        imm(6,0)
+        call('CGBitmapContextCreate')
+        mov(21,0)
+        mov(0,20)
+        data(1,0)
+        imm(2,0)
+        imm(3,2)
+        call('CGGradientCreateWithColorComponents')
+        mov(22,0)
+        data(9,32)
+        for lane in range(6):
+            code.append(0xfd400000 | lane << 10 | 9 << 5 | lane)  # LDR Dn,[X9,#8*n]
+        mov(0,21)
+        mov(1,22)
+        imm(2,2)
+        call('CGContextDrawRadialGradient')
+        for reg,kind in [(22,'Gradient'),(21,'Context'),(20,'ColorSpace')]:
+            mov(0,reg)
+            call('CG'+kind+'Release')
+        imm(0,1)
+        data(1,128)
+        imm(2,6)
+        call('write')
+        imm(0,0)
+        mov(30,19)
+        code.append(0xd65f03c0)
+        app = dy.image(dy.words(*code),needs=[CG,dy.SYSTEM],imports=imports,arm=True,
+                       data=struct.pack('<10d',0,1,1,1,0.5,0.5,0,1.5,0.5,3))
+        out,s = self.guest(app)
+        self.assertEqual((out,s['gradients'],s['cpu']),(bytes([0,64,128,191,255,255]),1,'arm64'))
+
     @unittest.skipUnless(os.getenv('MAC_M8_REFERENCES'), 'Mac reference pair required')
     def test_mac_images(self):
         refs = Path(os.environ['MAC_M8_REFERENCES'])
