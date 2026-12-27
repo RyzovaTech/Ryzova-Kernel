@@ -69,6 +69,9 @@ fi
     ../h11/capacity.c ../h11/decode.c ../h9/port.c ../h8/config.c ../h8/broker.c ../h7/session.c \
     ../h7/layout.c ../h6/class.c ../h5/module.c ../h5/vm.c ../h4/manifest.c ../h4/store.c ../h3/sdk.c \
     ../h2/host.c "$build"/*.o ../hid.c "$port/ryzovadrvmatch.c" "$usb/m1class.c" -o "$build/h17test"
+if [ -n "$profiles" ]; then
+    python3 -B ../h20/tests/console.py
+fi
 if [ -n "$recovery" ]; then
     H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests python3 -B ../h21/tests/recovery.py
     exit

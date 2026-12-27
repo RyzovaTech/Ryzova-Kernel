@@ -94,13 +94,16 @@ class Profiles(domains.Controllers):
         roles = {1: ("keyboard.v1", "keys.1.keyboard.any", "private", "010104020d0c"),
                  2: ("pointer.v1", "motion.1.pointer.any", "pointer", "0102010101"),
                  3: ("capacity.v1", "builtin", "builtin", "lun0")}
+        # The serial console echoes typed characters. Collect every initial
+        # state before sending a command so its echo cannot split a peer row.
+        ready = {slot: state(start, slot) for slot in slots.values()}
         tickets = {}
         for port, slot in slots.items():
             role, package, module, approval = roles[min(port, 3)]
             expected = (f"H20_CAP slot={slot} profile={role} interface=0 package={package} "
                         f"module={module} approval={approval}")
             expect(start, slot, re.escape(expected))
-            token = state(start, slot)
+            token = ready[slot]
             wrong = "capacity.v1" if port <= 2 else "size"
             offset = send(f"grant {slot} {token} {wrong}")
             expect(offset, slot, "H16_DENIED command or permission")
