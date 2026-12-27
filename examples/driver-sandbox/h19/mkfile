@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# From the H2 build directory run mk -f ../h19/mkfile h19usb
+<../h18/mkfile
+H19=../h19
+H19FLAGS=$H18FLAGS -DH19_RUNTIME
+H19HEADERS=$H18HEADERS $H19/h19.h ../h15/h15.h
+H19USB=h17main.$O h19manager.$O h19plan.$O h19walk.$O h19key.$O h18route.$O h18guard.$O h18groups.$O h16framework.$O h17drivers.$O h17broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h19manager.$O: $H10/manager.c $H19HEADERS
+	$CC $H19FLAGS -o $target $H10/manager.c
+
+h19plan.$O: $H19/plan.c $H19HEADERS
+	$CC $H19FLAGS -o $target $H19/plan.c
+
+h19walk.$O: ../h15/native.c $H19HEADERS
+	$CC $H19FLAGS -o $target ../h15/native.c
+
+h19key.$O: ../h15/key.c $H19HEADERS
+	$CC $H19FLAGS -o $target ../h15/key.c
+
+h19usb: h7worker h11worker $H19USB $H5COMMON
+	$LD -o $target $H19USB $H5COMMON
+
+clean19:V:
+	rm -f h19usb h19manager.$O h19plan.$O h19walk.$O h19key.$O

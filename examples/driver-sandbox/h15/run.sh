@@ -11,7 +11,7 @@ set -- -Wall -Wextra -Werror -I"$usb" -I"$port" -I../h2 -I. -DH2_TEST -DH3_BROKE
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
     -DH8_NATIVE -DH9_NATIVE -DH11_NATIVE -DH2_QEMU -I../../../amd64/include -I../../../sys/include \
-    -DH12_RUNTIME -DH13_RUNTIME native.c catalog.c ../h9/port.c ../h11/framework.c
+    -DH12_RUNTIME -DH13_RUNTIME native.c key.c catalog.c ../h9/port.c ../h11/framework.c
 if [ "${SANITIZE:-0}" = 1 ]; then
     set -- "$@" -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie
 fi
@@ -22,7 +22,7 @@ for label, data in (("device", DEVICE), ("composite", CONFIG)):
 PY
 set -- -std=c11 -O2 "$@" -I"$build"
 "${CC:-cc}" "$@" -Dh2worker=h2legacyworker -c ../h2/session.c -o "$build/profile.o"
-"${CC:-cc}" "$@" catalog.c tests/bus.c ../h11/framework.c ../h11/storage.c ../h11/capacity.c \
+"${CC:-cc}" "$@" key.c catalog.c tests/bus.c ../h11/framework.c ../h11/storage.c ../h11/capacity.c \
     ../h11/decode.c ../h11/worker.c ../h9/port.c ../h8/config.c ../h7/session.c ../h6/class.c \
     ../h5/vm.c ../h5/module.c ../h4/manifest.c ../h4/store.c ../h3/sdk.c ../h2/host.c \
     "$build/profile.o" ../hid.c "$port/ryzovadrvmatch.c" "$usb/m1class.c" -o "$build/h15test"

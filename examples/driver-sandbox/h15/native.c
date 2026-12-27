@@ -19,7 +19,7 @@ record(int bus, char *root, char *name)
 	if(fd < 0)
 		return 0;
 	n = read(fd, line, sizeof line-1);
-	if(close(fd) < 0 || n <= 0)
+	if(close(fd) < 0 || n <= 0 || memchr(line, 0, n))
 		return 0;
 	line[n] = 0;
 	return h15record(bus, key, line);

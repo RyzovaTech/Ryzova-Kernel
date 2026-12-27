@@ -17,7 +17,7 @@ USB2 = ((1, 3, 2), (1, 3, 3), (2, 1, 4), (2, 1, 1))
 
 class Controllers(guest.Disks):
     def __init__(self, work, output, move, label):
-        self.reverse = label == "groups2"
+        self.reverse = label in ("groups2", "auto2")
         self.ports = USB2 if self.reverse else USB3
         self.buses = ("peer.0", "h2usb.0") if self.reverse else ("h2usb.0", "peer.0")
         directory = work/label

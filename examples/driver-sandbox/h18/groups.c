@@ -40,17 +40,13 @@ h18root(int id, char *buf, int size)
 /* The ordinary kernel ctl view exposes no controller number. Require a
  * direct root and check its usbd port count. Do not infer controller
  * identity from consecutive IDs, speed, vendor strings or USB address. */
-static int
-rootport(int hub, int port)
+int
+h18ports(char *buf)
 {
-	char buf[512], *p, *end;
+	char *p, *end;
 	static char prefix[] = "roothub csp 0x000009 ports ";
-	int n, h, r, busy;
+	int h, r, busy;
 
-	n = h18root(hub, buf, sizeof buf);
-	if(n <= 0 || n >= (int)sizeof buf || memchr(buf, 0, n))
-		return 0;
-	buf[n] = 0;
 	p = strchr(buf, '\n');
 	if(!p || !h9location(buf, &h, &r, &busy) || h || r || !busy)
 		return 0;
@@ -62,7 +58,20 @@ rootport(int hub, int port)
 	if(!end || strcmp(end, " xhci\n"))
 		return 0;
 	*end = 0;
-	return port <= h6address(p);
+	return h6address(p);
+}
+
+static int
+rootport(int hub, int port)
+{
+	char buf[512];
+	int n;
+
+	n = h18root(hub, buf, sizeof buf);
+	if(n <= 0 || n >= (int)sizeof buf || memchr(buf, 0, n))
+		return 0;
+	buf[n] = 0;
+	return port > 0 && port <= h18ports(buf);
 }
 
 int

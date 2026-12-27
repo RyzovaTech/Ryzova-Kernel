@@ -36,6 +36,8 @@ The [H17 supervisor](h17/README.md) runs independent guarded ports and
 coordinates a fresh review after controller disruption.
 The [H18 group supervisor](h18/README.md) stops new commands to an
 affected set of root ports while other groups continue to serve the terminal.
+[H19 discovery](h19/README.md) automatically groups attached direct xHCI
+ports for that supervisor and keeps uncertain relationships together.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

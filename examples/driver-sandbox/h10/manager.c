@@ -379,14 +379,22 @@ reap(void)
 	return 0;
 }
 
+#ifdef H19_RUNTIME
+#include "../h19/h19.h"
+#define MinPorts 1
+int
+h19manage(int argc, char **argv)
+#else
+#define MinPorts 2
 int
 h3main(int argc, char **argv)
+#endif
 {
 	int i, j, pair[2], pid, ok, started, input;
 	Port *p;
 	char *args[5];
 
-	if(argc < 2+2*Fields || argc > 2+Fields*H10Ports || (argc-2)%Fields ||
+	if(argc < 2+MinPorts*Fields || argc > 2+Fields*H10Ports || (argc-2)%Fields ||
 	   strcmp(argv[1], Verb) || !h8dedicated())
 		goto invalid;
 	nports = (argc-2)/Fields;

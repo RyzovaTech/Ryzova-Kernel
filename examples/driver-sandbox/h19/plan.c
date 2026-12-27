@@ -1,0 +1,226 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Read endpoint-zero control records only. A plan names ports, never
+ * permissions. H18 revalidates the roots and H16 reviews each attachment. */
+#ifdef H9_NATIVE
+#include <u.h>
+#include <libc.h>
+#else
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#define snprint snprintf
+#define print printf
+#endif
+#include "h19.h"
+
+typedef struct Row Row;
+struct Row {
+	int id, hub, port, physical, address;
+};
+typedef struct Inventory Inventory;
+struct Inventory {
+	int count;
+	int roots[128];
+	Row row[H10Ports];
+};
+
+static Inventory first, current;
+
+/* Only accept the kernel header. Never interpret peripheral text as
+ * a port or controller identifier. h18ports checks root metadata. */
+static int
+position(char *line, Row *r, int *busy)
+{
+	static char *key[] = {
+		"speed", "maxpkt", "ntds", "pollival", "samplesz", "hz", "uframes",
+		"hub", "port", "rootport", "addr",
+	};
+	char buf[H15Line], *field[H9Fields], *p;
+	int i;
+
+	p = strchr(line, '\n');
+	if(!p || p-line >= H15Line-1 || p == line || p[-1] == ' ')
+		return 0;
+	memcpy(buf, line, p-line+1);
+	buf[p-line+1] = 0;
+	if(!h9fields(buf, &r->hub, &r->port, busy, field))
+		return 0;
+	for(i = 0; i < 11; i++)
+		if(strcmp(field[3+2*i], key[i]))
+			return 0;
+	if(strcmp(field[4], "low") && strcmp(field[4], "full") &&
+	   strcmp(field[4], "high") && strcmp(field[4], "super"))
+		return 0;
+	for(i = 6; i <= 16; i += 2)
+		if(!h6address(field[i]) && strcmp(field[i], "0") && !(i == 6 && !strcmp(field[i], "512")))
+			return 0;
+	if(!r->hub)
+		return !strcmp(field[22], "0") && !strcmp(field[24], "0");
+	r->physical = h6address(field[22]);
+	r->address = h6address(field[24]);
+	return r->physical >= r->port && r->address > 0;
+}
+
+/* The H15 walker bounds the directory traversal. Save a canonical
+ * ordering so changes in directory iteration cannot change slot IDs. */
+int
+h15record(int bus, int id, char *line)
+{
+	Row r, *a;
+	int i, busy;
+
+	if(bus != H15Usb || id < 1 || id > 127 || current.roots[id] ||
+	   !line || strlen(line) >= H15Line-1 || !position(line, &r, &busy))
+		return 0;
+	for(i = 0; i < current.count; i++)
+		if(current.row[i].id == id)
+			return 0;
+	if(!r.hub){
+		current.roots[id] = h18ports(line);
+		return current.roots[id] > 0;
+	}
+	if(busy || current.count == H10Ports)
+		return 0;
+	r.id = id;
+	for(i = current.count; i; i--){
+		a = &current.row[i-1];
+		if(a->hub < r.hub)
+			break;
+		if(a->hub == r.hub){
+			if(a->port == r.port)
+				return 0;
+			if(a->port < r.port)
+				break;
+		}
+		current.row[i] = *a;
+	}
+	current.row[i] = r;
+	current.count++;
+	return 1;
+}
+
+static int
+snapshot(void)
+{
+	Row *r, *prev;
+	int i;
+
+	memset(&current, 0, sizeof current);
+	if(!h15walk(H15Usb))
+		return 0;
+	for(i = 0; i < current.count; i++){
+		r = current.row+i;
+		if(r->port > current.roots[r->hub])
+			return 0;
+		if(i > 0){
+			prev = r-1;
+			if(prev->hub == r->hub && r->physical-prev->physical < r->port-prev->port)
+				return 0;
+		}
+	}
+	return 1;
+}
+
+/* devusb.c rootport() maps a logical port p to the p-th set bit of
+ * a root's port mask. Two roots on one HCI have disjoint masks. Thus
+ * p+q physical positions must fit through max(a,b), and a != b.
+ * Only a contradiction proves separation. Never guess the HCI ID. */
+static int
+separate(int left, int right)
+{
+	Row *a, *b;
+	int i, j;
+
+	if(left == right)
+		return 0;
+	for(i = 0; i < current.count; i++){
+		a = current.row+i;
+		if(a->hub != left)
+			continue;
+		for(j = 0; j < current.count; j++){
+			b = current.row+j;
+			if(b->hub == right &&
+			   (a->physical == b->physical ||
+			   (a->port+b->port > a->physical && a->port+b->port > b->physical)))
+				return 1;
+		}
+	}
+	return 0;
+}
+
+/* Merge every possibly shared pair, including transitive uncertainty.
+ * Number the resulting components in order of their first port. */
+static int
+group(int *ids)
+{
+	int i, j, k, from, to, n, label[H10Ports];
+
+	memset(label, 0, sizeof label);
+	for(i = 0; i < current.count; i++){
+		ids[i] = i;
+		for(j = 0; j < i; j++){
+			if(separate(current.row[i].hub, current.row[j].hub))
+				continue;
+			from = ids[i];
+			to = ids[j];
+			for(k = 0; k <= i; k++)
+				if(ids[k] == from)
+					ids[k] = to;
+		}
+	}
+	n = 0;
+	for(i = 0; i < current.count; i++){
+		if(!label[ids[i]])
+			label[ids[i]] = ++n;
+		ids[i] = label[ids[i]];
+	}
+	return n;
+}
+
+int
+h3main(int argc, char **argv)
+{
+	int i, n, groups, ids[H10Ports];
+	char *args[3+3*H10Ports], values[3*H10Ports][8], buf[128];
+	Row *r;
+
+	if(argc != 2 || (strcmp(argv[1], "scan") && strcmp(argv[1], "guard")) || !h8dedicated()){
+		print("H19_DENIED use scan or guard in dedicated USB guest\n");
+		return 0;
+	}
+	if(!snapshot())
+		goto invalid;
+	first = current;
+	if(!snapshot() || memcmp(&first, &current, sizeof first))
+		goto invalid;
+	groups = group(ids);
+	args[0] = argv[0];
+	args[1] = "guard";
+	for(i = 0; i < current.count; i++){
+		r = current.row+i;
+		n = snprint(buf, sizeof buf, "H19_SLOT slot=%d group=%d hub=%d port=%d rootport=%d id=%d\n",
+			i+1, ids[i], r->hub, r->port, r->physical, r->id);
+		if(n <= 0 || n >= (int)sizeof buf || write(1, buf, n) != n)
+			return 0;
+		args[2+3*i] = values[3*i];
+		args[3+3*i] = values[3*i+1];
+		args[4+3*i] = values[3*i+2];
+		snprint(args[2+3*i], 8, "%d", ids[i]);
+		snprint(args[3+3*i], 8, "%d", r->hub);
+		snprint(args[4+3*i], 8, "%d", r->port);
+	}
+	args[2+3*i] = 0;
+	n = snprint(buf, sizeof buf, "H19_PLAN ports=%d groups=%d auto-bind=no\n", i, groups);
+	if(n <= 0 || n >= (int)sizeof buf || write(1, buf, n) != n)
+		return 0;
+	if(!strcmp(argv[1], "scan"))
+		return 1;
+	if(!current.count){
+		print("H19_DENIED no attached ports\n");
+		return 0;
+	}
+	return h19manage(2+3*current.count, args);
+invalid:
+	print("H19_DENIED incomplete, unsupported or changing USB inventory\n");
+	return 0;
+}

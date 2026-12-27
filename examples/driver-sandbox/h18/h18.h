@@ -4,6 +4,7 @@
 #include "../h17/h17.h"
 
 /* Supervisor indices are zero based. Group numbers are one based. */
+int h18ports(char*);
 int h18root(int, char*, int);
 int h18assign(int, char*, int, int);
 void h18status(int);
