@@ -1743,18 +1743,21 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
         if(io){
             out->last_pc=pc;
             if(pc==MAIN_RETURN){
-                if(sp!=io->top)return 0;
+                if(sp!=io->top || io->callback_sp)return 0;
                 out->exit_code=r[0]&255;
                 return 2;
             }
             if(pc>=MAC21_SERVICE){
-                if(sp%16 || r[30]%4 || (r[30]!=MAIN_RETURN &&
-                   !io->transfer(io->context,r[30],0,4,Mac8Execute)))return 0;
+                if(sp%16 || (pc!=MAC25_RETURN && (r[30]%4 || (r[30]!=MAIN_RETURN &&
+                   !(r[30]==MAC25_RETURN && sp==io->callback_sp) &&
+                   !io->transfer(io->context,r[30],0,4,Mac8Execute)))))return 0;
                 io->sp=sp;
+                io->link=r[30];
                 handled=io->service(io->context,pc,r,&result);
                 if(handled==Mac22Exit){out->exit_code=result&255;return 2;}
-                if(handled==Mac21Tail)pc=result;
-                else if(handled==Mac21Return){r[0]=result;pc=r[30];}
+                if(handled==Mac25Invoke){r[30]=MAC25_RETURN;pc=result;}
+                else if(handled==Mac21Tail)pc=result;
+                else if(handled==Mac21Return){r[0]=result;r[30]=io->link;pc=r[30];}
                 else return 0;
                 continue;
             }

@@ -18,6 +18,7 @@ import compact_macos_m21_check as m21
 import compact_macos_m22_check as m22
 import compact_macos_m23_check as m23
 import compact_macos_m24_check as m24
+import compact_macos_m25_check as m25
 
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY_ARGS, QUERY_STDOUT, RELEASE, VERSION_STDOUT
 TARGETS = {
@@ -196,6 +197,7 @@ def capture(arch, out):
               posix_probe=m22.capture(arch, out),
               vfs_probe=m23.capture(arch, out),
               ipc_probe=m24.capture(arch, out),
+              dispatch_probe=m25.capture(arch, out),
               objc_probe=objc.capture(arch, out),
               **{key: capture_probe(arch, out, key) for key in PROBES},
               **plist_hashes))
@@ -220,6 +222,8 @@ def audit(references, runner, out, limits):
             m23.verify(arch, directory, receipt["vfs_probe"])
         if "ipc_probe" in receipt:
             m24.verify(arch, directory, receipt["ipc_probe"])
+        if "dispatch_probe" in receipt:
+            m25.verify(arch, directory, receipt["dispatch_probe"])
         objc.verify(arch, directory, receipt["objc_probe"])
         for key, (probe_name, _, _, _) in PROBES.items():
             verify_probe(arch, key, (directory/probe_name).read_bytes(), receipt[key])

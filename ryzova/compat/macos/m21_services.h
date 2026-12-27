@@ -39,6 +39,7 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
     unsigned n=0,index;
     uint64_t at=args[0];
     int action;
+    if(pc==MAC25_RETURN)return m25_resume(g,args,result);
     if(g->posix && pc>=M22_BASE)
         return m22_call(g,pc,args,result);
     if(pc==M20_PUTS && g->puts){
@@ -63,14 +64,23 @@ static int
 m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
 {
     Mac21Word args[6],result;
-    uint64_t ret,sp=m->r[4];
+    uint64_t ret,sp=m->r[4],token=MAC25_RETURN;
     int action;
     /* An optimized main can tail-jump to a system stub, leaving only
      * the launcher's return token. Never accept that token in a nested call. */
-    int tail=g->posix && sp==m->initial_sp;
+    int tail,back=m->ip==MAC25_RETURN;
+    if(back){
+        if(!g->io.callback_sp || sp!=g->io.callback_sp+8)return CW_ABI;
+        sp-=8;
+    }
+    tail=g->posix && sp==m->initial_sp;
     if(sp<m->stack_base || sp>m->initial_sp || (!tail && sp==m->initial_sp) ||
        !pg_transfer(s,sp,(unsigned char *)&ret,8,PgR) ||
-       (tail?ret!=UINT64_MAX:!pg_range(s,ret,1,PgX)))return CW_ABI;
+       (back?ret!=MAC25_RETURN:
+        !(ret==MAC25_RETURN && sp==g->io.callback_sp) &&
+        (tail?ret!=UINT64_MAX:!pg_range(s,ret,1,PgX))))return CW_ABI;
+    g->io.sp=sp;
+    g->io.link=ret;
     args[0]=m->r[7];
     args[1]=m->r[6];
     args[2]=m->r[2];
@@ -78,7 +88,16 @@ m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
     args[4]=m->r[8];
     args[5]=m->r[9];
     action=m21_service(g,m->ip,args,&result);
-    if(action==Mac22Exit || (tail && action==Mac21Return)){
+    if(action==Mac25Invoke){
+        if(!pg_transfer(s,sp,(unsigned char *)&token,8,PgW))return CW_MEMORY;
+        m->r[4]=sp;
+        m->r[7]=args[0];
+        m->r[6]=args[1];
+        m->ip=result;
+        return CW_OK;
+    }
+    ret=g->io.link;
+    if(action==Mac22Exit || (tail && action==Mac21Return && ret==UINT64_MAX)){
         m->exit_code=result&255;
         m->exited=1;
         return CW_OK;

@@ -84,3 +84,5 @@ RyzovaIPC. The M8 fresh boot runs both modes on both CPU profiles. Review
 tos1_m24 in qualification.json for hashes, exit codes and resource counts.
 M24_MACH and M24_XPC combine the parent and helper. Reclaimed counts objects
 still owned at teardown. The probe requires zero such objects.
+
+[M25](TOS1-M25.md) adds opt-in dispatch queues, C Blocks and timers to this profile.
