@@ -91,12 +91,53 @@ void ryz_memory_drop(RyzLinuxMemory *m)
     unsigned int i;ryz_memory_commit(m,1);
     for(i=0;i<m->file_count;i++)file_hold(m->world,&m->filepages[i],-1);
     m->file_count=0;free(m->file_baseline);m->file_baseline=NULL;
+    if(m->vm && m->vm->cow_bytes){
+        RyzAppSpace *vm=m->vm;
+        for(i=0;i<m->size/RYZ_PAGE;i++)
+            if(vm->state[i]==RYZ_READY && cow_preserve(vm,i))vm->handoffs++;
+        for(i=0;i<RYZ_COW_SLOTS;i++)
+            if(vm->peer[i])vm->peer[i]->peer[vm->slot]=NULL;
+    }
 }
 int ryz_memory_fork(RyzLinuxMemory *next,RyzLinuxMemory *old,unsigned char *bytes)
 {
     unsigned char *baseline=NULL;unsigned int i;
     if(old->file_baseline){baseline=malloc(RYZ_FILEMAP_PAGES*RYZ_PAGE);if(!baseline)return 0;}
-    ryz_memory_commit(old,1);*next=*old;next->bytes=bytes;next->file_baseline=baseline;next->file_dirty=0;next->bus_valid=0;
+    ryz_memory_commit(old,1);
+    *next=*old;
+    if(old->vm){
+        RyzAppSpace *copy=malloc(sizeof *copy);
+        if(!copy){free(baseline);memset(next,0,sizeof *next);return 0;}
+        *copy=*old->vm;
+        copy->faults=copy->elf_faults=copy->grant_faults=copy->discarded=copy->read_bytes=0;
+        copy->peak=copy->live;
+        copy->shared=copy->write_copies=copy->read_copies=copy->handoffs=0;
+        if(copy->cow_bytes){
+            /* All fallible allocations precede publication. Each space
+             * reserves its own span, so a split never needs malloc. */
+            copy->cow_bytes=bytes;
+            copy->peer[old->vm->slot]=old->vm;
+            for(i=0;i<RYZ_COW_SLOTS && copy->peer[i];i++){}
+            if(i==RYZ_COW_SLOTS){
+                free(copy);free(baseline);memset(next,0,sizeof *next);return 0;
+            }
+            copy->slot=i;
+            for(i=0;i<RYZ_COW_SLOTS;i++)
+                if(copy->peer[i])copy->peer[i]->peer[copy->slot]=copy;
+        }
+        next->vm=copy;
+        /* Keep cold provenance, including the held source descriptor.
+         * The bounded file mirrors use their own coherence protocol. */
+        for(i=0;i<old->size/RYZ_PAGE;i++){
+            if(!(copy->state[i]&RYZ_READY))continue;
+            if(copy->cow_bytes && !(copy->pages[i]&RYZ_SHARED_FILE)){
+                if(copy->state[i]==RYZ_READY)
+                    copy->state[i]=(unsigned char)COW_TAG(old->vm->slot);
+                copy->shared++;
+            }else memcpy(bytes+i*RYZ_PAGE,old->bytes+i*RYZ_PAGE,RYZ_PAGE);
+        }
+    }else memcpy(bytes,old->bytes,(size_t)old->size);
+    next->bytes=bytes;next->file_baseline=baseline;next->file_dirty=0;next->bus_valid=0;
     for(i=0;i<next->file_count;i++){next->filepages[i].borrowed=0;file_hold(next->world,&next->filepages[i],1);}
     return 1;
 }

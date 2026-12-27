@@ -9,7 +9,29 @@
 #include "../h9/h9.h"
 #endif
 
+#ifdef H11_RUNTIME
+#include "../h11/h11.h"
+#endif
+
 static Dev *device;
+
+#ifdef H16_RUNTIME
+#include "../h16/h16.h"
+
+/* H16 is single-threaded. Park the old control channel without releasing
+ * its pin, then restore the next one for the existing USB adapters. */
+void
+h16switch(int slot)
+{
+	static Dev *saved[H2MaxWorkers];
+	static int active;
+
+	saved[active] = device;
+	device = saved[slot];
+	saved[slot] = nil;
+	active = slot;
+}
+#endif
 
 int
 h8dedicated(void)
@@ -35,17 +57,38 @@ h8disconnect(void)
 	device = nil;
 }
 
+static int
+descriptors(uchar *info, uchar *config, uchar *active)
+{
+	int type, n;
+
+	type = Rd2h|Rstd|Rdev;
+	if(usbcmd(device, type, Rgetdesc, Ddev<<8, 0, info, H6Device+1) != H6Device)
+		return 0;
+	n = usbcmd(device, type, Rgetdesc, Dconf<<8, 0, config, H8Config+1);
+	if(n <= 0 || usbcmd(device, type, Rgetconf, 0, 0, active, 1) != 1)
+		return 0;
+	return n;
+}
+
+#ifdef H11_RUNTIME
+int
+h11snapshot(H11Probe *p)
+{
+	p->id = device->id;
+	p->length = descriptors(p->device, p->config, &p->active);
+	return p->length > 0;
+}
+#endif
+
 int
 h8snapshot(H8Device *dev)
 {
 	uchar info[H6Device+1], config[H8Config+1], active;
-	int type, n;
+	int n;
 
-	type = Rd2h|Rstd|Rdev;
-	if(usbcmd(device, type, Rgetdesc, Ddev<<8, 0, info, sizeof info) != H6Device)
-		return 0;
-	n = usbcmd(device, type, Rgetdesc, Dconf<<8, 0, config, sizeof config);
-	if(n <= 0 || usbcmd(device, type, Rgetconf, 0, 0, &active, 1) != 1)
+	n = descriptors(info, config, &active);
+	if(n <= 0)
 		return 0;
 #ifdef H9_RUNTIME
 	return h9parse(dev, device->id, info, H6Device, config, n, active);

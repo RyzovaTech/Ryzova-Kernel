@@ -3,6 +3,18 @@
 #include <u.h>
 #include <libc.h>
 #include "h2.h"
+#ifdef H17_RUNTIME
+#include "../h17/h17.h"
+#endif
+#ifdef H11_RUNTIME
+#include "../h11/h11.h"
+#ifdef H12_RUNTIME
+#include "../h12/h12.h"
+#ifdef H13_RUNTIME
+#include "../h13/h13.h"
+#endif
+#endif
+#endif
 
 #ifdef H2_QEMU
 int h2mouse(char*);
@@ -100,8 +112,13 @@ h2readusb(int fd, uchar *buf, int size)
 	alarm(5000);
 	n = read(fd, buf, size);
 	alarm(0);
-	if(before != timeouts)
+	if(before != timeouts){
+#ifdef H17_RUNTIME
+		h17print("H2_USB_TIMEOUT\n");
+#else
 		print("H2_USB_TIMEOUT\n");
+#endif
+	}
 	return interrupted ? -1 : n;
 }
 #endif
@@ -130,6 +147,24 @@ h2start(unsigned kind, int *fd)
 		/* Only a fixed lab binary in the trusted build directory. */
 #ifdef H5_RUNTIME
 #ifdef H7_RUNTIME
+#ifdef H11_RUNTIME
+#ifdef H12_RUNTIME
+#ifdef H13_RUNTIME
+		if(kind == H13FS){
+			execl("./h13worker", "h13worker", "worker", mode, nil);
+			_exits("exec");
+		}
+#endif
+		if(kind == H12Read){
+			execl("./h12worker", "h12worker", "worker", mode, nil);
+			_exits("exec");
+		}
+#endif
+		if(kind == H11Disk){
+			execl("./h11worker", "h11worker", "worker", mode, nil);
+			_exits("exec");
+		}
+#endif
 		execl("./h7worker", "h7worker", "worker", mode, nil);
 #else
 		execl("./h5worker", "h5worker", "worker", mode, nil);
@@ -234,6 +269,11 @@ main(int argc, char **argv)
 	for(i = 0; i < H2Slots; i++)
 		if(children[i].pid)
 			sysfatal("H3 worker left over");
+#ifdef H17_RUNTIME
+	/* The supervisor alone reports success after joining every port. */
+	if(h10slot())
+		exits(nil);
+#endif
 	print("H3 NATIVE PASS workers=0 auto-bind=no\n");
 	exits(nil);
 #else
@@ -246,7 +286,19 @@ main(int argc, char **argv)
 
 	if(argc == 3 && strcmp(argv[1], "worker") == 0){
 		s = argv[2];
+#ifdef H13_CHILD
+		if(strlen(s) != 2 || s[0] != '5')
+#else
+#ifdef H12_CHILD
+		if(strlen(s) != 2 || s[0] != '4')
+#else
+#ifdef H11_CHILD
+		if(strlen(s) != 2 || s[0] != '3')
+#else
 		if(strlen(s) != 2 || (s[0] != '1' && s[0] != '2'))
+#endif
+#endif
+#endif
 			_exits("profile");
 #ifdef H2_TEST
 		if(s[1] < '0' || s[1] > '0'+Fshort)

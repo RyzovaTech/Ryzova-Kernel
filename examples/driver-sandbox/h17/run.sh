@@ -1,0 +1,84 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+set -eu
+cd "$(dirname "$0")"
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
+port=../../../sys/src/9/port
+usb=../../../sys/src/cmd/nusb/lib
+auto=
+profiles=
+case "${1:-}" in
+    '') extra='' ;;
+    --groups) extra='../h18/groups.c' ;;
+    --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
+    --auto) extra='../h18/groups.c'; auto=1 ;;
+    *) exit 2 ;;
+esac
+set -- -Wall -Wextra -Werror -I"$usb" -I"$port" -I../h2 -I../h16 -I. -DH2_TEST -DH3_BROKER \
+    -DH5_RUNTIME -DH7_RUNTIME -DH9_RUNTIME -DH11_RUNTIME -DH16_RUNTIME -DH10_RUNTIME -DH17_RUNTIME
+if [ -n "$extra" ]; then
+    set -- "$@" -DH18_RUNTIME
+fi
+native=
+plan=
+if [ -n "$auto" ]; then
+    set -- "$@" -DH19_RUNTIME
+    plan="../h19/plan.c ../h15/key.c"
+    native=../h15/native.c
+    if [ -n "$profiles" ]; then
+        set -- "$@" -DH20_RUNTIME
+        plan="$plan ../h20/profiles.c"
+    fi
+fi
+"${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
+    -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
+    -DH8_NATIVE -DH9_NATIVE -DH11_NATIVE -DH2_QEMU -I../../../amd64/include -I../../../sys/include \
+    $extra $native $plan ../h2/native.c ../h10/manager.c route.c ../h16/guard.c ../h16/drivers.c ../h8/broker.c ../h8/usb.c ../h11/framework.c
+if [ "${SANITIZE:-0}" = 1 ]; then
+    set -- "$@" -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie
+fi
+PYTHONPATH=../h8 python3 -B - >"$build/fixture.h" <<'PY'
+from peripheral import DEVICE, CONFIG, KEYS, MOTION
+for name, data in (("info", DEVICE), ("config", CONFIG), ("keys", KEYS), ("motion", MOTION)):
+    print("static unsigned char %s[] = {%s};" % (name, ",".join(map(str, data))))
+PY
+set -- -std=c11 -O2 -I"$build" "$@"
+"${CC:-cc}" "$@" -Dh2worker=h2legacyworker -c ../h2/session.c -o "$build/profile.o"
+"${CC:-cc}" "$@" -Dh2worker=hidworker -c ../h7/worker.c -o "$build/hidworker.o"
+"${CC:-cc}" "$@" -DH11_HOST_TEST -Dh2worker=diskworker -Dfault=diskfault -c ../h11/worker.c -o "$build/diskworker.o"
+if [ -n "$extra" ] && [ -z "$auto" ]; then
+    "${CC:-cc}" "$@" route.c ../h18/tests/notices.c -o "$build/notices"
+    "$build/notices" >"$build/actual"
+    printf 'H18[2] text!+\nH18[2] !report\n' >"$build/expected"
+    cmp "$build/expected" "$build/actual"
+    echo 'PASS H18 detach notices and fragmented reports'
+fi
+if [ -n "$auto" ]; then
+    set -- "$@" $plan ../h19/tests/bus.c
+fi
+if [ -n "$extra" ]; then
+    set -- "$@" -Wl,--wrap=h9here,--wrap=h9find ../h18/tests/roots.c "$extra"
+fi
+"${CC:-cc}" "$@" -Wl,--wrap=h2start ../h10/manager.c route.c ../h16/guard.c ../h16/drivers.c ../h16/tests/transport.c ../h11/framework.c ../h11/storage.c \
+    ../h11/capacity.c ../h11/decode.c ../h9/port.c ../h8/config.c ../h8/broker.c ../h7/session.c \
+    ../h7/layout.c ../h6/class.c ../h5/module.c ../h5/vm.c ../h4/manifest.c ../h4/store.c ../h3/sdk.c \
+    ../h2/host.c "$build"/*.o ../hid.c "$port/ryzovadrvmatch.c" "$usb/m1class.c" -o "$build/h17test"
+if [ -n "$profiles" ]; then
+    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests python3 -B ../h20/tests/profiles.py
+    exit
+fi
+if [ -n "$auto" ]; then
+    H17TEST="$build/h17test" PYTHONPATH=tests python3 -B ../h19/tests/plan.py
+    exit
+fi
+if [ -n "$extra" ]; then
+    H17TEST="$build/h17test" PYTHONPATH=tests python3 -B ../h18/tests/groups.py
+    exit
+fi
+H17TEST="$build/h17test" python3 -B tests/cli.py
+"${CC:-cc}" "$@" route.c tests/stream.c -o "$build/stream"
+printf 'H17[2] par+tial\nH17[2] next\n' >"$build/expected"
+"$build/stream" >"$build/actual"
+cmp "$build/expected" "$build/actual"
+echo 'PASS H17 fragmented reports, acknowledgement framing and invalid messages'

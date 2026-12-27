@@ -22,7 +22,7 @@ struct Mac8Image {
     unsigned int bss, bss_bytes;
     unsigned int names[Mac8Imports]; /* Offsets in the original image. */
     Mac8Segment segments[Mac8Segments];
-    unsigned char system_import[Mac8Imports]; /* 1 system, 2 Cocoa, 3 ObjC, 0 unresolved. */
+    unsigned char system_import[Mac8Imports]; /* 1 system, 2 Cocoa, 3 GUI ObjC, 4 terminal ObjC, 0 unresolved. */
 };
 
 /* All spans and fixups are validated before any output is modified. The

@@ -98,7 +98,10 @@ int
 h2send(int fd, unsigned char *data, int n)
 {
 	/* Deliberately split writes to exercise stream framing. */
-	return write(fd, data, 1) == 1 && write(fd, data+1, n-1) == n-1;
+	if(n <= 0 || write(fd, data, 1) != 1)
+		return 0;
+	/* A one-byte ACK is complete. The peer can already have exited. */
+	return n == 1 || write(fd, data+1, n-1) == n-1;
 }
 
 int

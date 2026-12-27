@@ -28,6 +28,8 @@ See [K14](TOS1-K14.md) for guest DLL base conflicts and demand-paged data reloca
 
 See [K15](TOS1-K15.md) for forwarding private DLL exports by name or ordinal.
 
+See [K16](TOS1-K16.md) for Linux, Windows, macOS and USB checks in one pc64 guest.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

@@ -3,7 +3,8 @@
  * by the trusted launcher. Native Plan 9 has no host symbolic-link traversal.
  * Same-directory rename is atomic and never removes an existing destination;
  * replacement/cross-directory rename and durability barriers fail explicitly. */
-typedef struct ResourceHost {char root[1024];int control;} ResourceHost;
+#define RYZ_STORE_MARKER ".ryz-store-lock"
+typedef struct ResourceHost {char root[1024];int control,locked;} ResourceHost;
 static int host_error(void)
 {
     char error[ERRMAX];rerrstr(error,sizeof error);
@@ -22,13 +23,14 @@ static int resource_host_allowed(void *context,unsigned int rights)
 static int host_path(ResourceHost *h,const char *relative,char *out)
 {
     size_t n=strlen(h->root),k=strlen(relative);
+    if(h->locked && !strcmp(relative,RYZ_STORE_MARKER))return 0;
     if(n+k+2>1024)return 0;
     memcpy(out,h->root,n);if(k){out[n++]='/';memcpy(out+n,relative,k+1);}else out[n]=0;return 1;
 }
-static int host_stat(Dir *d,RyzFsStat *s)
+static int host_stat(Dir *d,RyzFsStat *s,unsigned int limit)
 {
-    if(!(d->mode&DMDIR) && (d->length<0 || d->length>RYZ_LINUX_FILE_MAX))return -27;
-    s->inode=d->qid.path;s->size=(d->mode&DMDIR)?0:(uint64_t)d->length;s->mtime=d->mtime;s->mode=(d->mode&DMDIR?0040000:0100000)|(d->mode&0777);return 0;
+    if(!(d->mode&DMDIR) && (d->length<0 || d->length>limit))return -27;
+    s->device=((uint64_t)d->type<<32)|d->dev;s->inode=d->qid.path;s->size=(d->mode&DMDIR)?0:(uint64_t)d->length;s->mtime=d->mtime;s->mode=(d->mode&DMDIR?0040000:0100000)|(d->mode&0777);return 0;
 }
 static int64_t resource_host_call(void *context,RyzFsCall *c)
 {
@@ -38,7 +40,7 @@ static int64_t resource_host_call(void *context,RyzFsCall *c)
     if(!host_path(h,c->path,path))return -36;
     d=c->handle>=0?dirfstat((int)c->handle):dirstat(path);
     if(!d && c->operation!=RYZ_FS_MKDIR && !(c->operation==RYZ_FS_OPEN && (c->flags&0100)))return host_error();
-    if(d){error=host_stat(d,&c->stat);if(error){free(d);return error;}}
+    if(d){error=host_stat(d,&c->stat,c->file_limit);if(error){free(d);return error;}}
     switch(c->operation){
     case RYZ_FS_OPEN:
         if(d && (c->flags&0300)==0300){free(d);return -17;}
@@ -47,7 +49,7 @@ static int64_t resource_host_call(void *context,RyzFsCall *c)
         mode=(int)(c->flags&3);if(c->flags&01000)mode|=OTRUNC;
         fd=d?open(path,mode):create(path,mode|OEXCL,c->mode);free(d);
         if(fd<0)return host_error();d=dirfstat(fd);if(!d){close(fd);return -5;}
-        error=host_stat(d,&c->stat);free(d);if(error){close(fd);return error;}return fd;
+        error=host_stat(d,&c->stat,c->file_limit);free(d);if(error){close(fd);return error;}return fd;
     case RYZ_FS_STAT:free(d);return 0;
     case RYZ_FS_READ_OP:case RYZ_FS_WRITE_OP:
         if(d->mode&DMDIR){free(d);return -21;}free(d);
@@ -59,10 +61,11 @@ static int64_t resource_host_call(void *context,RyzFsCall *c)
         index=0;
         while((n=dirread((int)c->handle,&entries))>0){
             for(i=0;i<n;i++){
-                if(index>=RYZ_VFS_NODES){free(entries);return -75;}
+                if(h->locked && !c->path[0] && !strcmp(entries[i].name,RYZ_STORE_MARKER))continue;
+                if(index>=c->entry_limit){free(entries);return -75;}
                 if(index++!=c->offset)continue;
                 if(strlen(entries[i].name)>=sizeof c->name){free(entries);return -36;}
-                memcpy(c->name,entries[i].name,strlen(entries[i].name)+1);error=host_stat(&entries[i],&c->stat);free(entries);return error?error:1;
+                memcpy(c->name,entries[i].name,strlen(entries[i].name)+1);error=host_stat(&entries[i],&c->stat,c->file_limit);free(entries);return error?error:1;
             }
             free(entries);
         }
@@ -86,7 +89,7 @@ static int64_t resource_host_call(void *context,RyzFsCall *c)
 }
 static int resource_host_open(ResourceHost *h,const char *path,const char *control)
 {
-    Dir *d;size_t n=strlen(path);h->control=-1;
+    Dir *d;size_t n=strlen(path);h->control=-1;h->locked=0;
     if(!n || n>=sizeof h->root || path[0]!='/')return 0;
     d=dirstat(path);if(!d)return 0;if(!(d->mode&DMDIR)){free(d);return 0;}free(d);
     while(n>1 && path[n-1]=='/')n--;memcpy(h->root,path,n);h->root[n]=0;

@@ -15,6 +15,8 @@
 #define CW_TLS_CALLBACKS 8U
 #define CW_TLS_RESERVE 8192U
 #define CW_TLS_RETURN (UINT64_MAX-1)
+/* Interpreter-only. Never accepted by the regular PE planner. */
+#define CW_PROFILE_CLI 4U
 #define CW_PROFILE_DEFER_IMPORTS 1U
 #define CW_PROFILE_OPAQUE_UNWIND 2U
 #define CW_PROFILE_TRACE (CW_PROFILE_DEFER_IMPORTS|CW_PROFILE_OPAQUE_UNWIND)
@@ -67,13 +69,13 @@ typedef struct CwMachine {
 } CwMachine;
 /* Read from a freshly opened descriptor. Caller closes fd and frees bytes.
    A successful read still requires normal admission. Negative means I/O error. */
-enum CwInputMode { CW_INPUT_LEGACY, CW_INPUT_PREFIX, CW_INPUT_SECTIONS };
+enum CwInputMode { CW_INPUT_LEGACY, CW_INPUT_PREFIX, CW_INPUT_SECTIONS, CW_INPUT_CERTIFICATE };
 typedef struct CwInput {
     unsigned char *bytes;
     size_t size;
     const char *error;
     /* Nonzero for original headers followed by raw data in section-table
-       order. Use cw_plan_input and cw_load_input to preserve file offsets. */
+       order, then any explicitly admitted certificate table. Use cw_plan_input and cw_load_input to preserve file offsets. */
     uint64_t section_file_size;
 } CwInput;
 int cw_read_image(int fd,int mode,CwInput *input);

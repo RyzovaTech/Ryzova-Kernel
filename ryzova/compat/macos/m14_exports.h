@@ -20,21 +20,7 @@ install_key(const Byte *cmd, U32 size)
     return key;
 }
 
-static int
-trie_uint(const Byte *p, U32 end, U32 *at, U32 *out)
-{
-    U32 shift, b, value=0;
-    for(shift=0; shift<=28 && *at<end; shift+=7){
-        b=p[(*at)++];
-        if(shift==28 && b>15)return 0;
-        value|=(b&127)<<shift;
-        if(!(b&128)){
-            *out=value;
-            return !shift || b!=0;
-        }
-    }
-    return 0;
-}
+#include "m14_trie.h"
 
 U64
 mac14_lookup(const Mac14Object *o, const char *name)
@@ -46,66 +32,11 @@ mac14_lookup(const Mac14Object *o, const char *name)
     return 0;
 }
 
-/* A queue avoids guest-controlled recursion on the native stack. Check
- * disjoint node extents, unique edge initials and forward-only children.
- * Only regular function exports in the validated __text section qualify. */
-typedef struct TrieNode TrieNode;
-struct TrieNode {
-    U32 start, end;
-    char key[Mac14Name];
-};
-
 static int
 read_exports(Mac14Object *o, TrieNode *nodes)
 {
-    const Byte *p=o->file.bytes+o->exports;
-    U32 n=1, i, j, at, end=o->export_bytes, size, value, flags, children, k;
-    Byte initial[128];
-    TrieNode *node, *child;
-    Mac14Symbol *s;
-    if(!end || end>65536)return 0;
-    nodes[0].start=0;
-    nodes[0].key[0]=0;
-    for(i=0;i<n;i++){
-        node=&nodes[i];
-        at=node->start;
-        if(!trie_uint(p,end,&at,&size) || !span(end,at,size))return 0;
-        if(size){
-            U32 stop=at+size;
-            if(node->key[0]!='_' || !node->key[1] || o->symbols>=Mac14Exports ||
-               !trie_uint(p,stop,&at,&flags) || flags ||
-               !trie_uint(p,stop,&at,&value) || at!=stop ||
-               !within(o->text,o->text_size,value,o->plan.page==4096?1:4) ||
-               (o->plan.page!=4096 && value%4))return 0;
-            s=&o->symbol[o->symbols++];
-            memmove(s->name,node->key,strlen(node->key)+1);
-            s->offset=value;
-        }
-        if(at==end)return 0;
-        children=p[at++];
-        if((!children && !size) || children>2*Mac14Exports-n)return 0;
-        memset(initial,0,sizeof initial);
-        while(children--){
-            if(at>=end || p[at]<33 || p[at]>126 || initial[p[at]])return 0;
-            initial[p[at]]=1;
-            child=&nodes[n++];
-            k=strlen(node->key);
-            memmove(child->key,node->key,k);
-            while(at<end && p[at]){
-                if(k+1>=Mac14Name || p[at]<33 || p[at]>126)return 0;
-                child->key[k++]=p[at++];
-            }
-            child->key[k]=0;
-            if(at==end)return 0;
-            at++;
-            if(!trie_uint(p,end,&at,&value) || value<at || value>=end)return 0;
-            child->start=value;
-        }
-        node->end=at;
-        for(j=0;j<i;j++)
-            if(nodes[j].start<at && node->start<nodes[j].end)return 0;
-    }
-    return o->symbols!=0;
+    return mac14_exports(o->file.bytes+o->exports,o->export_bytes,o->text,o->text_size,
+                         o->plan.page==4096?1:4,o->symbol,&o->symbols,nodes);
 }
 
 /* Two-level namespace. A private import can never fall back to a service

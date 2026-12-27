@@ -2,7 +2,7 @@
 #ifndef RYZ_WINDOWS_API_H
 #define RYZ_WINDOWS_API_H
 #include "runtime.h"
-#define CW_API_COUNT 133U
+#define CW_API_COUNT 139U
 #define CW_CRT_TRACE_BLOCKS 8192U
 #define CW_CRT_STREAMS 16U
 #define CW_SYNC_OBJECTS 32U
@@ -56,7 +56,8 @@ enum CwApi { CW_GET_STD_HANDLE, CW_WRITE_FILE, CW_EXIT_PROCESS, CW_GET_LAST_ERRO
     CW_READ_CONSOLE_W, CW_WRITE_CONSOLE_W, CW_SET_CONSOLE_MODE,
     CW_GET_CONSOLE_CP, CW_GET_CONSOLE_OUTPUT_CP, CW_CRT_ABORT,
     CW_CRT_OPEN, CW_CRT_CLOSE, CW_CRT_FDOPEN, CW_CRT_FSTAT64, CW_CRT_STAT64,
-    CW_CRT_READ };
+    CW_CRT_READ, CW_LOAD_LIBRARY_A, CW_LOAD_LIBRARY_W, CW_LOAD_LIBRARY_EX_A,
+    CW_LOAD_LIBRARY_EX_W, CW_FREE_LIBRARY, CW_MODULE_HANDLE_W };
 typedef struct CwEnvironment { uint16_t name[64], value[256]; } CwEnvironment;
 typedef struct CwLaunch {
     uint32_t api_mask, console_mask, environment_count;
@@ -100,6 +101,28 @@ typedef struct CwStdin {
     CwCrtPool pool;
     uint32_t console, line_mode;
 } CwStdin;
+/* One immutable caller-owned guest module. Only live references enable reads
+   and instruction fetches. No guest file name ever reaches a host loader. */
+#define CW_DLL_EXPORTS 64U
+typedef struct CwDll {
+    CwPlan plan;
+    unsigned char *image;
+    struct CwDll *next;
+    uint32_t pinned, refs, first, count, named;
+    char name[64], names[CW_DLL_EXPORTS][128];
+    uint32_t targets[CW_DLL_EXPORTS], indexes[CW_DLL_EXPORTS];
+} CwDll;
+/* Zero-initialize one per launch. Only count and files come from the trusted launcher.
+   Targets are guest addresses indexed by the original import slot. */
+#define CW_LINK_LIMIT 4U
+#define CW_DLL_IMPORT (UINT32_MAX-1)
+typedef struct CwLinks {
+    uint32_t count;
+    CwInput files[CW_LINK_LIMIT];
+    CwDll modules[CW_LINK_LIMIT];
+    uint64_t targets[CW_MAX_IMPORTS];
+    uint32_t bytes, used, active;
+} CwLinks;
 struct CwServices {
     CwLaunch launch;
     uint32_t last_error, output_bytes[2], calls[CW_API_COUNT];
@@ -143,6 +166,7 @@ struct CwServices {
     int32_t thread_priority;
     unsigned char crt_error_text[32];
     CwStdin *standard_input;
+    CwDll *dll;
 };
 /* Trusted pre-launch operation. On success the caller frees standard_input
    after execution. The descriptor stays with the caller. */
@@ -162,6 +186,19 @@ int cw_console_refill(CwStdin *);
 /* Independent opt-ins for deferred trace imports. */
 #define CW_BIND_CONSOLE 1
 #define CW_BIND_INPUT_FILES 2
+#define CW_BIND_DLL 4
+#define CW_BIND_CERTIFICATE 8
+/* Size with cw_plan_dll, charge memory, then attach before the first step.
+   The launcher retains ownership of both dll and its separate backing arena. */
+int cw_overlap(const void *,size_t,const void *,size_t);
+int cw_plan_dll(const CwInput *,const CwPlan *,CwDll *);
+int cw_attach_dll(CwMachine *,const CwInput *,CwDll *,unsigned char *,size_t);
+uint64_t cw_dll_export(const CwDll *,const char *,uint32_t);
+/* Strict startup imports. Allocate plan.image_bytes + CW_STACK + links.bytes
+   in one private arena. Keep links alive until its machine stops. */
+int cw_plan_linked(const CwInput *,CwPlan *,int,CwLinks *);
+int cw_start_linked(const CwInput *,int,CwLinks *,unsigned char *,size_t,
+                    CwMachine *,CwServices *,const CwLaunch *,unsigned char *,size_t);
 int cw_plan_app(const CwInput *,uint64_t,CwPlan *,uint32_t,int);
 int cw_load_app(const CwInput *,uint64_t,unsigned char *,size_t,CwMachine *,uint32_t,int);
 /* Run independent line groups from one admitted PE and immutable launch. */
@@ -180,6 +217,8 @@ const char *cw_api_module(unsigned int);
 /* Return 1 on success. Capacity includes the terminating UTF-16 zero. */
 int cw_launch_text(const char *text,uint16_t *out,size_t capacity);
 /* Command output must hold CW_COMMAND_UNITS. */
+uint32_t cw_utf8_scalar(const unsigned char *,uint32_t,uint32_t *,int *);
+uint32_t cw_encode_wide(const unsigned char *,uint32_t,unsigned char *,int);
 int cw_launch_argv(uint16_t *out,int argc,char **argv);
 /* Exact supported import contracts; never load or forward to a host DLL. */
 int cw_api_module_id(const char *);

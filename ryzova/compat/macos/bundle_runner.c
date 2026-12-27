@@ -85,7 +85,7 @@ main(int argc, char **argv)
     int fd, status, at = 1;
     Mac8Stop result = {0};
     Mac9Stream io = {0};
-    int live = 0, workers = 0;
+    int live = 0, workers = 0, objc = 0, snapshot = 0;
     unsigned count = 0, i, used;
     Mac14Input libs[Mac14Libraries];
     unsigned char *storage = NULL;
@@ -102,20 +102,26 @@ main(int argc, char **argv)
 
     if(argc>2 && strcmp(argv[2], "--")){
         live = !strcmp(argv[1], "--stream");
-        if(live || !strcmp(argv[1], "--stdin"))
+        objc = !workers && !strcmp(argv[1], "--objc");
+        snapshot = !strcmp(argv[1], "--stdin");
+        if(objc || live || snapshot)
             at++;
     }
     while(!live && !workers && at+1<argc && !strcmp(argv[at], "--dylib") &&
           strcmp(argv[at+1], "--")){
-        if(at!=1+(int)count*2 || count>=Mac14Libraries){
+        if(at!=1+objc+(int)count*2 || count>=Mac14Libraries){
             fputs("dyld: expected one or two libraries in terminal mode\n", stderr);
             return 64;
         }
         count++;
         at+=2;
     }
+    if(objc && at+1<argc && !strcmp(argv[at],"--stdin") && strcmp(argv[at+1],"--")){
+        snapshot=1;
+        at++;
+    }
     if(argc-at < 3 || strcmp(argv[at+1], "--") || !argv[at+2][0]){
-        fputs("usage: bundle-runner [--stdin|--stream|--dylib FILE ...] IMAGE|BUNDLE.app -- ARGV0 [ARG ...]\n", stderr);
+        fputs("usage: bundle-runner [--stdin|--stream|--objc [--dylib FILE ...] [--stdin]|--dylib FILE ...] IMAGE|BUNDLE.app -- ARGV0 [ARG ...]\n", stderr);
         return 64;
     }
     fd = mac_bundle_open(argv[at], &error);
@@ -123,8 +129,6 @@ main(int argc, char **argv)
         error = read_image(fd, image, &bytes, Mac8Limit);
         close(fd);
     }
-    if(!error && at==2 && !live)
-        error = stdin_snapshot(&input, &input_bytes);
     if(fd < 0 || error){
         fprintf(stderr, "%s\n", error);
         return 125;
@@ -135,7 +139,7 @@ main(int argc, char **argv)
             return 125;
         used = 0;
         for(i=0;i<count;i++){
-            fd = mac_bundle_open(argv[2+2*i], &error);
+            fd = mac_bundle_open(argv[2+objc+2*i], &error);
             if(fd>=0){
                 libs[i].bytes = storage+used;
                 error = read_image(fd, storage+used, &libs[i].size, Mac8Limit-bytes-used);
@@ -147,6 +151,14 @@ main(int argc, char **argv)
                 return 125;
             }
             used += libs[i].size;
+        }
+    }
+    if(snapshot){
+        error=stdin_snapshot(&input,&input_bytes);
+        if(error){
+            fprintf(stderr,"%s\n",error);
+            free(storage);
+            return 125;
         }
     }
     /* Same deterministic guest guard as the hosted M8 loader checks. */
@@ -163,11 +175,17 @@ main(int argc, char **argv)
             fprintf(stderr, "parallel batch stopped (%d)\n", status);
         return status;
     }
-    if(count){
-        status = mac14_run(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
-                 argc-at, (const char *const *)(argv+at), Mac8MaxBudget, libs, count, &error, &result);
+    if(objc || count){
+        if(objc)
+            status = mac19_run(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
+                     argc-at, (const char *const *)(argv+at), Mac8MaxBudget,
+                     libs, count, input, input_bytes, &error, &result);
+        else
+            status = mac14_run(image, bytes, arena, sizeof arena, 0x1234567800000000ULL,
+                     argc-at, (const char *const *)(argv+at), Mac8MaxBudget, libs, count, &error, &result);
         free(storage);
         if(error){
+            free(input);
             fprintf(stderr, "%s\n", error);
             return 125;
         }

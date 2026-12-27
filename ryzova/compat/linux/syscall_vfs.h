@@ -157,6 +157,7 @@ static int vfs_slot(RyzLinuxWorld *w)
 {
     unsigned int i,j;int held;
     for(i=1;i<RYZ_VFS_NODES;i++){
+        if(i==w->index_node)continue;
         if(!w->nodes[i].used)return (int)i;
         if(w->nodes[i].linked || w->nodes[i].directory)continue;
         if(w->nodes[i].backing)return (int)i;

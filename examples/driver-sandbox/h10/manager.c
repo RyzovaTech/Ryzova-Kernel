@@ -18,10 +18,36 @@
 #define vsnprint vsnprintf
 #endif
 #include "h10.h"
+#ifdef H17_RUNTIME
+#include "../h17/h17.h"
+#ifdef H18_RUNTIME
+#include "../h18/h18.h"
+#define Prefix "H18"
+#define Fields 3
+#define PortArgs "GROUP HUB PORT"
+#else
+#define Prefix "H17"
+static int recovering;
+#endif
+#define Verb "guard"
+#define Portmain h17guard
+#else
+#define Prefix "H10"
+#define Verb "watch"
+#define Portmain h9watch
+#endif
+
+#ifndef H18_RUNTIME
+#define Fields 2
+#define PortArgs "HUB PORT"
+#endif
 
 typedef struct Port Port;
 struct Port {
 	int hub, port, pid, fd, busy;
+#ifdef H17_RUNTIME
+	H17Stream stream;
+#endif
 };
 static Port ports[H10Ports];
 static int nports, slot, outputfailed;
@@ -40,7 +66,7 @@ h10print(char *fmt, ...)
 	int n, m;
 	va_list ap;
 
-	n = snprint(buf, sizeof buf, "H10[%d] ", slot);
+	n = snprint(buf, sizeof buf, Prefix "[%d] ", slot);
 	va_start(ap, fmt);
 	m = vsnprint(buf+n, sizeof buf-n, fmt, ap);
 	va_end(ap);
@@ -61,10 +87,14 @@ h10done(void)
 static int
 reply(Port *p)
 {
+#ifdef H17_RUNTIME
+	int result;
+#else
 	char c;
+#endif
 #ifdef H9_NATIVE
-	Dir *d;
 	int ready;
+	Dir *d;
 	char path[40];
 
 	d = dirfstat(p->fd);
@@ -86,7 +116,12 @@ reply(Port *p)
 	if(n <= 0)
 		return n;
 #endif
+#ifdef H17_RUNTIME
+	result = h17receive(&p->stream, p->fd, p->busy);
+	return result == 0 ? -1 : result;
+#else
 	return p->busy && read(p->fd, &c, 1) == 1 && c == '+' ? 1 : -1;
+#endif
 }
 
 static void
@@ -94,6 +129,9 @@ offline(Port *p)
 {
 	close(p->fd);
 	p->fd = -1;
+#ifdef H18_RUNTIME
+	h18lost((int)(p-ports));
+#endif
 	h10print("OFFLINE slot=%d\n", (int)(p-ports)+1);
 }
 
@@ -101,20 +139,94 @@ static void
 refresh(void)
 {
 	Port *p;
-	int r;
+	int r, i;
 
 	for(p = ports; p < ports+nports; p++){
 		if(p->fd < 0)
 			continue;
-		r = reply(p);
-		if(r < 0)
-			offline(p);
-		else if(r > 0){
-			p->busy = 0;
-			h10print("DONE slot=%d\n", (int)(p-ports)+1);
+		/* Drain a bounded burst, then service the next port. */
+		for(i = 0; i < 16; i++){
+			r = reply(p);
+			if(r < 0)
+				offline(p);
+			if(r == 1){
+				p->busy = 0;
+				h10print("DONE slot=%d\n", (int)(p-ports)+1);
+#ifdef H18_RUNTIME
+				h18done((int)(p-ports));
+#endif
+			}
+			if(r != 2)
+				break;
 		}
 	}
+#ifdef H17_RUNTIME
+#ifndef H18_RUNTIME
+	if(recovering == 1){
+		for(p = ports; p < ports+nports; p++){
+			if(p->fd < 0){
+				recovering = -1;
+				h10print("RECOVERY failed, quit required\n");
+				return;
+			}
+			if(p->busy)
+				return;
+		}
+		recovering = 0;
+		h10print("RECOVERY complete ports=%d\n", nports);
+	}
+#endif
+#endif
 }
+
+#ifdef H17_RUNTIME
+#ifdef H18_RUNTIME
+static int
+recover(char *id)
+{
+	int i, mask, unavailable;
+
+	unavailable = 0;
+	for(i = 0; i < nports; i++)
+		if(ports[i].busy || ports[i].fd < 0)
+			unavailable |= 1<<i;
+	mask = h18begin(id, unavailable);
+	for(i = 0; i < nports; i++){
+		if(!(mask & (1<<i)))
+			continue;
+		if(write(ports[i].fd, "recover\n", 8) != 8){
+			offline(ports+i);
+			break;
+		}
+		ports[i].busy = 1;
+	}
+	return 1;
+}
+#else
+/* Quiescent barrier. Each child discards unused permissions before
+ * acknowledging. A lost participant closes dispatch until shutdown. */
+static int
+recover(void)
+{
+	Port *p;
+
+	for(p = ports; p < ports+nports; p++)
+		if(p->busy || p->fd < 0){
+			h10print("DENIED recovery slot=%d unavailable\n", (int)(p-ports)+1);
+			return 1;
+		}
+	recovering = 1;
+	h10print("RECOVERY begin ports=%d\n", nports);
+	for(p = ports; p < ports+nports; p++){
+		if(write(p->fd, "recover\n", 8) != 8)
+			offline(p);
+		else
+			p->busy = 1;
+	}
+	return 1;
+}
+#endif
+#endif
 
 static int
 dispatch(char *s)
@@ -132,21 +244,46 @@ dispatch(char *s)
 			p = &ports[i];
 			h10print("PORT slot=%d hub=%d port=%d state=%s\n", i+1, p->hub, p->port,
 				p->fd < 0 ? "offline" : p->busy ? "busy" : "idle");
+#ifdef H18_RUNTIME
+			h18status(i);
+#endif
 		}
 		return 1;
 	}
+#ifdef H17_RUNTIME
+#ifdef H18_RUNTIME
+	if(!strncmp(s, "recover ", 8))
+		return recover(s+8);
+#else
+	if(recovering){
+		h10print("DENIED recovery\n");
+		return 1;
+	}
+	if(!strcmp(s, "recover"))
+		return recover();
+#endif
+	i = h17route(s);
+	if(i < 0 || i >= nports || strlen(s) >= H9Line){
+#else
 	i = s[0]-'1';
 	if(i < 0 || i >= nports || s[1] != ' ' ||
 	   (strcmp(s+2, "status") && strcmp(s+2, "rescan") && strncmp(s+2, "run ", 4))){
+#endif
 		h10print("DENIED command\n");
 		return 1;
 	}
+#ifdef H18_RUNTIME
+	if(!h18allow(i))
+		return 1;
+#endif
 	p = &ports[i];
 	if(p->fd < 0 || p->busy){
 		h10print("DENIED slot=%d %s\n", i+1, p->fd < 0 ? "offline" : "busy");
 		return 1;
 	}
+#ifndef H17_RUNTIME
 	s += 2;
+#endif
 	n = strlen(s);
 	s[n++] = '\n';
 	if(write(p->fd, s, n) != n)
@@ -164,6 +301,10 @@ terminal(void)
 
 	len = bad = 0;
 	for(;;){
+#ifdef H17_RUNTIME
+		if(outputfailed)
+			return 0;
+#endif
 		n = h9input(buf, sizeof buf);
 		if(n < 0)
 			return n == -1;
@@ -186,6 +327,23 @@ terminal(void)
 
 /* The original process owns all port children. Each child in turn owns
  * its own H7 workers, so no waiter can consume a sibling's receipts. */
+#ifdef H17_RUNTIME
+/* The child has exited and all sibling copies are closed. Publish its
+ * final messages, including any result outstanding at quit or EOF. */
+static int
+drain(Port *p)
+{
+	int r;
+
+	if(p->fd < 0)
+		return 0;
+	while((r = h17receive(&p->stream, p->fd, p->busy)) > 0)
+		if(r == 1)
+			p->busy = 0;
+	return r == 0 && !p->busy;
+}
+#endif
+
 static int
 reap(void)
 {
@@ -210,6 +368,10 @@ reap(void)
 	for(i = 0; i < nports; i++){
 		if(ports[i].pid == pid){
 			ports[i].pid = 0;
+#ifdef H17_RUNTIME
+			if(!drain(ports+i))
+				ok = 0;
+#endif
 			h10print("EXIT slot=%d ok=%d\n", i+1, ok);
 			return ok;
 		}
@@ -217,23 +379,35 @@ reap(void)
 	return 0;
 }
 
+#ifdef H19_RUNTIME
+#include "../h19/h19.h"
+#define MinPorts 1
+int
+h19manage(int argc, char **argv)
+#else
+#define MinPorts 2
 int
 h3main(int argc, char **argv)
+#endif
 {
 	int i, j, pair[2], pid, ok, started, input;
 	Port *p;
 	char *args[5];
 
-	if(argc < 6 || argc > 2+2*H10Ports || argc%2 ||
-	   strcmp(argv[1], "watch") || !h8dedicated())
+	if(argc < 2+MinPorts*Fields || argc > 2+Fields*H10Ports || (argc-2)%Fields ||
+	   strcmp(argv[1], Verb) || !h8dedicated())
 		goto invalid;
-	nports = (argc-2)/2;
+	nports = (argc-2)/Fields;
 	for(i = 0; i < nports; i++){
 		p = &ports[i];
-		p->hub = h6address(argv[2+2*i]);
-		p->port = h6address(argv[3+2*i]);
+		p->hub = h6address(argv[Fields*(i+1)]);
+		p->port = h6address(argv[Fields*(i+1)+1]);
 		if(!p->hub || !p->port)
 			goto invalid;
+#ifdef H18_RUNTIME
+		if(!h18assign(i, argv[2+Fields*i], p->hub, p->port))
+			goto invalid;
+#endif
 		for(j = 0; j < i; j++)
 			if(p->hub == ports[j].hub && p->port == ports[j].port)
 				goto invalid;
@@ -268,10 +442,10 @@ h3main(int argc, char **argv)
 				return 0;
 			args[0] = argv[0];
 			args[1] = argv[1];
-			args[2] = argv[2+2*i];
-			args[3] = argv[3+2*i];
+			args[2] = argv[Fields*(i+1)];
+			args[3] = argv[Fields*(i+1)+1];
 			args[4] = 0;
-			ok = h9watch(4, args);
+			ok = Portmain(4, args);
 			close(input);
 			return ok && !outputfailed;
 		}
@@ -282,11 +456,22 @@ h3main(int argc, char **argv)
 		}
 		ports[i].pid = pid;
 		ports[i].fd = pair[0];
+#ifdef H17_RUNTIME
+		ports[i].stream.slot = i+1;
+#endif
 		h10print("START slot=%d hub=%d port=%d pid=%d\n", i+1,
 			ports[i].hub, ports[i].port, pid);
 	}
 	started = i;
 	ok = started == nports && terminal();
+#ifdef H17_RUNTIME
+#ifdef H18_RUNTIME
+	if(!h18finished())
+#else
+	if(recovering)
+#endif
+		ok = 0;
+#endif
 	/* Keep the channels open for the last outstanding replies. */
 	for(i = 0; i < started; i++)
 		if(ports[i].fd < 0 || write(ports[i].fd, "quit\n", 5) != 5)
@@ -302,6 +487,6 @@ h3main(int argc, char **argv)
 	h10print("STOP ports=%d ok=%d\n", started, ok);
 	return ok && !outputfailed;
 invalid:
-	h10print("DENIED use watch HUB PORT HUB PORT ... in dedicated USB guest\n");
+	h10print("DENIED use " Verb " " PortArgs " " PortArgs " ... in dedicated USB guest\n");
 	return 0;
 }

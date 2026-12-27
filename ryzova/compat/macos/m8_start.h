@@ -33,6 +33,18 @@ int mac14_run(const unsigned char *, unsigned int, unsigned char *, unsigned int
               unsigned long long, unsigned int, const char *const *, unsigned int,
               const Mac14Input *, unsigned int, const char **, Mac8Stop *);
 
+/* Single-threaded terminal Objective-C. No filesystem or GUI grants. */
+int mac15_run(const unsigned char *, unsigned int, unsigned char *, unsigned int,
+              unsigned long long, unsigned int, const char *const *, unsigned int,
+              const char **, Mac8Stop *);
+
+/* M19 permits up to two explicit private guest libraries and one optional
+ * immutable stdin snapshot. A non-null pointer with length zero means EOF. */
+int mac19_run(const unsigned char *, unsigned int, unsigned char *, unsigned int,
+              unsigned long long, unsigned int, const char *const *, unsigned int,
+              const Mac14Input *, unsigned int, const unsigned char *, unsigned int,
+              const char **, Mac8Stop *);
+
 /* The optional immutable input is exposed only as guest input.json. */
 int mac8_run(const unsigned char *, unsigned int, unsigned char *, unsigned int,
              unsigned long long, unsigned int, const char *const *, unsigned int, const unsigned char *, unsigned int, Mac8Stop *);

@@ -17,11 +17,27 @@ typedef struct Operand {
 } Operand;
 /* 6c emits a call for the width mask in the instruction loop. */
 #define mask(width) ((width)==8 ? UINT64_MAX : (UINT64_C(1)<<((width)*8))-1)
+/* A read-only operand may borrow its owner's page for this instruction.
+ * No pointer is retained across a guest store, syscall or scheduling point. */
+static const unsigned char *read_operand(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
+{
+    RyzLinuxMemory *m=c->m;
+    uint64_t off=at-m->base;
+    if(m->vm && off<m->size && size<=RYZ_PAGE-(off%RYZ_PAGE)){
+        size_t page=(size_t)(off/RYZ_PAGE);
+        unsigned int tag=m->vm->state[page];
+        if(tag>RYZ_READY && (m->vm->pages[page]&(RYZ_MAP|flags))==(RYZ_MAP|flags))
+            return m->vm->peer[tag-RYZ_READY-1]->cow_bytes+(size_t)off;
+    }
+    if(!ryz_memory_access(m,at,size,flags))return NULL;
+    return m->bytes+(size_t)off;
+}
 static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
 {
     uint64_t v=0;
     unsigned int i;
-    if(!ryz_memory_access(c->m,at,size,flags)){
+    const unsigned char *b=read_operand(c,at,size,flags);
+    if(!b){
         unsigned char buf[8];
         if(!c->m->pager || size>8 || !c->m->transfer(c->m->pager,at,buf,size,flags)){
             c->fault=1;
@@ -32,7 +48,6 @@ static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
     }
     /* Decode common widths without a per-byte loop or unaligned casts. */
     if(size==1 || size==2 || size==4 || size==8){
-        unsigned char *b=c->m->bytes+(size_t)(at-c->m->base);
         if(size==1)return b[0];
         v=b[0]|((uint64_t)b[1]<<8);
         if(size==2)return v;
@@ -41,7 +56,7 @@ static uint64_t load(Cpu *c,uint64_t at,unsigned int size,unsigned int flags)
         return v|((uint64_t)b[4]<<32)|((uint64_t)b[5]<<40)|
                ((uint64_t)b[6]<<48)|((uint64_t)b[7]<<56);
     }
-    for(i=0;i<size;i++) v|=(uint64_t)c->m->bytes[(size_t)(at-c->m->base)+i]<<(i*8);
+    for(i=0;i<size;i++) v|=(uint64_t)b[i]<<(i*8);
     return v;
 }
 static void store(Cpu *c,uint64_t at,unsigned int size,uint64_t v)
@@ -170,8 +185,9 @@ static void vector_move(Cpu *c,Operand operand,unsigned int reg,int to_operand)
             if(c->m->pager){
                 if(!c->m->transfer(c->m->pager,at,temporary,16,RYZ_READ)){c->fault=1;return;}
             }else{
-                if(!ryz_memory_access(c->m,at,16,RYZ_READ)){c->fault=1;return;}
-                memcpy(temporary,c->m->bytes+(size_t)(at-c->m->base),16);
+                const unsigned char *p=read_operand(c,at,16,RYZ_READ);
+                if(!p){c->fault=1;return;}
+                memcpy(temporary,p,16);
             }
         }
         for(i=0;i<16;i++)c->xmm[reg][i]=temporary[i];
@@ -192,8 +208,11 @@ static int vector_read(Cpu *c,Operand o,unsigned char *data,int aligned)
             if((aligned && (at&15)) || !c->m->transfer(c->m->pager,at,data,16,RYZ_READ)){c->fault=1;return 0;}
             return 1;
         }
-        if((aligned && (at&15)) || !ryz_memory_access(c->m,at,16,RYZ_READ)){c->fault=1;return 0;}
-        memcpy(data,c->m->bytes+(size_t)(at-c->m->base),16);
+        {
+            const unsigned char *p=(aligned && (at&15))?NULL:read_operand(c,at,16,RYZ_READ);
+            if(!p){c->fault=1;return 0;}
+            memcpy(data,p,16);
+        }
     }
     return 1;
 }
@@ -211,7 +230,17 @@ static void vector_bytes(Cpu *c, Operand o, unsigned int reg, unsigned int opcod
             for(j=0;j<8;j++)c->xmm[reg][i+j]=(unsigned char)(result>>(8*j));
         }
     }
+    else if(opcode==0xfa || opcode==0xfe){
+        for(i=0;i<16;i+=4){
+            uint32_t a=vector_u32(c->xmm[reg]+i),b=vector_u32(data+i);
+            uint32_t result=opcode==0xfe?a+b:a-b;
+            memcpy(c->xmm[reg]+i,&result,4);
+        }
+    }
     else if(opcode==0xf8)for(i=0;i<16;i++)c->xmm[reg][i]=(unsigned char)(c->xmm[reg][i]-data[i]);
+    else if(opcode==0xde){
+        for(i=0;i<16;i++)if(data[i]>c->xmm[reg][i])c->xmm[reg][i]=data[i];
+    }
     else if(opcode==0xda){
         for(i=0;i<16;i++)if(data[i]<c->xmm[reg][i])c->xmm[reg][i]=data[i];
     }
@@ -237,6 +266,16 @@ static uint64_t scalar_bits(Cpu *c,Operand operand)
     if(operand.reg<0)return get(c,operand,8);
     memcpy(&bits,c->xmm[operand.reg],8);
     return bits;
+}
+
+static float scalar_single(Cpu *c,Operand operand)
+{
+    uint32_t bits;
+    float value;
+    if(operand.reg<0)bits=(uint32_t)get(c,operand,4);
+    else bits=vector_u32(c->xmm[operand.reg]);
+    memcpy(&value,&bits,4);
+    return value;
 }
 
 static double bits_double(uint64_t bits)
@@ -575,6 +614,7 @@ static void guest_cpuid(Cpu *c)
 #else
 #include "../../../sys/include/ryzexec.h"
 #endif
+#include "app_exec.h"
 
 /* Workers see a copy of resident executable bytes. A memory access,
  * syscall, clock read or unsupported instruction stops before retirement. */
@@ -620,7 +660,8 @@ static int step(Cpu *c,unsigned *counted)
     off=c->ip-c->m->base;
     span=0;
     if(!c->m->file_count && c->ip>=c->m->base && off<c->m->size &&
-       (c->m->pages[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC)){
+       (!c->m->vm || c->m->vm->state[off/RYZ_PAGE]==RYZ_READY) &&
+       (VM_PAGES(c->m)[off/RYZ_PAGE]&(RYZ_MAP|RYZ_EXEC))==(RYZ_MAP|RYZ_EXEC)){
         span=RYZ_PAGE-off%RYZ_PAGE;
         if(span>c->m->size-off)span=c->m->size-off;
     }
@@ -636,11 +677,15 @@ static int step(Cpu *c,unsigned *counted)
             bytes=c->m->code_window(c->m->pager,c->ip,copy,sizeof copy);
         if(bytes>RYZ_X11_BASE-c->ip)bytes=(unsigned)(RYZ_X11_BASE-c->ip);
         if(bytes && bytes<=K5Window){
-            done=k5execute(c,code,bytes,*counted,&c->result->last_rip);
+            /* Quiet jobs on every contiguous profile use the same checked
+             * stack and memory operations. Pager workers stay register-only. */
+            if(span && !c->m->pager && c->m->world)
+                done=app_execute(c,code,bytes,*counted);
+            else done=k5execute(c,code,bytes,*counted,&c->result->last_rip);
             if(done){
                 *counted=done;
                 c->cur=c->ip;
-                return RYZ_VM_OK;
+                return c->fault?RYZ_VM_MAP_ERROR:RYZ_VM_OK;
             }
         }
     }
@@ -953,6 +998,17 @@ opcode:
             c->r[2]=0;
         }
         else if(op2==0xa2)guest_cpuid(c);
+        else if(op2==0xae && !c->repeat && !c->operand16){
+            /* STMXCSR exposes only the guest default masked, nearest-even
+             * mode. No host control state or sticky exceptions leak in. */
+            rm=decode(c,&reg,&group,4);
+            if(group==3 && rm.reg<0)put(c,rm,4,0x1f80);
+            else if(c->m->vm && rm.reg==0 && group>=5 && !c->rex_present){
+                /* LFENCE, MFENCE and SFENCE. The VM jobs scheduler orders
+                 * guest accesses serially. Publish pending shared writes. */
+                if(group!=5)ryz_memory_commit(c->m,0);
+            }else return RYZ_VM_OPCODE_UNSUPPORTED;
+        }
         else if(op2==0x1e && c->repeat){
             n=(unsigned int)fetch(c,1);
             /* RDSSP leaves the destination untouched when CET is disabled. */
@@ -1054,22 +1110,23 @@ opcode:
                 }
             }else if(!c->fault)memcpy(c->xmm[reg]+8,bytes,8);
         }
-        else if((op2==0x10 || op2==0x11) && c->repeat==0xf2 && !c->operand16){
-            rm=decode(c,&reg,&group,8);
+        else if((op2==0x10 || op2==0x11) && (c->repeat==0xf2 || c->repeat==0xf3) && !c->operand16){
+            unsigned int width=c->repeat==0xf3?4:8;
+            rm=decode(c,&reg,&group,width);
             if(c->fault)return RYZ_VM_MAP_ERROR;
             if(rm.reg>=0){
-                if(op2==0x10)memmove(c->xmm[reg],c->xmm[rm.reg],8);
-                else memmove(c->xmm[rm.reg],c->xmm[reg],8);
+                if(op2==0x10)memmove(c->xmm[reg],c->xmm[rm.reg],width);
+                else memmove(c->xmm[rm.reg],c->xmm[reg],width);
             }else if(op2==0x10){
-                v=get(c,rm,8);
+                v=get(c,rm,width);
                 if(!c->fault){
-                    for(count=0;count<8;count++)c->xmm[reg][count]=(unsigned char)(v>>(count*8));
-                    memset(c->xmm[reg]+8,0,8);
+                    memcpy(c->xmm[reg],&v,width);
+                    memset(c->xmm[reg]+width,0,16-width);
                 }
             }else{
                 v=0;
-                for(count=0;count<8;count++)v|=(uint64_t)c->xmm[reg][count]<<(count*8);
-                put(c,rm,8,v);
+                memcpy(&v,c->xmm[reg],width);
+                put(c,rm,width,v);
             }
         }
         else if((op2==0x12 || op2==0x16) && !c->repeat){
@@ -1083,6 +1140,43 @@ opcode:
             else{
                 v=load(c,address(c,rm)+c->segment,8,RYZ_READ);
                 if(!c->fault)for(count=0;count<8;count++)c->xmm[reg][half+count]=(unsigned char)(v>>(count*8));
+            }
+        }
+        else if(op2==0x2a && c->repeat==0xf3 && !c->operand16){
+            float value;
+            rm=decode(c,&reg,&group,size);
+            v=get(c,rm,size);
+            if(!c->fault){
+                value=size==8?(float)(int64_t)v:(float)(int32_t)v;
+                memcpy(c->xmm[reg],&value,4);
+            }
+        }
+        else if(op2==0x5a && (c->repeat==0xf3 || c->repeat==0xf2) && !c->operand16){
+            if(c->repeat==0xf3){
+                double wide;
+                rm=decode(c,&reg,&group,4);
+                wide=scalar_single(c,rm);
+                if(!c->fault)memcpy(c->xmm[reg],&wide,8);
+            }else{
+                float narrow;
+                rm=decode(c,&reg,&group,8);
+                narrow=(float)bits_double(scalar_bits(c,rm));
+                if(!c->fault)memcpy(c->xmm[reg],&narrow,4);
+            }
+        }
+        else if((op2==0x58 || op2==0x59 || op2==0x5c || op2==0x5e) && c->repeat==0xf3 && !c->operand16){
+            float left,right,value;
+            rm=decode(c,&reg,&group,4);
+            right=scalar_single(c,rm);
+            if(!c->fault){
+                memcpy(&left,c->xmm[reg],4);
+                switch(op2){
+                case 0x58:value=left+right;break;
+                case 0x59:value=left*right;break;
+                case 0x5c:value=left-right;break;
+                default:value=left/right;break;
+                }
+                memcpy(c->xmm[reg],&value,4);
             }
         }
         else if(op2==0x2a && c->repeat==0xf2 && !c->operand16){
@@ -1108,20 +1202,32 @@ opcode:
             a=scalar_bits(c,rm);
             if(!c->fault){v=scalar_sqrt(a);memcpy(c->xmm[reg],&v,8);}
         }
-        else if((op2==0x2e || op2==0x2f) && c->operand16 && !c->repeat){
-            rm=decode(c,&reg,&group,8);
-            b=scalar_bits(c,rm);
-            if(!c->fault){
+        else if((op2==0x2e || op2==0x2f) && !c->repeat){
+            rm=decode(c,&reg,&group,c->operand16?8:4);
+            if(c->operand16){
+                b=scalar_bits(c,rm);
                 memcpy(&a,c->xmm[reg],8);
+            }else{
+                uint32_t left=vector_u32(c->xmm[reg]);
+                uint32_t right=rm.reg<0?(uint32_t)get(c,rm,4):vector_u32(c->xmm[rm.reg]);
+                /* Align sign and classify binary32 infinities and NaNs. */
+                a=(uint64_t)left<<32;
+                b=(uint64_t)right<<32;
+                if((left&0x7fffffffU)>0x7f800000U)a=UINT64_C(0x7ff8000000000000);
+                if((right&0x7fffffffU)>0x7f800000U)b=UINT64_C(0x7ff8000000000000);
+            }
+            if(!c->fault){
                 c->flags=(c->flags&~(uint64_t)(CF|PF|AF|ZF|SF|OF))|scalar_compare(a,b);
             }
         }
-        else if((op2==0x58 || op2==0x59 || op2==0x5c || op2==0x5e || op2==0x5f) && c->repeat==0xf2 && !c->operand16){
+        else if((op2==0x58 || op2==0x59 || op2==0x5c || op2==0x5e || op2==0x5d || op2==0x5f) && c->repeat==0xf2 && !c->operand16){
             rm=decode(c,&reg,&group,8);
             b=scalar_bits(c,rm);
             if(!c->fault){
                 memcpy(&a,c->xmm[reg],8);
-                v=op2==0x5f?(scalar_compare(a,b)==0?a:b):scalar_arithmetic(op2,a,b);
+                if(op2==0x5d || op2==0x5f)
+                    v=scalar_compare(a,b)==(op2==0x5d?CF:0)?a:b;
+                else v=scalar_arithmetic(op2,a,b);
                 memcpy(c->xmm[reg],&v,8);
             }
         }
@@ -1134,14 +1240,23 @@ opcode:
         }
         else if(op2==0x73 && c->operand16 && !c->repeat){
             rm=decode(c,&reg,&group,16);
-            if(rm.reg<0 || (group!=3 && group!=7))return RYZ_VM_OPCODE_UNSUPPORTED;
+            if(rm.reg<0 || (group!=2 && group!=3 && group!=6 && group!=7))return RYZ_VM_OPCODE_UNSUPPORTED;
             count=(unsigned int)fetch(c,1);
             if(c->fault)return RYZ_VM_MAP_ERROR;
-            if(count>16)count=16;
-            if(group==3){
+            if(group==2 || group==6){
+                /* PSRLQ/PSLLQ shift two independent unsigned 64-bit lanes.
+                 * Counts above 63 clear both lanes rather than wrapping. */
+                for(n=0;n<16;n+=8){
+                    memcpy(&v,c->xmm[rm.reg]+n,8);
+                    v=count>=64?0:(group==2?v>>count:v<<count);
+                    memcpy(c->xmm[rm.reg]+n,&v,8);
+                }
+            }else if(group==3){
+                if(count>16)count=16;
                 memmove(c->xmm[rm.reg],c->xmm[rm.reg]+count,16-count);
                 memset(c->xmm[rm.reg]+16-count,0,count);
             }else{
+                if(count>16)count=16;
                 memmove(c->xmm[rm.reg]+count,c->xmm[rm.reg],16-count);
                 memset(c->xmm[rm.reg],0,count);
             }
@@ -1152,7 +1267,7 @@ opcode:
             for(count=0;count<16;count++)v|=(uint64_t)(c->xmm[rm.reg][count]>>7)<<count;
             put(c,regop(c,reg,4),4,v);
         }
-        else if(op2==0x66 || op2==0x74 || op2==0x76 || op2==0xd4 || op2==0xda || op2==0xdb || op2==0xeb || op2==0xef || op2==0xf8 || op2==0xfb || op2==0x57){
+        else if(op2==0x66 || op2==0x74 || op2==0x76 || op2==0xd4 || op2==0xda || op2==0xde || op2==0xdb || op2==0xeb || op2==0xef || op2==0xf8 || op2==0xfa || op2==0xfe || op2==0xfb || op2==0x57){
             if((op2!=0x57 && !c->operand16) || c->repeat)return RYZ_VM_OPCODE_UNSUPPORTED;
             rm=decode(c,&reg,&group,16);vector_bytes(c,rm,reg,op2);
         }

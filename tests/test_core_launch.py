@@ -3,13 +3,37 @@
 from pathlib import Path
 import plistlib
 import struct
+import sys
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'scripts'))
+from core_bundle import work_sources
+
 BIN = '/amd64/bin/'
 LOADER = 'ld-musl-x86_64.so.1'
+
+
+class BundleInputTests(unittest.TestCase):
+    def test_k16_native_archive_includes_transitive_headers(self):
+        files = work_sources(ROOT)
+        self.assertTrue(all((ROOT/f).is_file() for f in files))
+        for name in ('bundle_graph.h', 'bundle_unicode.h', 'bundle_utf8.h', 'universal.h'):
+            self.assertIn('ryzova/compat/macos/'+name, files)
+
+    def test_k16_missing_dependent_header_fails_before_boot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            work = root/'sys/src/cmd/ryzwork'
+            work.mkdir(parents=True)
+            mkfile = (ROOT/work.relative_to(root)/'mkfile').read_text()
+            (root/'ryzova').symlink_to(ROOT/'ryzova', target_is_directory=True)
+            for name in ('bundle_unicode.h', 'bundle_graph.h'):
+                (work/'mkfile').write_text(mkfile.replace(name, ''))
+                with self.assertRaisesRegex(ValueError, name):
+                    work_sources(root)
 
 
 class LaunchTest(unittest.TestCase):
