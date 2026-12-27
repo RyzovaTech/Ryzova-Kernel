@@ -76,11 +76,28 @@ m20_open(M20File *f,char *path)
     return f->length && f->length<M20_STRIDE;
 }
 
+/* Each graph member has its own descriptor and logical size. The shared
+ * standalone loader can use a sliced source, so never pass an int pointer
+ * as its opaque reader context. M20 admits thin files starting at zero. */
+static int
+m20_read(M20File *f,uint64_t off,unsigned char *buf,size_t bytes)
+{
+    long n;
+    if(off>f->length || bytes>f->length-off)return 0;
+    while(bytes){
+        n=pread(f->fd,buf,bytes,off);
+        if(n<=0)return 0;
+        buf+=n;
+        off+=n;
+        bytes-=n;
+    }
+    return 1;
+}
+
 static int
 m20_meta(M20Graph *g,M20File *f,uint64_t off,unsigned char *p,unsigned n)
 {
-    if(n>M20Chunk || off>f->length || n>f->length-off ||
-       n>4*RyzMemMiB-g->metadata || !dm_read(&f->fd,off,p,n))return 0;
+    if(n>M20Chunk || n>4*RyzMemMiB-g->metadata || !m20_read(f,off,p,n))return 0;
     g->metadata+=n;
     return 1;
 }

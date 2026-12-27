@@ -12,7 +12,7 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
     uint64_t off=tag%M20_STRIDE,target;
     if(module>=g->files || bytes>PgSize)return 0;
     f=&g->file[module];
-    if(off>f->length || bytes>f->length-off || !dm_read(&f->fd,off,buf,bytes)){
+    if(!m20_read(f,off,buf,bytes)){
         g->error="page-read";
         return 0;
     }
