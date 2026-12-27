@@ -96,10 +96,11 @@ dm_pe(DemandImage *image,const unsigned char *h,RyzMemWord length,int kind)
         if(!rva && !bytes)continue;
         if(kind==DmPlain || i>=dm32(o+108) || !rva || !bytes ||
            rva>=size || bytes>size-rva ||
-           (i!=1 && i!=12 && !(i==0 && kind==DmLibrary)))return 0;
+           (i!=1 && i!=12 && i!=13 && !(i==0 && kind==DmLibrary) &&
+            !(i==3 && dm32(o+216))))return 0;
     }
     if(kind==DmLibrary && (entry || !dm32(o+112)))return 0;
-    if(kind==DmClient && !dm32(o+120))return 0;
+    if(kind==DmClient && !dm32(o+120) && !dm32(o+216))return 0;
     ryzmem_space(&map,size);
     if(!dm_add(image,&map,length,base,headers,0,headers,RyzMemRead))return 0;
     for(i=0;i<count;i++){

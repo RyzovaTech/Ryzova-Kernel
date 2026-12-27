@@ -234,9 +234,12 @@ corecheck(CorePlan *p, char *requested)
 		return "--dll requires Windows --demand";
 	if(w->demand){
 		if(p->display || p->libs || p->dir || p->file || p->key || p->input || p->stream ||
-		   w->base || w->bundle || strcmp(w->cpu, "amd64"))
-			return "--demand requires a standalone thin AMD64 image";
-		w->mode = "demand";
+		   strcmp(w->cpu, "amd64"))
+			return "--demand requires a standalone thin AMD64 image or a supported AMD64 Mach-O slice";
+		if(w->bundle)
+			w->mode = w->base ? "demand-bundle-universal" : "demand-bundle";
+		else
+			w->mode = w->base ? "demand-universal" : "demand";
 		if(strcmp(target, "linux")){
 			unsigned char header[PgSize];
 			DemandImage image;
@@ -249,8 +252,8 @@ corecheck(CorePlan *p, char *requested)
 				graph = k9plan(w->fd, w->bytes, p->ndll, p->dll);
 				if(!graph)
 					return "unsupported private PE dependency graph";
+				w->mode = graph->delayed ? "demand-delay" : "demand-linked";
 				k9drop(graph);
-				w->mode = "demand-linked";
 				return corememory(p);
 			}
 			if(!fetch(w, 0, header, w->bytes < PgSize ? (unsigned)w->bytes : PgSize) ||

@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #define _POSIX_C_SOURCE 200809L
 #define _FILE_OFFSET_BITS 64
+#define K13_MACH
+#define MAC_NATIVE_XML
+#include "../../ryzova/compat/macos/bundle.c"
+#include "../../ryzova/compat/macos/universal.h"
 #include "../../ryzova/compat/windows/demand.h"
 
 int main(int argc,char **argv)

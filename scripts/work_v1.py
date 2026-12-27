@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from work_pages import build as build_paged
 from phase9_process import FLAGS as LINUX_FLAGS
-from core_demand import guest_images, swap_images
+from core_demand import fat_header, guest_images, swap_images
 from core_large import mach_image
 from core_link import images as link_images, gnu_images
 from core_engine import images as engine_images
@@ -37,6 +37,9 @@ def integration_checks(files, url, out):
         fixture = f'tos1_t{level}_guest.rc'
         (files / fixture).write_bytes((Path('tests') / fixture).read_bytes())
     guest_images(files)
+    # Extend the final page in the guest to test the large-slice route.
+    (files / 'k13-fat').write_bytes(fat_header(8 << 20).ljust(4096, b'\0')
+                                    + (files / 'k3-mach').read_bytes())
     swap_images(files)
     link_images(files)
     (files / 'k10-mach').write_bytes(mach_image())
@@ -127,6 +130,23 @@ def integration_script(url):
         'ryz open --memory 1 --demand 1 --dll leaf.dll --dll bridge.dll client.exe >[2]receipt || exit k9run',
         "grep 'K9_LINK libs=2 imports=538 ' receipt && grep -s 'iat_fills=[4-9]' receipt || exit k9link",
         "grep 'charged_peak=256 ' receipt && grep -s 'remaining=0' receipt && echo K9_LINK_OK || exit k9usage",
+        f'hget {url}/mixed.exe >mixed.exe || exit k13pe',
+        "ryz inspect --large mixed.exe >plan && grep 'imports=537 delay=735 ' plan || exit k13count",
+        'if(ryz plan --demand 1 --dll bridge.dll mixed.exe) exit k13grant',
+        'ryz plan --demand 1 --dll leaf.dll --dll bridge.dll mixed.exe >plan || exit k13plan',
+        "grep 'mode=demand-delay' plan || exit k13mode",
+        'ryz open --memory 1 --demand 1 --dll bridge.dll --dll leaf.dll mixed.exe >[2]receipt || exit k13run',
+        "grep 'K13_DELAY ordinary=538 delayed=735 patch_fills=6' receipt && grep -s 'remaining=0 .*code=0' receipt && echo K13_DELAY_OK || exit k13calls",
+        'mkdir -p Large.app/Contents/MacOS || exit k13layout',
+        'cp Filter.app/Contents/Info.plist Large.app/Contents/Info.plist || exit k13plist',
+        f'hget {url}/k13-fat >fat || exit k13mac',
+        'if(ryz plan --demand 1 fat) exit k13short',
+        'dd -if k3-mach -of fat -bs 4096 -seek 2048 -trunc 0 || exit k13pad',
+        "mv fat 'Large.app/Contents/MacOS/සිංහල 42' || exit k13app",
+        'ryz plan --memory 1 --demand 1 Large.app >plan || exit k13route',
+        "grep 'mode=demand-bundle-universal' plan || exit k13slice",
+        'ryz open --memory 1 --demand 1 Large.app >[2]receipt || exit k13open',
+        "grep 'charged_peak=256 ' receipt && grep -s 'restored=[1-9]' receipt && grep -s 'remaining=0 .*code=0' receipt && echo K13_BUNDLE_OK || exit k13pages",
         'ryz inspect --large client.exe >plan || exit k10pe',
         "grep 'imports=537 delay=0 ' plan && grep -s 'execution=off' plan || exit k10imports",
         f'hget {url}/k10-mach >k10-mach || exit k10get',

@@ -39,7 +39,7 @@ fat_read(int fd,FatOffset off,unsigned char *buf,unsigned n)
 /* 0 thin or other, -1 malformed/unsupported universal, 1 selected.
  * Accept canonical big-endian FAT32 and FAT64. Prefer AMD64 over ARM64. */
 static int
-fat_select(int fd,FatOffset bytes,unsigned limit,FatOffset *base,FatOffset *size)
+fat_select(int fd,FatOffset bytes,FatOffset limit,FatOffset *base,FatOffset *size)
 {
     unsigned char hdr[32],thin[8];
     FatOffset off[32],length[32];

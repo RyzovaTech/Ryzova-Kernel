@@ -7,6 +7,7 @@ from compact_windows_w2 import pe, PREFERRED
 
 VIRTUAL = 240087040  # W13 pinned desktop image SizeOfImage
 IMPORTS = 537        # W13 ordinary import slots
+DELAYED = 735        # W13 delay import slots
 OPT = 0x98
 DATA = 0x2000
 IAT = 0x3000
@@ -17,7 +18,7 @@ def call(code, slot):
     code.extend(b'\xff\x15' + struct.pack('<i', IAT + 8*slot - (0x1000 + len(code) + 6)))
 
 
-def image(base, name=None, dep=None, imports=1, exports=1, pressure=False):
+def image(base, name=None, dep=None, imports=1, exports=1, pressure=False, delayed=0):
     code = bytearray()
     data = bytearray(IAT-DATA)
     directories = {}
@@ -41,8 +42,32 @@ def image(base, name=None, dep=None, imports=1, exports=1, pressure=False):
                      else alloc(b'\0\0' + f'func{i:04d}'.encode() + b'\0', 2))
             for table in first, lookup:
                 struct.pack_into('<Q', data, table-DATA+8*i, value)
+        if delayed:
+            directories[13] = (DATA+256, 64)
+            handle = alloc(bytes(8), 8)
+            slots = alloc(bytes(8*(delayed+1)), 8)
+            names = alloc(bytes(8*(delayed+1)), 8)
+            struct.pack_into('<8I', data, 256, 1, DATA+160, handle, slots, names, 0, 0, 0)
+            for i in range(delayed):
+                value, = struct.unpack_from('<Q', data, lookup-DATA+8*(i % imports))
+                if i == delayed-1:
+                    value = (1 << 63) | 1
+                struct.pack_into('<Q', data, names-DATA+8*i, value)
+
+        def check_delay():
+            # Require both a real module handle and callable first/last slots.
+            code.extend(bytes.fromhex('83f82a 7401 cc 488b05'))
+            code.extend(struct.pack('<i', handle-(0x1000+len(code)+4)))
+            code.extend(bytes.fromhex('48ba') + struct.pack('<Q', 0x180000000))
+            code.extend(bytes.fromhex('4839d0 7401 cc'))
+            call(code, (slots-IAT)//8)
+            code.extend(bytes.fromhex('83f82a 7401 cc'))
+            call(code, (slots-IAT)//8+delayed-1)
+
         code.extend(bytes.fromhex('4883ec28'))
         call(code, 0)
+        if delayed:
+            check_delay()
         if pressure:
             # Check the nested call. Displace both the clean IAT and library
             # text by reading 2048 fresh pages, then execute the call again.
@@ -52,11 +77,18 @@ def image(base, name=None, dep=None, imports=1, exports=1, pressure=False):
             call(code, 0)
             code.extend(bytes.fromhex('83f82a 7401 cc'))
             call(code, imports-1)
+            if delayed:
+                check_delay()
         code.extend(bytes.fromhex('4883c428'))
         code.extend(bytes.fromhex('83c001' if name else '83e82a'))
     else:
         code.extend(bytes.fromhex('b829000000'))
     code.append(0xc3)
+    if delayed:
+        # A missed patch reaches an unsupported instruction in the local thunk.
+        for i in range(delayed):
+            struct.pack_into('<Q', data, slots-DATA+8*i, base+0x1000+len(code))
+        code.extend(b'\x0f\x0b')
     if name:
         directories[0] = (DATA+64, 40)
         data[128:129+len(name)] = name.encode() + b'\0'
@@ -73,7 +105,7 @@ def image(base, name=None, dep=None, imports=1, exports=1, pressure=False):
     struct.pack_into('<Q', result, OPT+24, base)
     struct.pack_into('<I', result, OPT+56, VIRTUAL)
     struct.pack_into('<I', result, 0x188+40+8, VIRTUAL-DATA)
-    struct.pack_into('<I', result, 0x188+40+36, 0x40000040)
+    struct.pack_into('<I', result, 0x188+40+36, 0xc0000040 if delayed else 0x40000040)
     for i, bounds in directories.items():
         struct.pack_into('<II', result, OPT+112+8*i, *bounds)
     return result
@@ -82,6 +114,8 @@ def image(base, name=None, dep=None, imports=1, exports=1, pressure=False):
 def images(folder, pressure=True):
     (folder/'client.exe').write_bytes(image(PREFERRED, dep='bridge.dll',
                                              imports=IMPORTS, pressure=pressure))
+    (folder/'mixed.exe').write_bytes(image(PREFERRED, dep='bridge.dll', imports=IMPORTS,
+                                            pressure=pressure, delayed=DELAYED))
     (folder/'bridge.dll').write_bytes(image(0x180000000, 'bridge.dll', 'leaf.dll',
                                               exports=IMPORTS))
     (folder/'leaf.dll').write_bytes(image(0x1c0000000, 'leaf.dll'))
@@ -108,4 +142,27 @@ def gnu_images(folder):
         run(*linker, '--image-base', '0x400000', '-e', 'start', '-o', 'linked.exe',
             'main.o', 'answer.a')
         for name in ('answer.dll', 'linked.exe'):
+            (folder/name).write_bytes((Path(tmp)/name).read_bytes())
+
+
+def lld_images(folder, linker):
+    """Link a delay-only client. The helper traps if it is ever executed."""
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        def run(*args, source=None):
+            subprocess.run(args, cwd=tmp, check=True, text=True, input=source)
+
+        for unit, source in [
+                ('dll', '.global answer\nanswer: mov $42,%eax\nret\n'),
+                ('app', '.global start, __delayLoadHelper2\nstart: sub $40,%rsp\n'
+                        'movabs $__imp_answer,%rdx\ncall *(%rdx)\nadd $40,%rsp\n'
+                        'sub $42,%eax\nret\n__delayLoadHelper2: ud2\n')]:
+            run('as', '--64', '-o', unit+'.o', source='.text\n'+source)
+            run('objcopy', '-O', 'pe-x86-64', unit+'.o', unit+'.obj')
+        flags = [linker, '/fixed', '/nodefaultlib', '/subsystem:console', '/timestamp:0']
+        run(*flags, '/dll', '/noentry', '/export:answer', '/out:real.dll', 'dll.obj')
+        run(*flags, '/entry:start', '/delayload:real.dll', '/out:real.exe', 'app.obj', 'real.lib')
+        for name in ('real.dll', 'real.exe'):
             (folder/name).write_bytes((Path(tmp)/name).read_bytes())
