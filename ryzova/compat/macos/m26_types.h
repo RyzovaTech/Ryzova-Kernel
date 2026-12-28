@@ -6,7 +6,8 @@ enum {
     M26Depth=16, M26Pending=512, M26UTF8=0x08000100,
     FObject=1, FString, FArray, FDict, FNumber, FData, FDate, FPool, FPlist,
     FMutableString, FMutableArray, FMutableDict, FMutableData, FConstantInt,
-    FBoolean, F28Provider, F28Face, F28Font, F28Text, F28Setter, F28Line, F28Run
+    FBoolean, F28Provider, F28Face, F28Font, F28Text, F28Setter, F28Line, F28Run,
+    F29Layer, F29Basic, F29Keyframe, F29Timing, F29Transaction, F29Number
 };
 #define M26Base (M22_BASE+8192)
 #define M26Global (M26Base+4096)
@@ -56,6 +57,7 @@ struct M26Value {
     M26Value *keys[M26Items],*values[M26Items];
 };
 struct Mac26 {
+    struct Mac29 *animation;
     M26Value obj[M26Values];
     unsigned serial, live, peak, made, stamp, literals, messages, calls;
     unsigned textbytes, texthigh;

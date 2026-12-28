@@ -24,9 +24,10 @@ def dylib_cmd(name, kind=12, version=0x10000):
 
 
 def image(code, identity=None, needs=(), imports=(), arm=False, trie=TRIE,
-          data=b'', rebase=False, version=0x10000, large=0):
+          data=b'', rebase=False, version=0x10000, large=0, segment_size=4096):
     """Build MH_EXECUTE or MH_DYLIB with classic Intel or chained ARM64 fixups."""
-    page = 16384 if arm else 4096
+    page = 16384 if arm else segment_size
+    assert page % 4096 == 0 and len(code)+ENTRY <= page
     private = identity is not None
     base = 0 if private else 1 << 32
     table = []
@@ -62,8 +63,14 @@ def image(code, identity=None, needs=(), imports=(), arm=False, trie=TRIE,
         link.extend(struct.pack('>III', 0xfade0cc0, 12, 0))
     else:
         reb = bytes([0x11, 0x20+slot+1, 0, 0x51, 0]) if rebase else b''
-        binds = b''.join(bytes([0x10+ordinal, 0x40])+key+b'\0'+bytes([0x51, 0x70+slot, 8*i, 0x90, 0])
-                         for i, (ordinal, key) in enumerate(imports))
+        binds = bytearray()
+        for i, (ordinal, key) in enumerate(imports):
+            binds.extend(bytes([0x10+ordinal, 0x40])+key+b'\0'+bytes([0x51, 0x70+slot]))
+            offset = 8*i
+            while offset >= 128:  # BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB
+                binds.append(128 | (offset & 127))
+                offset >>= 7
+            binds.extend([offset, 0x90, 0])
         link.extend(reb+binds)
         metadata.append(words(0x80000022, 48, start, len(reb), start+len(reb), len(binds),
                               0, 0, 0, 0, start+len(link), len(trie) if private else 0))

@@ -216,12 +216,24 @@ q27_snapshot(M20Graph *g,Q27Surface *s,Mac21Word *r)
     *image=*s;
     image->space->refs++;image->space->pins++;
     image->snapshot=q27_alloc(q,s->bytes);
-    if(!image->snapshot || !m22_copy(g,s->address,image->snapshot,s->bytes,PgR))return 0;
-    image->address=0;
-    image->managed=0;
-    q->images++;
-    *r=v->id;
-    return 1;
+    /* A full window backing store can span many pager transfers. */
+    if(image->snapshot){
+        unsigned off,n;
+        for(off=0;off<s->bytes;off+=n){
+            n=s->bytes-off;
+            if(n>PgSize)n=PgSize;
+            if(!m22_copy(g,s->address+off,image->snapshot+off,n,PgR))break;
+        }
+        if(off==s->bytes){
+            image->address=0;
+            image->managed=0;
+            q->images++;
+            *r=v->id;
+            return 1;
+        }
+    }
+    q27_drop(q,v);
+    return 0;
 }
 
 static int

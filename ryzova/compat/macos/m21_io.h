@@ -11,7 +11,7 @@ struct Mac21IO {
     void *context, *objc;
     Mac21Word argc, argv, envp, sp, link, callback_sp;
     Mac21Word cfstrings, integers, fp0, vector_args[6];
-    unsigned int intcount, framework;
+    unsigned int intcount, framework, animation;
     unsigned int literals, fpresult;
     Mac21Word entry, base, end, top, heap, classes, selectors;
     unsigned int count, refs, text, bytes, messages, calls, registered;
