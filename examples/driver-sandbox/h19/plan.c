@@ -12,6 +12,9 @@
 #define print printf
 #endif
 #include "h19.h"
+#ifdef H26_RUNTIME
+#include "../h26/h26.h"
+#endif
 
 typedef struct Row Row;
 struct Row {
@@ -224,6 +227,38 @@ group(int *ids)
 	return n;
 }
 
+#ifdef H26_RUNTIME
+/* Stage all rows. An unreadable descriptor or a changed port plan
+ * invalidates the whole inspection, including earlier devices. */
+static int
+inspect(int *ids, int groups)
+{
+	H26Device dev[H10Ports];
+	Row *r;
+	int i, n;
+	char buf[96];
+
+	for(i = 0; i < first.count; i++){
+		r = first.row+i;
+		if(!h26read(r->id, r->hub, r->port, dev+i)){
+			print("H26_DENIED slot=%d unreadable, unsupported or changing descriptors\n", i+1);
+			return 0;
+		}
+	}
+	if(!snapshot() || memcmp(&first, &current, sizeof first)){
+		print("H26_DENIED changing inventory\n");
+		return 0;
+	}
+	for(i = 0; i < first.count; i++){
+		r = first.row+i;
+		if(!h26show(dev+i, i+1, ids[i], r->hub, r->port))
+			return 0;
+	}
+	n = snprint(buf, sizeof buf, "H26_END ports=%d groups=%d auto-bind=no\n", i, groups);
+	return n > 0 && n < (int)sizeof buf && write(1, buf, n) == n;
+}
+#endif
+
 int
 h3main(int argc, char **argv)
 {
@@ -231,8 +266,13 @@ h3main(int argc, char **argv)
 	char *args[3+3*H10Ports], values[3*H10Ports][8], buf[128];
 	Row *r;
 
+#ifdef H26_RUNTIME
+	if(argc != 2 || (strcmp(argv[1], "inspect") && strcmp(argv[1], "scan") && strcmp(argv[1], "guard")) || !h8dedicated()){
+		print("H19_DENIED use inspect, scan or guard in dedicated USB guest\n");
+#else
 	if(argc != 2 || (strcmp(argv[1], "scan") && strcmp(argv[1], "guard")) || !h8dedicated()){
 		print("H19_DENIED use scan or guard in dedicated USB guest\n");
+#endif
 		return 0;
 	}
 	if(!snapshot())
@@ -241,6 +281,10 @@ h3main(int argc, char **argv)
 	if(!snapshot() || memcmp(&first, &current, sizeof first))
 		goto invalid;
 	groups = group(ids);
+#ifdef H26_RUNTIME
+	if(!strcmp(argv[1], "inspect"))
+		return inspect(ids, groups);
+#endif
 	args[0] = argv[0];
 	args[1] = "guard";
 	for(i = 0; i < current.count; i++){

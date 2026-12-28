@@ -13,12 +13,14 @@ replacement=
 health=
 isolation=
 containment=
+inspect=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
     --recovery) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1 ;;
     --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
     --containment) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1 ;;
+    --inspect) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1 ;;
     --isolation) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
@@ -62,6 +64,10 @@ fi
 if [ -n "$containment" ]; then
     plan="$plan ../h25/policy.c"
 fi
+if [ -n "$inspect" ]; then
+    set -- "$@" -DH26_RUNTIME
+    plan="$plan ../h26/inspect.c"
+fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
     -DH8_NATIVE -DH9_NATIVE -DH11_NATIVE -DH2_QEMU -I../../../amd64/include -I../../../sys/include \
@@ -100,6 +106,9 @@ fi
 if [ -n "$auto" ]; then
     set -- "$@" $plan ../h19/tests/bus.c
 fi
+if [ -n "$inspect" ]; then
+    set -- "$@" -Wl,--wrap=h11snapshot,--wrap=h15walk ../h26/tests/transport.c
+fi
 if [ -n "$extra" ]; then
     set -- "$@" -Wl,--wrap=h9here,--wrap=h9find ../h18/tests/roots.c "$extra"
 fi
@@ -117,6 +126,9 @@ if [ -n "$health" ]; then
     fi
     if [ -n "$containment" ]; then
         tests=../h25/tests/containment.py
+    fi
+    if [ -n "$inspect" ]; then
+        H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h8 python3 -B ../h26/tests/inventory.py
     fi
     H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests:../h24/tests python3 -B "$tests"
     exit
