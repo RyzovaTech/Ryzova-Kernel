@@ -145,8 +145,14 @@ class TestPhase3Cluster9P(unittest.TestCase):
         self.assertEqual(new_res[0]["tls_version"], "TLSv1.3")
 
     def test_rogue_ca_rejected_at_tls13_handshake(self):
-        with self.assertRaises(ssl.SSLError):
-            self._call(self.rogue_ctx, [{"tag": 1, "op": "Tstat", "path": "/cluster/nodes/node-a/status"}])
+        # TLS 1.3 can finish the client handshake before the server has
+        # verified the client certificate. Read its alert before sending
+        # any application data. A racing write can mask it with ECONNRESET.
+        with socket.create_connection(self.gw.address, timeout=3.0) as s:
+            with self.assertRaises(ssl.SSLError) as caught:
+                with self.rogue_ctx.wrap_socket(s, server_hostname="ryzova-gateway") as tls:
+                    tls.recv(1)
+        self.assertEqual(caught.exception.reason, "TLSV1_ALERT_UNKNOWN_CA")
 
 
 if __name__ == "__main__":
