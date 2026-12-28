@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Explicit launcher capabilities; never populated by guest input. */
+#ifndef RYZ_PLAN9
+#include <sys/file.h>
+#endif
+#include "resource_volume.h"
 typedef struct ResourceCLI {
+    int volume;
+    Volume *disk;
     RyzFsResources resources;RyzFsMount mounts[RYZ_FS_MOUNTS];ResourceHost hosts[RYZ_FS_MOUNTS];
     RyzFsView views[16];char *mounts_text[RYZ_FS_MOUNTS],*views_text[16],*control;
     unsigned int opened;
@@ -12,16 +18,14 @@ typedef struct ResourceCLI {
 } ResourceCLI;
 static int resource_cli_mib(ResourceCLI *c,const char *value)
 {
-    if(c->resources.store_mib || value[0]<'2' || value[0]>'9' || value[1] ||
-       (unsigned int)(value[0]-'0')>RYZ_STORE_MIB_MAX)return 0;
+    if(c->resources.store_mib)return 0;
+    if(!strcmp(value,"16")){c->resources.store_mib=16;return 1;}
+    if(value[0]<'2' || value[0]>'8' || value[1])return 0;
     c->resources.store_mib=(unsigned int)(value[0]-'0');
     return 1;
 }
 /* The lock is a launcher resource, never a guest descriptor. Only one
  * mount may be writable. Readers using this option serialize too. */
-#ifndef RYZ_PLAN9
-#include <sys/file.h>
-#endif
 static int resource_cli_lock(ResourceCLI *c)
 {
     size_t i;
@@ -35,6 +39,16 @@ static int resource_cli_lock(ResourceCLI *c)
     }
     if(!index)return 0;
     h=&c->hosts[index-1];
+    if(c->volume){
+        RyzFsMount *m=&c->mounts[index-1];
+        c->disk=vol_load(h,m->rights&RYZ_FS_WRITE);
+        if(!c->disk)return 0;
+        m->context=c->disk;
+        m->allowed=vol_allowed;
+        m->call=vol_call;
+        c->resources.store=index;
+        return 1;
+    }
 #ifdef RYZ_PLAN9
     /* OEXCL never truncates an existing marker. A stale marker after a
      * system crash requires operator inspection, never timeout takeover. */
@@ -68,13 +82,29 @@ static int resource_cli_prepare(ResourceCLI *c)
     }
     return !c->store_path || resource_cli_lock(c);
 }
+/* Publish remaining changes only on a successful exit. */
+static int resource_cli_finish(ResourceCLI *c)
+{
+    Volume *v=c->disk;
+    if(!v)return 1;
+    if(v->failed || (v->dirty && (!vol_allowed(v,RYZ_FS_WRITE) || vol_sync(v))))return 0;
+#ifdef RYZ_PLAN9
+    fprint(2,"COMPACT_VOLUME generation=%ud barriers=%ud storage=virtio-scsi\n",
+           v->generation,v->barriers);
+#else
+    fprintf(stderr,"COMPACT_VOLUME generation=%u barriers=%u storage=image\n",
+            v->generation,v->barriers);
+#endif
+    return 1;
+}
 static void resource_cli_close(ResourceCLI *c)
 {
     unsigned int i;
     for(i=0;i<c->opened;i++)resource_host_close(&c->hosts[i]);
 #ifdef RYZ_PLAN9
-    if(c->resources.store)close(c->marker);
+    if(c->resources.store && !c->disk)close(c->marker);
 #endif
+    if(c->disk){vol_close(c->disk);c->disk=NULL;}
     c->resources.store=0;
     c->opened=0;
 }

@@ -130,7 +130,7 @@ cli_start(Scale *s)
 
 #define CliViewBase UINT64_C(0x720000000000)
 #define CliViewEnd UINT64_C(0x7f0000000000)
-static int cli_view_read(CliInputs *,uint64_t,unsigned char *,size_t);
+static int cli_view_transfer(CliInputs *,uint64_t,unsigned char *,size_t,unsigned);
 
 /* One fixed virtual slot per allocation, with storage only for live bytes. */
 static int
@@ -141,7 +141,7 @@ cli_transfer(Scale *s,uint64_t at,unsigned char *buf,size_t n,unsigned right)
     size_t len=SPage;
     if(right==CW_X)return 0;
     if(at>=CliViewBase && at<CliViewEnd)
-        return right==CW_R && cli_view_read(s->cli->files,at,buf,n);
+        return cli_view_transfer(s->cli->files,at,buf,n,right);
     if(at>=CliHeap){
         uint64_t id=(at-CliHeap)/CliLimit;
         if(id>=CliBlocks)return 0;

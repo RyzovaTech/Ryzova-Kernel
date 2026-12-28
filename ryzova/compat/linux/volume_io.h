@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+/* Launcher-private descriptors. Only the prelabelled second QEMU test
+ * disk qualifies. The ELF chooses neither the device nor the command. */
+#ifdef RYZ_PLAN9
+static int vol_open(Volume *v, ResourceHost *h, int writable)
+{
+    char ctl[512];
+    int fd, n;
+    if(strcmp(h->root,"/dev/sd01"))return 0;
+    /* Cooperating launchers share this volatile service name. Do not
+     * rely on rawinuse being set by every devsd version. */
+    v->lease=create("#s/compact-linux-l21",OWRITE|OEXCL|ORCLOSE,0600);
+    if(v->lease<0)return 0;
+    fd=open("#S/sd01/ctl",OREAD);
+    if(fd<0)return 0;
+    n=read(fd,ctl,sizeof ctl-1);
+    close(fd);
+    if(n<=0 || n>=sizeof ctl-1)return 0;
+    ctl[n]=0;
+    if(strncmp(ctl,"inquiry QEMU    RYZOVA-L21 ",27) ||
+       !strstr(ctl,"\ngeometry 262272 512\npart data 0 262272\nbinding sd0 virtio\n"))return 0;
+    v->raw=open("#S/sd01/raw",ORDWR);
+    if(v->raw<0)return 0;
+    v->fd=open("#S/sd01/data",writable?ORDWR:OREAD);
+    return v->fd>=0;
+}
+static int vol_flush(Volume *v)
+{
+    unsigned char cmd[10],status[32];
+    int n,i;
+    memset(cmd,0,sizeof cmd);
+    cmd[0]=0x35; /* SYNCHRONIZE CACHE(10), IMMED clear, whole LUN */
+    if(write(v->raw,cmd,sizeof cmd)!=sizeof cmd || write(v->raw,status,0)!=0)return 0;
+    n=read(v->raw,status,sizeof status);
+    if(n<=0)return 0;
+    for(i=0;i<n && status[i]==' ';i++);
+    if(i==n || status[i++]!='0')return 0;
+    for(;i<n;i++)if(status[i] && status[i]!=' ' && status[i]!='\n')return 0;
+    return 1;
+}
+#else
+static int vol_open(Volume *v, ResourceHost *h, int writable)
+{
+    struct stat st;
+    v->fd=openat(h->root,"volume.img",(writable?O_RDWR:O_RDONLY)|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    return v->fd>=0 && !fstat(v->fd,&st) && S_ISREG(st.st_mode) &&
+           st.st_nlink==1 && st.st_size==VOL_BYTES && !flock(v->fd,LOCK_EX|LOCK_NB);
+}
+static int vol_flush(Volume *v)
+{
+    return fsync(v->fd)==0;
+}
+#endif
+static void vol_close(Volume *v)
+{
+    if(v->fd>=0)close(v->fd);
+#ifdef RYZ_PLAN9
+    if(v->raw>=0)close(v->raw);
+    if(v->lease>=0)close(v->lease);
+#endif
+    free(v);
+}

@@ -15,6 +15,9 @@
 #ifdef H17_RUNTIME
 #include <poll.h>
 #include "../../h17/h17.h"
+#ifdef H23_RUNTIME
+#include "../../h23/h23.h"
+#endif
 
 /* Only the Linux fixture can hold a transaction or simulate a bus event.
  * Independent files let the test release a port after its peer replies. */
@@ -236,6 +239,13 @@ h8read(int fd, unsigned char *out)
 	assert(fd == 30+endpoint && mode);
 #ifdef H17_RUNTIME
 	gate("input");
+#ifdef H23_RUNTIME
+	if(event("timeout")){
+		assert(h23send(H23Timeout));
+		assert(h17print("H2_USB_TIMEOUT\n"));
+		return -1;
+	}
+#endif
 	terminate = event("kill");
 #endif
 	if(terminate){

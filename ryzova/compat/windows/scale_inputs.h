@@ -3,7 +3,7 @@
  * A snapshot owns bytes. A paged source owns one pinned, read-only fd. */
 enum { CliMaxFiles=32, CliNodes=1+16*CliMaxFiles, CliDisk=1, CliFind, CliMapping,
        CliViews=16, CliFrames=64, CliGranularity=65536, CliReadLimit=64*1024*1024 };
-enum { CliSnapshot, CliPaged, CliOutputFile, CliStdoutFile, CliStderrFile,
+enum { CliSnapshot, CliPaged, CliOutputFile, CliMappedOutput, CliStdoutFile, CliStderrFile,
        CliMaxOutputs=8, CliResultLimit=1024*1024 };
 typedef struct CliGrant CliGrant;
 typedef struct CliSource CliSource;
@@ -17,9 +17,9 @@ struct CliSource {
     uint64_t size;
     int fd;
     unsigned char *copy;
-    /* dest is a launcher-supplied basename. Only output grants own copy. */
+    /* Only output grants own copy. Moving bytes never transfers rights. */
     const char *dest;
-    unsigned node,created,stream;
+    unsigned node,created,stream,mappable;
 #ifdef CW_PLAN9
     unsigned version;
 #else
@@ -34,6 +34,7 @@ struct CliFrame {
 struct CliView {
     CliSource *source;
     uint64_t base,offset,length;
+    unsigned writable;
 };
 typedef struct CliNode CliNode;
 typedef struct CliOpen CliOpen;
@@ -116,15 +117,17 @@ cli_attach_files(Scale *s,CliGrant *inputs,unsigned count,const char *workdir,co
         if(inputs[i].kind==CliSnapshot && ++copies>CW_INPUT_FILES)return CW_API;
         if(inputs[i].kind>=CliOutputFile){
             const char *dest=inputs[i].input.source;
+            if(inputs[i].kind==CliMappedOutput && !directory)return CW_API;
             if(!(s->masks[0]&(1U<<CW_WRITE_FILE)) || !cli_destination(dest) ||
                fs->outputs>=(directory?CliMaxOutputs:1))return CW_API;
             for(j=0;j<i;j++){
                 const char *previous=fs->sources[j].dest;
                 if(previous && !strcasecmp(previous,dest))return CW_API;
-                if(inputs[i].kind>CliOutputFile && inputs[j].kind==inputs[i].kind)return CW_API;
+                if(inputs[i].kind>=CliStdoutFile && inputs[j].kind==inputs[i].kind)return CW_API;
             }
             if(!directory)fs->target=dest;
             fs->sources[i].dest=dest;
+            fs->sources[i].mappable=inputs[i].kind==CliMappedOutput;
             fs->outputs++;
         }
         for(j=0;;j++){
@@ -173,7 +176,7 @@ cli_attach_files(Scale *s,CliGrant *inputs,unsigned count,const char *workdir,co
     for(i=0;i<count;i++){
         CliSource *file=&fs->sources[i];
         if(inputs[i].kind>=CliOutputFile){
-            if(inputs[i].kind!=CliOutputFile){
+            if(inputs[i].kind>=CliStdoutFile){
                 unsigned index=inputs[i].kind==CliStderrFile;
                 CliOpen *h=&fs->handles[index];
                 h->kind=CliDisk;
@@ -219,6 +222,7 @@ cli_handle(CliInputs *fs,uint64_t token,unsigned kind)
     return NULL;
 }
 
+static int cli_resize(CliInputs *,CliSource *,uint64_t);
 #include "scale_maps.h"
 #include "scale_outputs.h"
 
@@ -238,7 +242,10 @@ cli_file_read(Scale *s,uint64_t token,uint64_t at,unsigned *bytes)
     if(n>CW_FILE_LIMIT)n=CW_FILE_LIMIT;
     if(n>CliReadLimit-fs->bytes-fs->view_bytes)return CW_BOUNDS;
     if(n && !transfer(s,at,NULL,n,CW_W))return CW_MEMORY;
-    if(n){
+    if(n && file->dest && at>=CliViewBase && at<CliViewEnd){
+        /* Preserve overlapping ranges, including reads into this very file. */
+        if(!transfer(s,at,file->copy+(unsigned)h->cursor->position,n,CW_W))return CW_MEMORY;
+    }else if(n){
         unsigned done=0;
         while(done<n){
             unsigned take=n-done;
@@ -331,6 +338,8 @@ cli_file_open(Scale *s,char *f,uint64_t *a,uint64_t *result,unsigned id,unsigned
                 return cli_file_error(s,result,UINT64_MAX,5);
             if(!file->created && (mode==3 || mode==5))return cli_file_error(s,result,UINT64_MAX,2);
             if(file->created && mode==1)return cli_file_error(s,result,UINT64_MAX,80);
+            if((mode==2 || mode==5) && cli_section_live(fs,file))
+                return cli_file_error(s,result,UINT64_MAX,1224);
         }else if((access&~0x80120089U) || mode!=3)
             return cli_file_error(s,result,UINT64_MAX,5);
     }
@@ -462,6 +471,7 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     if(!strcmp(f,"DuplicateHandle"))return cli_duplicate(s,a,result);
     if(!strcmp(f,"CreateFileMappingW") || !strcmp(f,"CreateFileMappingA") ||
        !strcmp(f,"MapViewOfFile") || !strcmp(f,"UnmapViewOfFile") ||
+       !strcmp(f,"FlushViewOfFile") ||
        (!strcmp(f,"CloseHandle") && cli_handle(fs,a[0],CliMapping)))
         return cli_map_call(s,f,a,result);
     if(fs->outputs && (!strcmp(f,"SetEndOfFile") || !strcmp(f,"FlushFileBuffers"))){
@@ -469,7 +479,11 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         if(!h)return cli_file_error(s,result,0,6);
         if(!h->writable)return cli_file_error(s,result,0,5);
         *result=1;
-        if(f[0]=='S')return cli_resize(fs,fs->nodes[h->node].file,h->cursor->position);
+        if(f[0]=='S'){
+            CliSource *file=fs->nodes[h->node].file;
+            if(cli_section_live(fs,file))return cli_file_error(s,result,0,1224);
+            return cli_resize(fs,file,h->cursor->position);
+        }
         /* All writes are synchronous to the private byte array. */
         return s->masks[0]&(1U<<CW_FLUSH_FILE_BUFFERS)?CW_OK:CW_API;
     }

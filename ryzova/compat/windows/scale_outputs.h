@@ -62,6 +62,12 @@ cli_file_write(Scale *s,CliOpen *h,uint64_t at,unsigned n)
         if(rc)return rc;
     }
     /* A transfer fault aborts the entire job, including any earlier writes. */
+    if(at>=CliViewBase && at<CliViewEnd){
+        /* A view of this same output can overlap the destination by more
+         * than one transfer chunk. Resolve it in a single memmove. */
+        if(!cli_view_transfer(fs,at,file->copy+(unsigned)pos,n,CW_R))return CW_MEMORY;
+        done=n;
+    }
     while(done<n){
         unsigned take=n-done;
         if(take>CW_FILE_LIMIT)take=CW_FILE_LIMIT;
@@ -82,6 +88,7 @@ static int
 cli_busy(CliInputs *fs,unsigned node)
 {
     unsigned i;
+    if(cli_section_live(fs,fs->nodes[node].file))return 1;
     for(i=0;i<CW_FILE_HANDLES;i++)
         if(fs->handles[i].kind==CliDisk && fs->handles[i].node==node)return 1;
     return 0;
