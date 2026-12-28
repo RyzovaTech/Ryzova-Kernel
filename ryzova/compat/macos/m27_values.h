@@ -198,7 +198,7 @@ q27_context(M20Graph *g,Mac21Word *a,unsigned info,Mac21Word *r)
         }
     }
     st=c->states;
-    st->ctm=q27_identity;
+    st->ctm=st->textmatrix=q27_identity;
     st->fill=st->stroke=0xff000000U;
     st->alpha=255;st->width=1;st->aa=1;st->miter=10;
     *r=v->id;

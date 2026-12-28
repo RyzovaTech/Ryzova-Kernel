@@ -764,10 +764,11 @@ launchscale(Scale *s,int argc,char **argv)
             if(!s->cli)return CW_MEMORY;
         }
         else if(s->cli && i+2<argc && files<CliMaxFiles &&
-                (!strcmp(argv[i],"-input-file") || !strcmp(argv[i],"-map-file") ||
+                (!strcmp(argv[i],"-input-file") || !strcmp(argv[i],"-map-file") || !strcmp(argv[i],"-cow-file") ||
                  !strcmp(argv[i],"-output-file") || !strcmp(argv[i],"-stdout-file") ||
                  !strcmp(argv[i],"-stderr-file") || !strcmp(argv[i],"-mapped-output"))){
             inputs[files].kind=!strcmp(argv[i],"-map-file")?CliPaged:
+                !strcmp(argv[i],"-cow-file")?CliCow:
                 !strcmp(argv[i],"-output-file")?CliOutputFile:
                 !strcmp(argv[i],"-mapped-output")?CliMappedOutput:
                 !strcmp(argv[i],"-stdout-file")?CliStdoutFile:

@@ -51,6 +51,9 @@ static int recovering;
 typedef struct Port Port;
 struct Port {
 	int hub, port, pid, fd, busy;
+#ifdef H24_RUNTIME
+	int isolation;
+#endif
 #ifdef H22_RUNTIME
 	int replaced;
 #endif
@@ -142,11 +145,47 @@ reply(Port *p)
 #endif
 }
 
+#ifdef H24_RUNTIME
+/* Admission belongs to the supervisor's slot, not to a USB address or
+ * broker process. A second isolate can veto an in-progress review. */
+enum { Clear, Isolated, Resuming };
+
+char*
+h24isolation(int i)
+{
+	static char *states[] = {"clear", "held", "checking"};
+
+	return states[ports[i].isolation];
+}
+
+static void
+finishresume(Port *p, int replycode)
+{
+	int i;
+
+	i = (int)(p-ports);
+	if(replycode == H24Confirmed && p->isolation == Resuming &&
+	   !outputfailed && h18allow(i)){
+		p->isolation = Clear;
+		h23port(i, H24Resume);
+		h10print("H24_RESUMED slot=%d fresh-grant-required\n", i+1);
+	}else{
+		p->isolation = Isolated;
+		h23port(i, H24Refused);
+		h10print("H24_HELD slot=%d\n", i+1);
+	}
+}
+#endif
+
 static void
 offline(Port *p)
 {
 	close(p->fd);
 	p->fd = -1;
+#ifdef H24_RUNTIME
+	if(p->busy == H24Await)
+		finishresume(p, -1);
+#endif
 #ifdef H18_RUNTIME
 	h18lost((int)(p-ports));
 #endif
@@ -222,6 +261,12 @@ refresh(void)
 			r = reply(p);
 			if(r < 0)
 				offline(p);
+#ifdef H24_RUNTIME
+			if(p->busy == H24Await && (r == 1 || r == H24Confirmed)){
+				finishresume(p, r);
+				r = 1;
+			}
+#endif
 			if(r == 1){
 				p->busy = 0;
 				h10print("DONE slot=%d\n", (int)(p-ports)+1);
@@ -351,8 +396,9 @@ launch(int i)
 		close(pair[0]);
 		return -1;
 	}
-	p->pid = pid;
+	/* Take ownership of the parent channel before marking the slot live. */
 	p->fd = pair[0];
+	p->pid = pid;
 #ifdef H17_RUNTIME
 	memset(&p->stream, 0, sizeof p->stream);
 	p->stream.slot = i+1;
@@ -435,6 +481,44 @@ h23location(int i, int *hub, int *port)
 }
 
 #endif
+#ifdef H24_RUNTIME
+static void
+isolation(char *arg, int resume)
+{
+	int i;
+	Port *p;
+
+	if(arg[0] != ' ' || arg[1] < '1' || arg[1] > '0'+nports || arg[2]){
+		h10print("DENIED use %s SLOT\n", resume ? "resume" : "isolate");
+		return;
+	}
+	i = arg[1]-'1';
+	p = ports+i;
+	if(!resume){
+		/* Never wait for a command already sent. No later user
+		 * command may cross this channel until a fresh review. */
+		if(p->isolation != Isolated)
+			h23port(i, H24Isolate);
+		p->isolation = Isolated;
+		h10print("H24_ISOLATED slot=%d pending=%d\n", i+1, p->busy != 0);
+		return;
+	}
+	if(outputfailed || p->isolation != Isolated || p->busy || p->fd < 0){
+		h10print("DENIED resume slot=%d unavailable\n", i+1);
+		return;
+	}
+	if(!h18allow(i))
+		return;
+	if(write(p->fd, "resume\n", 7) != 7){
+		offline(p);
+		return;
+	}
+	p->busy = H24Await;
+	p->isolation = Resuming;
+	h10print("H24_CHECK slot=%d\n", i+1);
+}
+#endif
+
 static int
 dispatch(char *s)
 {
@@ -446,6 +530,16 @@ dispatch(char *s)
 	if(!strcmp(s, "quit"))
 		return 0;
 	refresh();
+#ifdef H24_RUNTIME
+	if(!strncmp(s, "isolate", 7)){
+		isolation(s+7, 0);
+		return 1;
+	}
+	if(!strncmp(s, "resume", 6)){
+		isolation(s+6, 1);
+		return 1;
+	}
+#endif
 #ifdef H23_RUNTIME
 	if(h23command(s, nports))
 		return 1;
@@ -457,6 +551,9 @@ dispatch(char *s)
 				p->fd < 0 ? "offline" : p->busy ? "busy" : "idle");
 #ifdef H18_RUNTIME
 			h18status(i);
+#ifdef H24_RUNTIME
+			h10print("H24_PORT slot=%d isolation=%s\n", i+1, h24isolation(i));
+#endif
 #endif
 		}
 		return 1;
@@ -487,6 +584,12 @@ dispatch(char *s)
 		h10print("DENIED command\n");
 		return 1;
 	}
+#ifdef H24_RUNTIME
+	if(ports[i].isolation != Clear){
+		h10print("DENIED slot=%d isolated\n", i+1);
+		return 1;
+	}
+#endif
 #ifdef H18_RUNTIME
 	if(!h18allow(i))
 		return 1;
@@ -558,9 +661,15 @@ drain(Port *p)
 
 	if(p->fd < 0)
 		return 0;
-	while((r = h17receive(&p->stream, p->fd, p->busy)) > 0)
+	while((r = h17receive(&p->stream, p->fd, p->busy)) > 0){
+#ifdef H24_RUNTIME
+		/* Shutdown can collect a final review without reopening. */
+		if(r == H24Confirmed)
+			r = 1;
+#endif
 		if(r == 1)
 			p->busy = 0;
+	}
 	return r == 0 && !p->busy;
 }
 #endif

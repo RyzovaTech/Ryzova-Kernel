@@ -3,8 +3,10 @@
  * A snapshot owns bytes. A paged source owns one pinned, read-only fd. */
 enum { CliMaxFiles=32, CliNodes=1+16*CliMaxFiles, CliDisk=1, CliFind, CliMapping,
        CliViews=16, CliFrames=64, CliGranularity=65536, CliReadLimit=64*1024*1024 };
-enum { CliSnapshot, CliPaged, CliOutputFile, CliMappedOutput, CliStdoutFile, CliStderrFile,
+enum { CliSnapshot, CliPaged, CliCow, CliOutputFile, CliMappedOutput, CliStdoutFile, CliStderrFile,
        CliMaxOutputs=8, CliResultLimit=1024*1024 };
+enum { CliBuckets=64, CliDirtyLimit=256, CliCopyLimit=1024 };
+typedef struct CliPrivate CliPrivate;
 typedef struct CliGrant CliGrant;
 typedef struct CliSource CliSource;
 typedef struct CliFrame CliFrame;
@@ -19,7 +21,7 @@ struct CliSource {
     unsigned char *copy;
     /* Only output grants own copy. Moving bytes never transfers rights. */
     const char *dest;
-    unsigned node,created,stream,mappable;
+    unsigned node,created,stream,mappable,cow;
 #ifdef CW_PLAN9
     unsigned version;
 #else
@@ -34,7 +36,8 @@ struct CliFrame {
 struct CliView {
     CliSource *source;
     uint64_t base,offset,length;
-    unsigned writable;
+    unsigned writable,cow;
+    CliPrivate *pages[CliBuckets];
 };
 typedef struct CliNode CliNode;
 typedef struct CliOpen CliOpen;
@@ -60,6 +63,7 @@ struct CliInputs {
     CliView views[CliViews];
     uint64_t next_base;
     unsigned paged,maps,views_created,active,peak,unmapped,loads,fetched,view_bytes,copy_bytes;
+    unsigned private_views,dirty,dirty_peak,allocated,stored;
     int fault;
     CliNode nodes[CliNodes];
     CliOpen handles[CW_FILE_HANDLES];
@@ -70,11 +74,14 @@ struct CliInputs {
     const char *target;
 };
 
+static void cli_drop_private(CliInputs *,CliView *);
+
 static void
 cli_release_files(CliInputs *fs)
 {
     unsigned i;
     if(!fs)return;
+    for(i=0;i<CliViews;i++)cli_drop_private(fs,&fs->views[i]);
     for(i=0;i<fs->count;i++){
         if(fs->sources[i].fd>=0)close(fs->sources[i].fd);
         if(fs->sources[i].dest)free(fs->sources[i].copy);
@@ -189,7 +196,8 @@ cli_attach_files(Scale *s,CliGrant *inputs,unsigned count,const char *workdir,co
                 s->cli->redirected[index]=h->token;
                 file->created=file->stream=1;
             }
-        }else if(inputs[i].kind==CliPaged){
+        }else if(inputs[i].kind==CliPaged || inputs[i].kind==CliCow){
+            file->cow=inputs[i].kind==CliCow;
             if(!cli_pin(file,inputs[i].input.source))return CW_API;
             total+=file->size;
             if(total>UINT64_C(34359738368))return CW_BOUNDS;
@@ -470,7 +478,7 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     }
     if(!strcmp(f,"DuplicateHandle"))return cli_duplicate(s,a,result);
     if(!strcmp(f,"CreateFileMappingW") || !strcmp(f,"CreateFileMappingA") ||
-       !strcmp(f,"MapViewOfFile") || !strcmp(f,"UnmapViewOfFile") ||
+       !strcmp(f,"MapViewOfFile") || !strcmp(f,"MapViewOfFileEx") || !strcmp(f,"UnmapViewOfFile") ||
        !strcmp(f,"FlushViewOfFile") ||
        (!strcmp(f,"CloseHandle") && cli_handle(fs,a[0],CliMapping)))
         return cli_map_call(s,f,a,result);

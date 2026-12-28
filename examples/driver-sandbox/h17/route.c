@@ -66,7 +66,8 @@ h17print(char *fmt, ...)
  * and single '+' command acknowledgements between reports. Reads may
  * split or combine writes. Never publish half a report, or treat a '+'
  * within it as permission to send the next command.
- * Return -1 on error, 0 at EOF, 1 for an ACK and 2 for output only. */
+ * Return -1 on error, 0 at EOF, 1 for an ACK and 2 for output only.
+ * H24 also returns H24Confirmed for a successful resume review. */
 int
 h17receive(H17Stream *s, int fd, int busy)
 {
@@ -97,6 +98,16 @@ h17receive(H17Stream *s, int fd, int busy)
 			continue;
 		}
 #endif
+#ifdef H24_RUNTIME
+		/* A positive review is a distinct ACK, valid only for the
+		 * pending review on this channel, never inside a report. */
+		if(!s->used && buf[i] == '='){
+			if(busy != H24Await || ack)
+				return -1;
+			ack = H24Confirmed;
+			continue;
+		}
+#endif
 		if(!s->used && buf[i] == '+'){
 			if(!busy || ack)
 				return -1;
@@ -114,5 +125,5 @@ h17receive(H17Stream *s, int fd, int busy)
 			s->used = 0;
 		}
 	}
-	return ack ? 1 : 2;
+	return ack ? ack : 2;
 }

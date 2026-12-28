@@ -110,12 +110,20 @@ cli_view_range(CliInputs *fs,uint64_t at,uint64_t n)
     return NULL;
 }
 
+#include "scale_cow.h"
+
 static int
 cli_view_transfer(CliInputs *fs,uint64_t at,unsigned char *buf,size_t n,unsigned right)
 {
     CliView *v;
     uint64_t pos;
     if(!fs || fs->fault || !(v=cli_view_range(fs,at,n)))return 0;
+    if(v->cow){
+        if(right!=CW_R && right!=CW_W)return 0;
+        if(!buf)return 1;
+        fs->fault=cli_private_transfer(fs,v,at-v->base,buf,n,right);
+        return !fs->fault;
+    }
     pos=v->offset+(at-v->base);
     if(right==CW_W){
         CliSource *file=v->source;
@@ -172,14 +180,14 @@ cli_map_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     CliOpen *h;
     CliSource *file;
     CliView *v;
-    unsigned i,write;
+    unsigned i,write,cow,extended;
     uint64_t x[2],size,offset,span;
     if(!strcmp(f,"FlushViewOfFile")){
         v=cli_view_range(fs,a[0],a[1]);
         if(!v)return cli_file_error(s,result,0,487);
-        if(!v->source->mappable)return cli_file_error(s,result,0,5);
-        /* Stores are synchronous to the shared private copy. Flushing
-         * never publishes a file or writes to the original input. */
+        if(!v->source->mappable && !v->cow)return cli_file_error(s,result,0,5);
+        /* No dirty private page is written back. Shared result stores
+         * are already synchronous, and flushing cannot publish them. */
         *result=1;
         return s->masks[0]&(1U<<CW_FLUSH_FILE_BUFFERS)?CW_OK:CW_API;
     }
@@ -187,6 +195,7 @@ cli_map_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         for(i=0;i<CliViews;i++){
             v=&fs->views[i];
             if(v->source && a[0]==v->base){
+                cli_drop_private(fs,v);
                 v->source=NULL;
                 fs->active--;
                 fs->unmapped++;
@@ -201,8 +210,10 @@ cli_map_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         if(!h)return cli_file_error(s,result,0,6);
         file=fs->nodes[h->node].file;
         write=(unsigned)a[2]==4; /* PAGE_READWRITE */
+        cow=(unsigned)a[2]==8;   /* PAGE_WRITECOPY */
         if(!h->readable || !file || (file->dest && !file->mappable) ||
-           (write?(!file->mappable || !h->writable):(unsigned)a[2]!=2))
+           (write && (!file->mappable || !h->writable)) || (cow && !file->cow) ||
+           (!write && !cow && (unsigned)a[2]!=2))
             return cli_file_error(s,result,0,5);
         if(!cli_args(s,x,2))return CW_ABI;
         if(a[1] || x[1])return cli_file_error(s,result,0,50);
@@ -233,9 +244,16 @@ cli_map_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         *result=1;
         return CW_OK;
     }
-    if(!cli_args(s,x,1))return CW_ABI;
+    extended=!strcmp(f,"MapViewOfFileEx");
+    if(!cli_args(s,x,extended?2:1))return CW_ABI;
+    if(extended && x[1])return cli_file_error(s,result,0,50);
+    file=fs->nodes[h->node].file;
     write=(unsigned)a[1]==2 || (unsigned)a[1]==6; /* FILE_MAP_WRITE, optionally with READ */
-    if(write?!h->writable:(unsigned)a[1]!=4)return cli_file_error(s,result,0,5);
+    /* Both PAGE_READONLY and PAGE_WRITECOPY permit FILE_MAP_COPY on
+     * explicitly granted inputs. Neither grants shared write access. */
+    cow=(unsigned)a[1]==1;
+    if((write && !h->writable) || (cow && !file->cow) ||
+       (!write && !cow && (unsigned)a[1]!=4))return cli_file_error(s,result,0,5);
     offset=((uint64_t)(uint32_t)a[2]<<32)|(uint32_t)a[3];
     if(offset%CliGranularity)return cli_file_error(s,result,0,1132);
     if(offset>=h->maximum || x[0]>h->maximum-offset)return cli_file_error(s,result,0,87);
@@ -248,8 +266,10 @@ cli_map_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     for(i=0;i<CliViews;i++)if(!fs->views[i].source)break;
     if(i==CliViews)return CW_BOUNDS;
     v=&fs->views[i];
-    v->source=fs->nodes[h->node].file;
+    v->source=file;
     v->writable=write;
+    v->cow=cow;
+    fs->private_views+=cow;
     v->base=fs->next_base;
     v->length=size;
     v->offset=offset;
@@ -271,4 +291,11 @@ cli_map_report(CliInputs *fs)
     fprintf(stderr,"CW_MAP files=%u maps=%u views=%u unmapped=%u peak=%u bytes=%u loads=%u fetched=%u\n",
 #endif
         fs->paged,fs->maps,fs->views_created,fs->unmapped,fs->peak,fs->view_bytes,fs->loads,fs->fetched);
+    if(!fs->private_views)return;
+#ifdef CW_PLAN9
+    fprint(2,"CW_COW views=%ud pages=%ud live=%ud peak=%ud stored=%ud\n",
+#else
+    fprintf(stderr,"CW_COW views=%u pages=%u live=%u peak=%u stored=%u\n",
+#endif
+        fs->private_views,fs->allocated,fs->dirty,fs->dirty_peak,fs->stored);
 }

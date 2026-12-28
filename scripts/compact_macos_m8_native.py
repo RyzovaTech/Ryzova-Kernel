@@ -24,6 +24,7 @@ import compact_macos_m24_check as m24
 import compact_macos_m25_check as m25
 import compact_macos_m26_check as m26
 import compact_macos_m27_check as m27
+import compact_macos_m28_check as m28
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
@@ -475,6 +476,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 m25_checks = m25.guest_checks(commands, markers, output, url, references)
                 m26_checks = m26.guest_checks(commands, markers, output, url, references)
                 m27_checks = m27.guest_checks(commands, markers, output, url, references)
+                m28_checks = m28.guest_checks(commands, markers, output, url, references)
                 for key in PROBES:
                     probe_checks(commands, markers, output, url, key, probes[key])
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
@@ -652,6 +654,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt["tos1_m25"] = m25.guest_receipt(run, m25_checks, digest_line)
         receipt["tos1_m26"] = m26.guest_receipt(run, m26_checks, digest_line)
         receipt["tos1_m27"] = m27.guest_receipt(run, m27_checks, digest_line)
+        receipt["tos1_m28"] = m28.guest_receipt(run, m28_checks, digest_line)
         for key, (_, _, label, _) in PROBES.items():
             receipt[label.lower()] = probe_receipt(run, key, probes[key])
         input_digest = hashlib.sha256(INPUT).hexdigest()
