@@ -17,6 +17,9 @@
 #include "../h17/h17.h"
 #ifdef H18_RUNTIME
 #include "../h18/h18.h"
+#ifdef H23_RUNTIME
+#include "../h23/h23.h"
+#endif
 #endif
 #undef print
 #define print h17print
@@ -84,6 +87,10 @@ transition(Slot *s, int state)
 		s->ticket[0] = 'r';
 		s->ticket[1] = '-';
 	}
+#endif
+#ifdef H23_RUNTIME
+	if(state == Blocked && s->state != Blocked && !h23send(H23Block))
+		return 0;
 #endif
 	s->state = state;
 	return s->ticket[0] && report(s);
@@ -197,6 +204,10 @@ observe(Slot *s)
 #ifdef H17_RUNTIME
 		/* Device control may not yet be usable during enumeration.
 		 * Retry control review only, never a grant or data operation. */
+#ifdef H23_RUNTIME
+		if(!h23send(H23Probe))
+			return 0;
+#endif
 		s->attempts++;
 		s->delay = 4*s->attempts;
 		return print("H17_PROBE_FAILED slot=%d id=%d attempt=%d\n",
@@ -206,6 +217,10 @@ observe(Slot *s)
 		return print("H16_UNAVAILABLE slot=%d id=%d\n", s->number, id) > 0;
 #endif
 	}
+#ifdef H23_RUNTIME
+	if(!h23send(H23Attach))
+		return 0;
+#endif
 	s->match = match;
 	s->driver = driver;
 	return transition(s, Ready);
@@ -264,23 +279,41 @@ redeem(Slot *s)
 	if(!current(s))
 		return changed(s);
 	if(!ok){
+#ifdef H23_RUNTIME
+		if(!h23send(H23Abort))
+			return 0;
+#endif
 		if(print("H16_ABORT slot=%d\n", s->number) <= 0)
 			return 0;
 #ifdef H21_RUNTIME
 		/* Spend the attachment's sole restart before control review.
 		 * No grant, worker or endpoint may survive or be replayed. */
 		if(!s->restarted){
+#ifdef H23_RUNTIME
+			if(!h23send(H23Review))
+				return 0;
+#endif
 			s->restarted = 1;
 			memset(&s->request, 0, sizeof s->request);
 			if(print("H21_REVIEW slot=%d reason=abort remaining=0\n", s->number) <= 0)
 				return 0;
-			return rereview(s, Ready);
+			if(!rereview(s, Ready))
+				return 0;
+#ifdef H23_RUNTIME
+			if(s->state == Ready)
+				return h23send(H23Restored);
+#endif
+			return 1;
 		}
 #endif
 		return transition(s, s->restarted ? Blocked : Failed);
 	}
 	if(!s->driver->publish(s->number, &s->request, &result))
 		return 0;
+#ifdef H23_RUNTIME
+	if(!h23send(H23Success))
+		return 0;
+#endif
 	return transition(s, Ready);
 }
 

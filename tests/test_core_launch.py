@@ -11,6 +11,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'scripts'))
 from core_bundle import work_sources
+import test_tos1_m14_dyld as dy
+from work_v1 import universal
 
 BIN = '/amd64/bin/'
 LOADER = 'ld-musl-x86_64.so.1'
@@ -87,6 +89,78 @@ class LaunchTest(unittest.TestCase):
         data = self.invoke(self.probe, target, *args).stdout
         self.assertTrue(data.endswith(b'\0'))
         return data[:-1].decode().split('\0')
+
+    def test_k18_profiles_both_cpus_and_literal_arguments(self):
+        levels = ['posix','vfs','ipc','dispatch','foundation','graphics']
+        tail = ['--', '--child', '--dylib', '--graphics', '', 'මල 🚀']
+        for arm in (False, True):
+            name = 'data dir/--hidden'
+            (self.d/name).write_bytes(dy.image(dy.words(0xd65f03c0) if arm else b'\xc3', arm=arm))
+            for i, level in enumerate(levels):
+                opts = ['--read-file','image','data dir/input','--mac-profile',level,
+                        '--swap','2','--memory','2','--demand','1']
+                v = self.vector(*opts, name, *tail, target='macintosh')
+                self.assertEqual(v, [BIN+'compact-macos-m8','--demand','1','--swap','2',
+                    *['--'+x for x in levels[:i+1]],'--read-only','image','data dir/input',
+                    './'+name,'--','--hidden',*tail])
+                plan = self.invoke(self.work,'plan','auto',*opts,name,*tail).stdout.decode()
+                cpu = 'arm64' if arm else 'amd64'
+                self.assertEqual(plan, f'core=1 target=macos format=Mach-O64 cpu={cpu} '
+                    'mode=demand-mac display=off read=file libs=0 env=0 paged_mib=1 '
+                    f'memory_mib=2 scope=pages swap_mib=2 mac_profile={level} args=6 check=entry\n')
+
+    def test_k18_profile_is_explicit_and_thin_only(self):
+        opts = ['--mac-profile','graphics','--demand','1']
+        raw = dy.image(b'\xc3')
+        (self.d/'thin').write_bytes(raw)
+        (self.d/'universal18').write_bytes(universal([raw,dy.image(dy.words(0xd65f03c0),arm=True)]))
+        bundle = self.d/'Demo18.app/Contents'
+        (bundle/'MacOS').mkdir(parents=True)
+        (bundle/'Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable':'thin'}))
+        (bundle/'MacOS/thin').write_bytes(raw)
+        for image in (self.pe, self.elf, self.mac, 'universal18', 'Demo18.app'):
+            self.invoke(self.work,'plan','auto',*opts,image,ok=False)
+        for extra in (['--stdin'],['--stream'],['--gui'],['--read-dir','.'],['--libs','.'],
+                      ['--env','K','v'],['--dll','x.dll'],['--mac-profile','posix'],
+                      ['--read-file','good','.'],['--read-file','x','missing'],
+                      ['--read-file','../x','data dir/input']):
+            self.invoke(self.probe,'auto',*opts,*extra,'thin',ok=False)
+        for bad in (['--mac-profile','posix'],['--paged','1','--mac-profile','graphics'],
+                    ['--demand','1','--mac-profile','--graphics'],['--mac-profile','unknown'],
+                    ['--memory','1','--demand','2','--mac-profile','posix']):
+            self.invoke(self.probe,'auto',*bad,'thin',ok=False)
+        self.invoke(self.probe,'windows',*opts,'thin',ok=False)
+        self.invoke(self.probe,'auto','--demand','1','thin','arg',ok=False)
+        self.assertEqual(self.vector(*opts,'thin')[-3:], ['./thin','--','thin'])
+
+    def test_k18_profile_argument_limits_include_nuls_and_basename(self):
+        (self.d/'tiny').write_bytes(dy.image(b'\xc3'))
+        opts = ['--mac-profile','posix','--demand','1','tiny']
+        self.assertEqual(self.vector(*opts,*(['']*31))[-32:], ['tiny']+['']*31)
+        self.invoke(self.probe,'auto',*opts,*(['']*32),ok=False)
+        arg = 'x'*(12288-6)
+        self.assertEqual(self.vector(*opts,arg)[-1],arg)
+        self.invoke(self.probe,'auto',*opts,arg+'x',ok=False)
+
+    def test_k18_malformed_command_and_entry_envelopes(self):
+        raw = dy.image(b'\xc3')
+        entry = raw.index(struct.pack('<II',0x80000028,24))
+        text = raw.index(b'__TEXT')-8
+        for at, value in [(8,4),(16,513),(20,65544),(24,0),(28,1),(36,0),(36,73),
+                          (text+60,7),(text+64,1000),(entry,0),(entry+8,32),
+                          (entry+8,4096),(entry+16,1),(raw.index(b'/usr/lib/dyld'),0)]:
+            data = bytearray(raw)
+            struct.pack_into('<I',data,at,value)
+            (self.d/'broken18').write_bytes(data)
+            with self.subTest(at=at,value=value):
+                self.invoke(self.work,'plan','auto','--mac-profile','posix','--demand','1',
+                            'broken18',ok=False)
+        arm = bytearray(dy.image(dy.words(0xd65f03c0),arm=True))
+        main = arm.index(struct.pack('<II',0x80000028,24))
+        struct.pack_into('<Q',arm,main+8,dy.ENTRY+1)
+        (self.d/'unaligned18').write_bytes(arm)
+        self.invoke(self.work,'plan','auto','--mac-profile','posix','--demand','1',
+                    'unaligned18',ok=False)
 
     def test_routing_and_argument_boundary(self):
         tail = ['--gui', '--env', 'two words', '', 'a"b', 'end\\', '$(false)', '\n']

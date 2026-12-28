@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT/'scripts'))
 from core_link import images as link_images
 from core_demand import guest_images
 from compact_windows_w2 import pe
+import test_tos1_m14_dyld as dy
 
 
 class ProcessTest(unittest.TestCase):
@@ -115,6 +116,18 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(rows[0], b'2 2 288 0 0')
         for args, actual in zip([a, b], rows[2::2]):
             self.assertEqual(actual, self.invoke('core_launch', 'auto', *args).stdout)
+
+    def test_k18_parallel_profiles_keep_separate_arguments_and_budgets(self):
+        (self.d/'amd18').write_bytes(dy.image(b'\xc3'))
+        (self.d/'arm18').write_bytes(dy.image(dy.words(0xd65f03c0),arm=True))
+        a = ['--mac-profile','posix','--demand','1','amd18','--graphics','']
+        b = ['--demand','2','--mac-profile','graphics','--read-file','input','app','arm18']
+        rows = self.batch('--budget','3',*a,'::',*b)
+        for args, actual in zip([a,b], rows[2::2], strict=True):
+            expected = self.invoke('core_launch','auto',*args).stdout
+            self.assertEqual(actual, expected)
+            self.assertEqual(self.invoke('core_process','hold',*args).stdout, expected)
+        self.batch('--budget','1',*a,'::',*b,status=1)
 
     def test_k6_width_fallback_and_queue_limit(self):
         args = ['app', '::']*15 + ['app']

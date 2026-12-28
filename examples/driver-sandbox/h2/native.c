@@ -5,6 +5,9 @@
 #include "h2.h"
 #ifdef H17_RUNTIME
 #include "../h17/h17.h"
+#ifdef H23_RUNTIME
+#include "../h23/h23.h"
+#endif
 #endif
 #ifdef H11_RUNTIME
 #include "../h11/h11.h"
@@ -114,6 +117,9 @@ h2readusb(int fd, uchar *buf, int size)
 	alarm(0);
 	if(before != timeouts){
 #ifdef H17_RUNTIME
+#ifdef H23_RUNTIME
+		h23send(H23Timeout);
+#endif
 		h17print("H2_USB_TIMEOUT\n");
 #else
 		print("H2_USB_TIMEOUT\n");

@@ -49,6 +49,33 @@ q27_solid(unsigned color,unsigned *rgba)
     for(i=0;i<3;i++)rgba[i]=q27_mul((color>>(i*8))&255,rgba[3]);
 }
 
+/* Blend only the overlap in straight color. The two non-overlapping
+ * contributions and the result remain premultiplied. */
+static unsigned
+q27_blend(unsigned mode,unsigned src,unsigned dst,unsigned sa,unsigned da)
+{
+    double s,d,b,t;
+    if(!sa)return dst;
+    if(!da)return src;
+    s=(double)src/sa;
+    d=(double)dst/da;
+    switch(mode){
+    case 3: b=d<=0.5?2*s*d:1-2*(1-s)*(1-d);break; /* overlay */
+    case 4: b=s<d?s:d;break;
+    case 5: b=s>d?s:d;break;
+    case 6: b=!dst?0:s+d>=1?1:d/(1-s);break;       /* dodge */
+    case 7: b=dst==da?1:s+d<=1?0:1-(1-d)/s;break; /* burn */
+    case 8:
+        t=d<=0.25?((16*d-12)*d+4)*d:q27_sqrt(d);
+        b=s<=0.5?d-(1-2*s)*d*(1-d):d+(2*s-1)*(t-d);
+        break;
+    case 9: b=s<=0.5?2*s*d:1-2*(1-s)*(1-d);break; /* hard light */
+    case 10:b=q27_abs(d-s);break;
+    default:b=s+d-2*s*d;break;                     /* exclusion */
+    }
+    return (unsigned)((src*(255-da)+dst*(255-sa)+b*sa*da)/255+0.5);
+}
+
 static void
 q27_compose(Q27Surface *s,unsigned char *pixel,unsigned *src,unsigned alpha,
             unsigned mode,unsigned coverage)
@@ -74,6 +101,7 @@ q27_compose(Q27Surface *s,unsigned char *pixel,unsigned *src,unsigned alpha,
     for(i=0;i<4;i++){
         if(mode==1)value=q27_mul(src[i],255-da)+q27_mul(dst[i],255-sa)+q27_mul(src[i],dst[i]);
         else if(mode==2)value=src[i]+dst[i]-q27_mul(src[i],dst[i]);
+        else if(mode>=3 && mode<=11 && i<3)value=q27_blend(mode,src[i],dst[i],sa,da);
         else value=(src[i]*fs+dst[i]*fd+127)/255;
         dst[i]=(q27_clamp(value)*coverage+dst[i]*(16-coverage)+8)/16;
     }
@@ -81,13 +109,51 @@ q27_compose(Q27Surface *s,unsigned char *pixel,unsigned *src,unsigned alpha,
 }
 
 static int
+q27_interval(Q27Paint *paint,double t)
+{
+    return (t>=0 || (paint->flags&1)) && (t<=1 || (paint->flags&2));
+}
+
+/* Solve |p - (center + t*delta)|^2 = (radius + t*dr)^2 in user space.
+ * For crossing circles take the last visible root. Never extend a circle
+ * past zero radius. The product of the roots avoids cancellation. */
+static int
+q27_radial(Q27Paint *paint,double x,double y,double *out)
+{
+    double a=paint->quadratic,r=paint->radius,dr=paint->dr;
+    double b=x*paint->rect[2]+y*paint->rect[3]+r*dr;
+    double c=x*x+y*y-r*r,d,k,first,second;
+    if(!a){
+        if(!b)return 0;
+        first=second=c/(2*b);
+    }else{
+        d=b*b-a*c;
+        if(d<0)return 0;
+        k=q27_sqrt(d);
+        k=b<0?b-k:b+k;
+        first=k/a;
+        second=k?c/k:first;
+        if(second>first){k=first;first=second;second=k;}
+    }
+    if(!q27_interval(paint,first) || r+first*dr<0)first=second;
+    if(!q27_interval(paint,first) || r+first*dr<0)return 0;
+    *out=first;
+    return 1;
+}
+
+static int
 q27_gradient(Q27Paint *paint,Q27Point p,unsigned *src)
 {
     Q27Gradient *g=paint->gradient;
     double *r=paint->rect;
-    double t=((p.x-r[0])*r[2]+(p.y-r[1])*r[3]);
+    double x=p.x-r[0],y=p.y-r[1],t;
     unsigned i,j,other[4];
-    if((t<0 && !(paint->flags&1)) || (t>1 && !(paint->flags&2)))return 0;
+    if(paint->radial){
+        if(!q27_radial(paint,x,y,&t))return 0;
+    }else{
+        t=x*r[2]+y*r[3];
+        if(!q27_interval(paint,t))return 0;
+    }
     for(i=0;i<g->count && g->at[i]<=t;i++);
     if(!i || i==g->count)q27_solid(g->color[i?i-1:0],src);
     else{
@@ -155,7 +221,7 @@ q27_span(Mac27 *q,unsigned w,double left,double right,unsigned sub,int aa)
 }
 
 static int
-q27_scan(Mac27 *q,Q27Path *p,unsigned w,unsigned y,int even,int aa)
+q27_scan(Mac27 *q,Q27Path *p,unsigned left,unsigned w,unsigned y,int even,int aa)
 {
     Q27Point a,b;
     Q27Cross *hits=q->crossings;
@@ -185,7 +251,7 @@ q27_scan(Mac27 *q,Q27Path *p,unsigned w,unsigned y,int even,int aa)
         for(i=0;i<n;i++){
             prior=winding;
             winding=even?!winding:winding+hits[i].winding;
-            if(prior && i)q27_span(q,w,hits[i-1].x,hits[i].x,sub,aa);
+            if(prior && i)q27_span(q,w,hits[i-1].x-left,hits[i].x-left,sub,aa);
         }
     }
     return 1;
@@ -200,6 +266,41 @@ q27_bits(unsigned mask)
     return (mask+(mask>>8))&31;
 }
 
+/* All vertices, including flattened curves and cap/join outlines, are
+ * already in device space. Round outwards before taking the intersection.
+ * A clip must still visit pixels OUTSIDE the contour to clear their masks. */
+static int
+q27_bounds(Q27Path *p,unsigned w,unsigned h,unsigned *x,unsigned *y,
+           unsigned *right,unsigned *top)
+{
+    unsigned i;
+    double l=w,b=h,r=0,t=0;
+    for(i=0;i<p->n;i++){
+        Q27Point a=p->v[i];
+        if(a.x<l)l=a.x;
+        if(a.x>r)r=a.x;
+        if(a.y<b)b=a.y;
+        if(a.y>t)t=a.y;
+    }
+    *x=(unsigned)q27_bound(l,w);
+    *y=(unsigned)q27_bound(b,h);
+    r=q27_bound(r,w);
+    t=q27_bound(t,h);
+    *right=(unsigned)r+(r>(unsigned)r);
+    *top=(unsigned)t+(t>(unsigned)t);
+    return *x<*right && *y<*top;
+}
+
+static int
+q27_stroke_path(Mac27 *q,Q27Path *path,Q27State *st)
+{
+    if(st->dashes){
+        if(!q27_dashed(&q->dashed,path,st))return 0;
+        path=&q->dashed;
+    }
+    return q27_outline(&q->outline,path,st,st->width);
+}
+
 static int
 q27_render(M20Graph *g,Q27Context *c,Q27Path *path,unsigned op,Q27Paint *paint)
 {
@@ -207,18 +308,14 @@ q27_render(M20Graph *g,Q27Context *c,Q27Path *path,unsigned op,Q27Paint *paint)
     Q27Surface *s=&c->surface;
     Q27State *st=c->states+c->level;
     unsigned w=s->w,h=s->h,x,y,mask,src[4],dirty,color,mode,bytes=w*h*2;
+    unsigned left=0,bottom=0,right=w,top=h,span;
     int clip=op==QClip || op==QEOClip;
     uint64_t addr;
     Q27Point pt;
     if(op==QStroke){
-        if(st->dashes){
-            if(!q27_dashed(&q->dashed,path,st))return 0;
-            path=&q->dashed;
-        }
-        if(!q27_outline(&q->outline,path,st,st->width))return 0;
+        if(!q27_stroke_path(q,path,st))return 0;
         path=&q->outline;
     }
-    if(!q27_charge(q,h*(w+(st->aa?4:1)*path->n)))return 0;
     if(clip){
         if(!st->clip){
             st->clip=q27_alloc(q,bytes);
@@ -226,15 +323,21 @@ q27_render(M20Graph *g,Q27Context *c,Q27Path *path,unsigned op,Q27Paint *paint)
             memset(st->clip,255,bytes);
         }
         q->clips++;
-    }else q->draws++;
+    }else{
+        q->draws++;
+        if(!q27_charge(q,path->n))return 0;
+        if(!q27_bounds(path,w,h,&left,&bottom,&right,&top))return 1;
+    }
+    span=right-left;
+    if(!q27_charge(q,(top-bottom)*(span+(st->aa?4:1)*path->n)))return 0;
     color=op==QStroke?st->stroke:st->fill;
     mode=op==QClear?16:st->blend;
-    for(y=0;y<h;y++){
-        if(!q27_scan(q,path,w,y,op==QEven || op==QEOClip,st->aa))return 0;
-        addr=s->address+(h-1-y)*s->stride;
+    for(y=bottom;y<top;y++){
+        if(!q27_scan(q,path,left,span,y,op==QEven || op==QEOClip,st->aa))return 0;
+        addr=s->address+(h-1-y)*s->stride+left*s->bpp;
         dirty=0;
-        for(x=0;x<w;x++){
-            mask=q->coverage[x];
+        for(x=left;x<right;x++){
+            mask=q->coverage[x-left];
             if(clip){
                 st->clip[y*w+x]&=mask;
                 continue;
@@ -246,12 +349,12 @@ q27_render(M20Graph *g,Q27Context *c,Q27Path *path,unsigned op,Q27Paint *paint)
                 if(op==QBlit)q27_image(paint,pt,src,st->interpolation==1);
                 else if(!q27_gradient(paint,pt,src))continue;
             }else q27_solid(color,src);
-            if(!dirty && !m22_copy(g,addr,q->row,w*s->bpp,PgR))return 0;
+            if(!dirty && !m22_copy(g,addr,q->row,span*s->bpp,PgR))return 0;
             dirty=1;
-            q27_compose(s,q->row+x*s->bpp,src,st->alpha,mode,q27_bits(mask));
+            q27_compose(s,q->row+(x-left)*s->bpp,src,st->alpha,mode,q27_bits(mask));
             q->pixels++;
         }
-        if(dirty && !m22_copy(g,addr,q->row,w*s->bpp,PgW))return 0;
+        if(dirty && !m22_copy(g,addr,q->row,span*s->bpp,PgW))return 0;
     }
     return 1;
 }

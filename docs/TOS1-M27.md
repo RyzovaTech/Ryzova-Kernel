@@ -17,7 +17,7 @@ sixteen selected RGBA pixels in the order defined in the probe.
 
 Only the main program can request the unversioned CoreGraphics system
 install name or its Versions/A form. Two-level ordinals and a per-task
-import bitmap gate the [112 supported function names](../ryzova/compat/macos/m27_types.h).
+import bitmap gate the [117 supported function names](../ryzova/compat/macos/m27_types.h).
 The interpreter supplies six floating-point argument lanes. CGRect uses
 D0–D3 on ARM64 and stack storage on x86-64. CGAffineTransform uses an
 indirect pointer on ARM64 and the stack on x86-64. The seventh bitmap
@@ -41,16 +41,25 @@ stop execution. Unsupported bitmap sizes, storage and formats return NULL.
   matrix maps path vertices as they are added. State saves include clip,
   transform, colors and stroke attributes. The current path stays separate.
   Paths support lines, rectangles, rounded rectangles, ellipses, arcs,
-  quadratic and cubic Bézier segments, close, append and mutable copies.
+  quadratic and cubic Bézier segments, close, append and transformed copies.
+  CGContextCopyPath converts vertices back into the current user space.
+  Copying a nonempty path requires an invertible transform.
 - **Rasterization** flattens curves, intersects scanline spans using winding
   or even-odd rules, and clips 4 × 4 coverage masks. Disable antialiasing
   for center sampling. Stroke outlines support butt, round and square caps,
   miter, bevel and round joins, a miter limit and up to 16 positive dash
-  lengths of at least 0.001 user units.
-- **Compositing** includes global alpha, normal, multiply, screen, clear,
-  copy, source and destination in/out/atop, destination over, XOR and plus
-  lighter. Color interpolation and blending use component values directly.
-  Linear gradients accept 2–16 stops and optional endpoint extensions.
+  lengths of at least 0.001 user units. CGContextStrokeLineSegments draws
+  independent point pairs. CGContextReplacePathWithStrokedPath turns the
+  stroke outline into a path that can be copied, filled or used as a clip.
+- **Compositing** includes global alpha, normal, multiply, screen, overlay,
+  darken, lighten, color dodge, color burn, soft light, hard light, difference,
+  exclusion, clear, copy, source and destination in/out/atop, destination
+  over, XOR and plus lighter. The renderer blends in component space.
+- **Linear and radial gradients** accept 2–16 stops and optional endpoint
+  extensions. Radial gradients interpolate between two circles in user
+  space. Centers and radii can both vary. When two circles in the gradient
+  pass through a sample, the later valid position wins. Extensions stop
+  at zero radius. Identical circles draw nothing.
 - **Images** are immutable copies. Drawing uses inverse transforms, nearest
   sampling for kCGInterpolationNone and bilinear sampling otherwise.
   The renderer reads guest memory again on subsequent draws, so updates
@@ -66,6 +75,10 @@ and generated coordinates are bounded to ±1,048,576. Each bitmap is at most
 shares 4 MiB of guest virtual storage subject to the caller's pager budget.
 Dynamic graphics allocations share a 16 MiB limit. The interpreter also
 charges graphics work, service calls and transferred bytes separately.
+Ordinary draws scan only the device bounds of the flattened fill or stroke
+and transfer just those row spans. Clip intersections visit the entire mask
+to clear samples outside the new path. A regression test draws a single
+corner pixel 80 times in a 1024 × 1024 gray surface under the same limits.
 M27_GRAPHICS reports live handles before teardown and dynamic bytes left
 after cleanup.
 
@@ -85,3 +98,9 @@ to include the real Apple Clang images. The Mac job verifies the raw bytes
 against independent expected pixels. The native job checks image and output
 digests, resource counters and the six completion records on a fresh boot.
 See tos1_m27 in qualification.json and the [checker](../scripts/compact_macos_m27_check.py).
+
+The [hosted tests](../tests/test_tos1_m27_graphics.py) also construct tiny
+Mach-O programs to check the six floating-point arguments of a radial
+gradient on both CPUs. The extra gradient, blend and stroke tests use
+calculated expectations. The Mac reference programs cover only the three
+probe modes above.

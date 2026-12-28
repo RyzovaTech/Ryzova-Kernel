@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Use only the public launcher. The same U1 boot produced db17/frame in K17.
+if(ryz plan --mac-profile graphics intel18) exit k18implicit
+if(ryz plan --demand 1 --mac-profile graphics copy25.exe) exit k18pe
+if(ryz open --demand 1 --mac-profile foundation intel18 >denied18 >[2]deny18.log) exit k18grant
+! test -s denied18 && grep -s 'reason=unsupported-framework' deny18.log || exit k18framework
+grep -s 'remaining=0 steps=0 ' deny18.log && echo K18_REFUSAL_OK || exit k18steps
+
+# The Intel and ARM64 programs pass the same six floating-point arguments.
+for(img in intel18 arm18){
+	ryz plan --memory 1 --demand 1 --mac-profile graphics $img >plan18 || exit k18plan
+	grep 'mode=demand-mac .*scope=pages mac_profile=graphics args=0 check=entry' plan18 || exit k18scope
+	ryz open --memory 1 --demand 1 --mac-profile graphics $img >render18 >[2]render18.log || { cat render18.log; exit k18render }
+	cmp pixels18 render18 || exit k18pixels
+	grep 'cg_live=0 .*cg_left=0 .*gradients=1 ' render18.log || exit k18draw
+	grep -s 'remaining=0 .*code=0' render18.log || exit k18cleanup
+	if(~ $img arm18) grep -s 'M21_RUN cpu=arm64 ' render18.log && echo K18_ARM_OK || exit k18arm
+	if(~ $img intel18) grep -s 'M21_RUN cpu=x86_64 ' render18.log && echo K18_INTEL_OK || exit k18intel
+}
+
+# A word after the image stays an argument. Grant only the K17 frame.
+if(ryz open --demand 1 --mac-profile posix read18 --graphics >denied18 >[2]deny18.log) exit k18implicitfile
+grep -s 'remaining=0 .*code=99' deny18.log || exit k18filecheck
+ryz open --demand 1 --mac-profile posix --read-file frame db17/frame read18 --graphics >echo18 >[2]file18.log || { cat file18.log; exit k18read }
+cmp frame27 echo18 && grep -s 'input=24 output=24 .*opens=1 ' file18.log && echo K18_FILE_OK || exit k18frame
+
+# Mixed profiles must retain distinct arguments, budgets and output order.
+cat expected26 pixels18 >expected18 || exit k18expected
+ryz proc parallel --jobs 2 --budget 2 --stats --demand 1 --mac-profile foundation cf26 :: --demand 1 --mac-profile graphics arm18 >pair18 >[2]pair18.log || { cat pair18.log; exit k18parallel }
+cmp expected18 pair18 && grep 'K6 jobs=2 lanes=2 peak=2 peak_mib=2 failed=0' pair18.log && echo K18_PARALLEL_OK || exit k18order
+
+# Start a 128 KiB Windows document with the actual bytes read by the Mac guest.
+cat echo18 tail26 >input26 || exit k18source
+compact-windows -scale -cli -b 16777216 -swap private -workdir 'කේත 📦' -output-dir mapped26 -map-file 'කේත 📦/මුල.txt' input26 -mapped-output 'කේත 📦/සටහන්.txt' text -mapped-output 'කේත 📦/確認.bin' proof -stdio -argv edit26.exe >stdout26 >[2]stderr26 || { cat stderr26; exit k18editor }
+cat frame27 tail26 >original26 || exit k18expectedinput
+cmp input26 original26 && cmp mapped26/text edited26 && cmp mapped26/proof proof26 && ! test -e private && echo K18_W26_OK || exit k18views
+
+# A directory can never stand in for the dedicated L21 test disk.
+root18=`{pwd}
+if(compact-linux -r --vm-cow 1000000 --job-locks --store-lock /db --store-mib 16 --volume -M 'rw:/db='^$root18/db17 ./bitmap17 verify >[2]volume18.log) exit k18volume
+grep -s 'store lock unavailable or invalid grant' volume18.log && ! test -e db17/.ryz-store-lock && cmp db17/frame frame27 && echo K18_L21_OK || exit k18lock
+
+# Compiling guard diagnostics must not enable the USB lab on an ordinary boot.
+@{
+	cd examples/driver-sandbox/h2 || exit k18lab
+	mk -f ../h23/mkfile h23usb >build23.log >[2=1] || { tail -n 20 build23.log; exit k18mk }
+	for(mode in scan guard){
+		if(./h23usb $mode >lab23.log) exit k18access
+		grep -s '^H19_DENIED use scan or guard in dedicated USB guest$' lab23.log || exit k18profile
+	}
+	echo K18_H23_OK
+} || exit k18usb

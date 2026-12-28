@@ -6,7 +6,8 @@ struct CorePlan {
 	char path[WorkPath+2];
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
-	int input, stream;
+	int input, stream, macprofile;
+	char *program;
 	int ndll, forwarders;
 	char *dll[K9Libraries];
 	char *memory, *scope, *swap;
@@ -15,6 +16,8 @@ struct CorePlan {
 	int argc;
 	char **argv;
 };
+
+#include "macprofile.h"
 
 static int
 resourcekind(char *path, int directory)
@@ -108,6 +111,9 @@ coreparse(CorePlan *p, int argc, char **argv)
 			p->file = argv[++i];
 			if(!corename(p->alias, 0))
 				return "invalid read-only guest basename";
+		}else if(!strcmp(s, "--mac-profile")){
+			if(p->macprofile || ++i >= argc || !(p->macprofile = maclevel(argv[i])))
+				return "expected one --mac-profile posix|vfs|ipc|dispatch|foundation|graphics";
 		}else if(!strcmp(s, "--dll")){
 			if(p->ndll == K9Libraries || ++i >= argc || !*argv[i] || strlen(argv[i]) >= WorkPath)
 				return "expected up to four --dll PATH grants";
@@ -232,6 +238,20 @@ corecheck(CorePlan *p, char *requested)
 	}
 	if(p->ndll && (!w->demand || strcmp(target, "windows")))
 		return "--dll requires Windows --demand";
+	if(p->macprofile){
+		if(!w->demand || strcmp(target, "macos") || w->bundle || w->base)
+			return "--mac-profile requires --demand and a thin Mach-O executable";
+		if(p->display || p->libs || p->dir || p->key || p->input || p->stream)
+			return "--mac-profile accepts only a read-file grant and memory options";
+		if(p->file && (strlen(p->file) >= WorkPath || !resourcekind(p->file, 0)))
+			return "invalid read file grant";
+		if(!macarguments(p))
+			return "Mac profile argv exceeds 32 entries or 12288 bytes";
+		if(!macexecutable(w))
+			return "invalid Mac profile executable header or entry";
+		w->mode = "demand-mac";
+		return corememory(p);
+	}
 	if(w->demand){
 		if(p->display || p->libs || p->dir || p->file || p->key || p->input || p->stream ||
 		   strcmp(w->cpu, "amd64"))
@@ -346,6 +366,17 @@ corevector(CorePlan *p, char ***result)
 			v[n++] = "--swap";
 			v[n++] = p->swap;
 		}
+		if(p->macprofile){
+			for(i=0; i<p->macprofile; i++)
+				v[n++] = maclevels[i];
+			if(p->file){
+				v[n++] = "--read-only";
+				v[n++] = p->alias;
+				v[n++] = p->file;
+			}
+			v[n++] = p->path;
+			v[n++] = "--";
+		}
 		for(i=0; i<p->ndll; i++){
 			v[n++] = "--dll";
 			v[n++] = p->dll[i];
@@ -445,7 +476,7 @@ corevector(CorePlan *p, char ***result)
 		free(v);
 		return "unregistered Compact runtime";
 	}
-	v[n++] = p->path;
+	v[n++] = p->macprofile ? p->program : p->path;
 	for(i=0; i<p->argc; i++)
 		v[n++] = p->argv[i];
 	v[n] = 0;
@@ -487,7 +518,7 @@ corelaunch(int argc, char **argv, int preview)
 		return err;
 	if(preview){
 		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
-		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s%s%s%s args=%d check=%s\n",
+		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s%s%s%s%s%s args=%d check=%s\n",
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
 			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
 			p.objects ? (int)p.objects->n : p.ndll, p.key != 0, p.pages ? p.pages : "0",
@@ -495,7 +526,9 @@ corelaunch(int argc, char **argv, int preview)
 			p.memory ? " memory_mib=" : "", p.memory ? p.memory : "",
 			p.memory ? " scope=" : "", p.memory ? p.scope : "",
 			p.swap ? " swap_mib=" : "", p.swap ? p.swap : "",
-			p.forwarders ? " forwarders=on" : "", p.argc, p.ndll ? "imports" : "header");
+			p.forwarders ? " forwarders=on" : "",
+			p.macprofile ? " mac_profile=" : "", p.macprofile ? maclevels[p.macprofile-1]+2 : "",
+			p.argc, p.macprofile ? "entry" : p.ndll ? "imports" : "header");
 		free(v);
 		return 0;
 	}

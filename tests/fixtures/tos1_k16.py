@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build the K16 and K17 offline workloads for the same source-built pc64 guest."""
+"""Build the K16 through K18 offline workloads for the same source-built pc64 guest."""
 from pathlib import Path
 import subprocess
 import sys
@@ -11,7 +11,9 @@ sys.path[:0] = [str(ROOT/'scripts'), str(ROOT/'tests')]
 from phase9_process import FLAGS
 from compact_windows_w24_outputs import EXPECTED, fixture
 from compact_windows_w25_results import fixture as copy_client, OUT, ERR
-from test_tos1_m27_graphics import Canvas
+from compact_windows_w26_views import fixture as mapped_editor, INPUT, EXPECTED as EDITED, PATCH
+from test_tos1_m27_graphics import Canvas, Graphics
+from test_tos1_m22_posix import Client
 from test_tos1_m26_foundation import Kit, DATA, UTF8, save, load
 
 
@@ -38,6 +40,15 @@ def bitmap():
     return app.finish(24).image(), bytes(8)+b'xxxx'+bytes.fromhex('ff0000ff')*2+b'xxxx'
 
 
+def profile_reader():
+    # Require one literal argument and a separately granted file.
+    app = Client(b'frame\0').call('_NSGetArgc')
+    app.code.extend(b'\x8b\x00')
+    app.check(2).call('open', DATA, 0).check(3)
+    app.call('read', 3, DATA+64, 24).check(24).call('close', 3).check(0)
+    return app.call('write', 1, DATA+64, 24).check(24).image()
+
+
 def build(archive):
     with tempfile.TemporaryDirectory() as temp, tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as out:
         work = Path(temp)
@@ -50,7 +61,12 @@ def build(archive):
         for name, data in [('write24.exe', fixture()), ('expected24', EXPECTED),
                            ('cf26', program), ('expected26', output), ('paint27', graphics),
                            ('frame27', frame), ('copy25.exe', copy_client()),
-                           ('out25', OUT), ('err25', ERR)]:
+                           ('out25', OUT), ('err25', ERR), ('read18', profile_reader()),
+                           ('edit26.exe', mapped_editor()), ('tail26', INPUT[len(frame):]),
+                           ('edited26', frame+EDITED[len(frame):]), ('proof26', PATCH),
+                           ('intel18', Graphics.radial_program((0.5,0.5,0,1.5,0.5,3), 2)),
+                           ('arm18', Graphics.arm_radial_program()),
+                           ('pixels18', bytes([0,64,128,191,255,255]))]:
             (work/name).write_bytes(data)
             out.add(work/name, name)
         # Keep the USB lab and its two relative build dependencies private

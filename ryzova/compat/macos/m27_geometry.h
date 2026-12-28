@@ -15,6 +15,23 @@ q27_valid(double x)
     return x>=-1048576 && x<=1048576;
 }
 
+/* Halve the binary64 exponent for an initial estimate, then refine.
+ * The hosted runner and native guest need no external math library. */
+static double
+q27_sqrt(double v)
+{
+    uint64_t bits;
+    double t,scale=1;
+    int i;
+    if(v<=0)return 0;
+    if(v<1e-300){v*=1e100;scale=1e-50;}
+    memmove(&bits,&v,8);
+    bits=(bits>>1)+UINT64_C(0x1ff8000000000000);
+    memmove(&t,&bits,8);
+    for(i=0;i<5;i++)t=(t+v/t)*0.5;
+    return t*scale;
+}
+
 static double
 q27_length(double x,double y)
 {

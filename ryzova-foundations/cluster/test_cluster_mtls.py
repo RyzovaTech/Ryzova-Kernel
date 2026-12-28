@@ -2,12 +2,14 @@
 import hashlib
 import json
 import os
+import queue
 import ssl
 import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from cluster_mtls import (
     ClusterCoordinator,
@@ -119,9 +121,24 @@ class TestClusterMtls(unittest.TestCase):
         self.assertEqual(expired["fallback_reason"], "lease-expired")
 
     def test_untrusted_client_cert_rejected_at_tls(self):
-        out = dispatch_with_local_fallback(self.server.address, self.rogue_ctx, 1, "sha256", b"test")
+        # Observe the real server handshake. The client's first write can
+        # race the TLS 1.3 alert and see a reset instead of an SSL error.
+        failures = queue.Queue()
+        wrap = self.server.ssl_ctx.wrap_socket
+
+        def observe(*args, **kwargs):
+            try:
+                return wrap(*args, **kwargs)
+            except ssl.SSLCertVerificationError as exc:
+                failures.put(exc.verify_code)
+                raise
+
+        with patch.object(self.server.ssl_ctx, "wrap_socket", observe):
+            out = dispatch_with_local_fallback(self.server.address, self.rogue_ctx, 1, "sha256", b"test")
+            self.assertEqual(failures.get(timeout=3), 20)  # unable to get local issuer
         self.assertEqual(out["executor"], "local-fallback")
-        self.assertIn("SSL", str(out["fallback_reason"]))
+        self.assertIn(out["fallback_reason"], ("SSLError", "ConnectionResetError"))
+        self.assertEqual(out["result"]["sha256"], hashlib.sha256(b"test").hexdigest())
 
 
 if __name__ == "__main__":

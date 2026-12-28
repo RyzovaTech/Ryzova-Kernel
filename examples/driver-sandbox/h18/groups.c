@@ -8,6 +8,9 @@
 #include <unistd.h>
 #endif
 #include "h18.h"
+#ifdef H23_RUNTIME
+#include "../h23/h23.h"
+#endif
 
 enum { Open, Held, Checking, Repeat, Lost, Manual };
 static char *names[] = {"open", "held", "checking", "repeat", "lost", "manual"};
@@ -97,6 +100,20 @@ h18assign(int i, char *id, int hub, int port)
 	return 1;
 }
 
+#ifdef H23_RUNTIME
+int
+h23groupof(int i)
+{
+	return number[i];
+}
+
+char*
+h23state(int group)
+{
+	return names[groups[group].state];
+}
+
+#endif
 void
 h18status(int i)
 {
@@ -128,6 +145,9 @@ h18lost(int i)
 	/* Loss during a hold, a barrier or another loss is terminal. */
 	g->replaceable = g->state == Open ? 1<<i : 0;
 #endif
+#ifdef H23_RUNTIME
+	h23port(i, H23Loss);
+#endif
 	if(g->state != Lost){
 		g->state = Lost;
 		h10print("GROUP lost group=%d slot=%d\n", number[i], i+1);
@@ -148,6 +168,9 @@ h18detach(int i)
 	Group *g;
 
 	g = groups+number[i];
+#ifdef H23_RUNTIME
+	h23port(i, H23Detach);
+#endif
 	if(g->state == Open || g->state == Checking){
 		g->state = g->state == Open ? Held : Repeat;
 		h10print("GROUP hold group=%d slot=%d\n", number[i], i+1);
@@ -182,6 +205,9 @@ h22begin(int i)
 	Group *g;
 
 	g = groups+number[i];
+#ifdef H23_RUNTIME
+	h23port(i, H23Replace);
+#endif
 	g->replaceable = g->manual = 0;
 	return begin(g, number[i]);
 }
@@ -202,12 +228,18 @@ h21automatic(int n, int unavailable)
 	if(g->state != Held || g->pending)
 		return 0;
 	if(g->attempts >= 2){
+#ifdef H23_RUNTIME
+		h23group(n, H23Limit);
+#endif
 		g->state = Manual;
 		h10print("H21_MANUAL group=%d reason=limit\n", n);
 		return 0;
 	}
 	if(g->members & unavailable)
 		return 0;
+#ifdef H23_RUNTIME
+	h23group(n, H23Auto);
+#endif
 	g->manual = 0;
 	h10print("H21_AUTO group=%d attempt=%d\n", n, ++g->attempts);
 	return begin(g, n);
@@ -233,6 +265,9 @@ h18begin(char *id, int unavailable)
 		return 0;
 	}
 #ifdef H21_RUNTIME
+#ifdef H23_RUNTIME
+	h23group(n, H23Operator);
+#endif
 	g->manual = 1;
 #endif
 	return begin(g, n);
@@ -250,12 +285,18 @@ h18done(int i)
 	if(g->pending)
 		return;
 	if(g->state == Repeat){
+#ifdef H23_RUNTIME
+		h23group(number[i], H23Repeat);
+#endif
 		g->state = Held;
 		h10print("RECOVERY repeat group=%d\n", number[i]);
 	}else{
 #ifdef H21_RUNTIME
 		if(g->manual)
 			g->attempts = 0;
+#endif
+#ifdef H23_RUNTIME
+		h23group(number[i], H23Complete);
 #endif
 		g->state = Open;
 		h10print("RECOVERY complete group=%d\n", number[i]);

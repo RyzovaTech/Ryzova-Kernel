@@ -105,6 +105,10 @@ q27_command(M20Graph *g,const char *name,Mac21Word *a,Mac21Word *r)
         Q27Path *path=v->ptr;
         if(!strcmp(op,"CreateCopy") || !strcmp(op,"CreateMutableCopy"))
             return q27_copy_path(q,path,op[6]=='M',r);
+        if(!strcmp(op,"CreateCopyByTransformingPath") || !strcmp(op,"CreateMutableCopyByTransformingPath")){
+            if(a[1] && !q27_matrix(g,a[1],&m))return 0;
+            return q27_transform_copy(q,path,&m,op[6]=='M',r);
+        }
         if(!strcmp(op,"IsEmpty")){*r=path->n==0;return 1;}
         if(!v->info)return 0;
         if(strcmp(op,"CloseSubpath") && a[1] && !q27_matrix(g,a[1],&m))return 0;
