@@ -7,6 +7,11 @@ gradients, stroke paths and separable blends. The public launcher can
 now select the same interpreter and service set for a thin x86-64 or
 ARM64 Mach-O executable.
 
+The same build includes the [Linux L21 volume backend](TOS1-L21.md)
+(#278, `d9bdea251`), [H23 USB diagnostics](../examples/driver-sandbox/h23/README.md)
+(#279, `8e6b8f88e`) and [Windows W26 file views](COMPACT-WINDOWS-TOS1-W26.md)
+(#280, `8d9597c3e`). The dedicated volume and USB lab remain opt-in.
+
 ## Try the two architectures
 
 Build the offline fixtures at the repository root with
@@ -59,7 +64,12 @@ the U1 boot. [The host verifier](../scripts/u1_jq.py) requires every marker.
 | `K18_ARM_OK` | The ARM64 guest independently produces the same bytes and releases its resources. |
 | `K18_FILE_OK` | Reading without a grant fails. With the grant the reader returns K17's 24-byte stored frame. |
 | `K18_PARALLEL_OK` | Two concurrent jobs return the Foundation text followed by the ARM64 pixels within a 2 MiB page budget. |
+| `K18_W26_OK` | A Windows editor writes two Sinhala strings across page boundaries in a private copy of a 128 KiB document. The copy retains the Mac reader's frame, the original is unchanged and the proof bytes match. |
+| `K18_L21_OK` | The volume backend rejects a normal directory before running the guest. The K17 frame survives without a leftover lock. |
+| `K18_H23_OK` | The guest builds the health monitor, then both scan and guard refuse the ordinary boot profile. |
 
 These small interpreted workloads exercise a subset of macOS services.
 They provide no evidence for full desktop applications, GPU rendering
-or execution on physical TOS hardware.
+or execution on physical TOS hardware. Use the separate L21 and H23
+procedures for volume recovery and live USB diagnostics. The ordinary
+boot checks isolation without granting access to either device.

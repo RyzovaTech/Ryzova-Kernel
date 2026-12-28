@@ -28,3 +28,25 @@ cmp frame27 echo18 && grep -s 'input=24 output=24 .*opens=1 ' file18.log && echo
 cat expected26 pixels18 >expected18 || exit k18expected
 ryz proc parallel --jobs 2 --budget 2 --stats --demand 1 --mac-profile foundation cf26 :: --demand 1 --mac-profile graphics arm18 >pair18 >[2]pair18.log || { cat pair18.log; exit k18parallel }
 cmp expected18 pair18 && grep 'K6 jobs=2 lanes=2 peak=2 peak_mib=2 failed=0' pair18.log && echo K18_PARALLEL_OK || exit k18order
+
+# Start a 128 KiB Windows document with the actual bytes read by the Mac guest.
+cat echo18 tail26 >input26 || exit k18source
+compact-windows -scale -cli -b 16777216 -swap private -workdir 'කේත 📦' -output-dir mapped26 -map-file 'කේත 📦/මුල.txt' input26 -mapped-output 'කේත 📦/සටහන්.txt' text -mapped-output 'කේත 📦/確認.bin' proof -stdio -argv edit26.exe >stdout26 >[2]stderr26 || { cat stderr26; exit k18editor }
+cat frame27 tail26 >original26 || exit k18expectedinput
+cmp input26 original26 && cmp mapped26/text edited26 && cmp mapped26/proof proof26 && ! test -e private && echo K18_W26_OK || exit k18views
+
+# A directory can never stand in for the dedicated L21 test disk.
+root18=`{pwd}
+if(compact-linux -r --vm-cow 1000000 --job-locks --store-lock /db --store-mib 16 --volume -M 'rw:/db='^$root18/db17 ./bitmap17 verify >[2]volume18.log) exit k18volume
+grep -s 'store lock unavailable or invalid grant' volume18.log && ! test -e db17/.ryz-store-lock && cmp db17/frame frame27 && echo K18_L21_OK || exit k18lock
+
+# Compiling guard diagnostics must not enable the USB lab on an ordinary boot.
+@{
+	cd examples/driver-sandbox/h2 || exit k18lab
+	mk -f ../h23/mkfile h23usb >build23.log >[2=1] || { tail -n 20 build23.log; exit k18mk }
+	for(mode in scan guard){
+		if(./h23usb $mode >lab23.log) exit k18access
+		grep -s '^H19_DENIED use scan or guard in dedicated USB guest$' lab23.log || exit k18profile
+	}
+	echo K18_H23_OK
+} || exit k18usb
