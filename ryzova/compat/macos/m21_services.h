@@ -40,6 +40,8 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
     uint64_t at=args[0];
     int action;
     if(pc==MAC25_RETURN)return m25_resume(g,args,result);
+    if(g->posix && g->posix->animation && pc>=M29Base)
+        return m29_invoke(g,pc,args,result);
     if(g->posix && g->posix->text && pc>=M28Base)
         return m28_invoke(g,pc,args,result);
     if(g->posix && g->posix->graphics && pc>=M27Base)
@@ -98,12 +100,13 @@ m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
     args[3]=m->r[1];
     args[4]=m->r[8];
     args[5]=m->r[9];
-    if(g->posix && g->posix->graphics && m->ip>=M27Base)
+    if(g->posix && g->posix->graphics && (m->ip>=M27Base || g->posix->animation))
         for(i=0;i<6;i++)g->io.vector_args[i]=dm64(m->xmm[i]);
     g->io.fp0=dm64(m->xmm[0]);
     g->io.fpresult=0;
     action=m21_service(g,m->ip,args,&result);
     if(g->io.fpresult)memmove(m->xmm[0],&g->io.fp0,8);
+    if(g->io.fpresult==2)memmove(m->xmm[1],g->io.vector_args+1,8);
     if(action==Mac25Invoke){
         if(!pg_transfer(s,sp,(unsigned char *)&token,8,PgW))return CW_MEMORY;
         m->r[4]=sp;

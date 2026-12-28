@@ -34,6 +34,11 @@ def seed(path, mib):
     """Fill real SQLite b-tree pages, with no padding outside SQLite."""
     if mib not in (64, 128):
         raise ValueError('expected 64 or 128 MiB')
+    return populate(path, mib, indexed=False)
+
+
+def populate(path, mib, *, indexed):
+    """Shared receipt generator. L23 adds a covering customer index."""
     target = mib*1048576//PAGE
     with path.open('xb'):
         pass
@@ -56,6 +61,8 @@ def seed(path, mib):
             CREATE INDEX statement ON entries(client, ref);
             CREATE INDEX shipments ON entries(sku);
         ''')
+        if indexed:
+            sql('CREATE INDEX customer_history ON archive(client,id,qty,total)')
         db.executemany('INSERT INTO stock VALUES(?,?,?)',
                        ((i, 10000, 100+i) for i in range(1, SKUS+1)))
         db.executemany('INSERT INTO accounts VALUES(?,0)', ((i,) for i in range(1, 513)))
@@ -67,6 +74,9 @@ def seed(path, mib):
                 break
             # Four documents fit in a leaf. Leave space for interior pages.
             count = max(1, (missing-16)*4)
+            if indexed:
+                # Limit WAL growth and leave room for index splits.
+                count = min(count, 4096)
             db.executemany('INSERT INTO archive VALUES(?,?,?,?,?,?)',
                            (historical(n) for n in range(i+1, i+1+count)))
             i += count

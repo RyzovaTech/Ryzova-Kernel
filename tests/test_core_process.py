@@ -139,6 +139,14 @@ class ProcessTest(unittest.TestCase):
             self.assertEqual(vector,self.invoke('core_process','hold',*args).stdout)
         self.batch('--budget','1',*mac,'::',*win,status=1)
 
+    def test_k20_parallel_settings_remain_job_local(self):
+        a = ['--win-env','නම','මල🚀','--win-cow','data','app','plain-pe']
+        b = ['--win-env','නම','second','--win-env','Frame','0','plain-pe']
+        rows = self.batch(*a,'::',*b,'::','plain-pe')
+        for args, vector in zip((a,b,['plain-pe']),rows[2::2],strict=True):
+            self.assertEqual(vector,self.invoke('core_launch','auto',*args).stdout)
+            self.assertEqual(vector,self.invoke('core_process','hold',*args).stdout)
+
     def test_k6_width_fallback_and_queue_limit(self):
         args = ['app', '::']*15 + ['app']
         self.assertEqual(self.batch(*args, cpus=0)[0], b'1 1 144 0 0')

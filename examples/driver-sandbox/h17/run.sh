@@ -12,11 +12,13 @@ recovery=
 replacement=
 health=
 isolation=
+containment=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
     --recovery) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1 ;;
     --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
+    --containment) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1 ;;
     --isolation) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
@@ -40,6 +42,9 @@ fi
 if [ -n "$isolation" ]; then
     set -- "$@" -DH24_RUNTIME
 fi
+if [ -n "$containment" ]; then
+    set -- "$@" -DH25_RUNTIME
+fi
 native=
 plan=
 if [ -n "$auto" ]; then
@@ -53,6 +58,9 @@ if [ -n "$auto" ]; then
 fi
 if [ -n "$health" ]; then
     plan="$plan ../h23/health.c"
+fi
+if [ -n "$containment" ]; then
+    plan="$plan ../h25/policy.c"
 fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
@@ -81,6 +89,9 @@ if [ -n "$health" ]; then
     "${CC:-cc}" "$@" route.c ../h23/tests/records.c -o "$build/records"
     "$build/records" >"$build/records.log"
     grep -q '^H23_END query=health slot=2 retained=32 overwritten=2147483647 saturated=1$' "$build/records.log"
+    if [ -n "$containment" ]; then
+        grep "^PASS H25 operation accounting and private channel scope$" "$build/records.log"
+    fi
     echo 'PASS H23 event framing, channel identity, invalid codes and saturation'
     if [ -n "$isolation" ]; then
         grep "^PASS H24 private review acknowledgement$" "$build/records.log"
@@ -104,7 +115,10 @@ if [ -n "$health" ]; then
     if [ -n "$isolation" ]; then
         tests=../h24/tests/isolation.py
     fi
-    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests python3 -B "$tests"
+    if [ -n "$containment" ]; then
+        tests=../h25/tests/containment.py
+    fi
+    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests:../h24/tests python3 -B "$tests"
     exit
 fi
 if [ -n "$replacement" ]; then

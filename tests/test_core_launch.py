@@ -91,7 +91,7 @@ class LaunchTest(unittest.TestCase):
         return data[:-1].decode().split('\0')
 
     def test_k18_profiles_both_cpus_and_literal_arguments(self):
-        levels = ['posix','vfs','ipc','dispatch','foundation','graphics','text']
+        levels = ['posix','vfs','ipc','dispatch','foundation','graphics','text','animation']
         tail = ['--', '--child', '--dylib', '--graphics', '', 'මල 🚀']
         for arm in (False, True):
             name = 'data dir/--hidden'
@@ -203,6 +203,47 @@ class LaunchTest(unittest.TestCase):
                 self.invoke(self.probe,'auto','--win-cow','data',bad,'x',ok=False)
             f.truncate((8<<30)+1)
             self.invoke(self.probe,'auto',*opt,ok=False)
+
+    def test_k20_private_unicode_environment_and_literal_arguments(self):
+        entries = [('නම','මල🚀'), ('Mode','-output-dir'), ('Empty',''), ('a b','x=y')]
+        opts = [s for key,val in entries for s in ('--win-env',key,val)]
+        tail = ['--win-env','IGNORED','file','-env','new','v']
+        for grant in ([], ['--win-cow','data','data dir/input']):
+            args = [*grant,*opts,self.pe,*tail]
+            base = [BIN+'compact-windows','-scale','-cli','-b','16777216']
+            for key,val in entries:
+                base.extend(['-env',key,val])
+            if grant:
+                base.extend(['-workdir','.','-cow-file',*grant[1:]])
+            self.assertEqual(self.vector(*args),base+['-stdio','-argv','./'+self.pe,*tail])
+            out = self.invoke(self.work,'plan','auto',*args).stdout
+            self.assertIn(b'env=4 paged_mib=0 args=6 check=header',out)
+            self.assertIn(b'mode=win-cow display=off read=file' if grant else
+                          b'mode=win-env display=off read=none',out)
+            for secret in ('නම','මල🚀','Mode','-output-dir','data dir/input','x=y','IGNORED'):
+                self.assertNotIn(secret.encode(),out)
+
+    def test_k20_settings_count_utf16_and_fold_ascii_only(self):
+        key, value = '漢'*61+'🚀', 'ඉ'*253+'🚀'
+        entries = [(key,value),('Ä','a'),('ä','b')]+[(str(i),'') for i in range(13)]
+        opts = [x for k,v in entries for x in ('--win-env',k,v)]
+        self.assertEqual(self.vector(*opts,self.pe).count('-env'),16)
+        self.invoke(self.probe,'auto',*opts,'--win-env','last','x',self.pe,ok=False)
+        for name,val in [('', 'x'),('a=b','x'),(key+'a',''),('K',value+'a'),
+                         (bytes([255]),''),('K',bytes([237,160,128])),('වර්ණa','y')]:
+            self.invoke(self.probe,'auto','--win-env','වර්ණA','x',
+                        '--win-env',name,val,self.pe,ok=False)
+
+    def test_k20_no_implicit_access_or_profile_mixing(self):
+        opt = ['--win-env','X','-cow-file']
+        for other in (['--read-file','x','data dir/input'],['--read-dir','.'],['--stdin'],
+                      ['--stream'],['--env','Y','Z'],['--demand','1'],['--dll','dll'],
+                      ['--gui'],['--memory','2'],['--paged','1'],['--mac-profile','animation']):
+            self.invoke(self.probe,'auto',*opt,*other,self.pe,ok=False)
+        for target in (self.elf,self.mac,'arm'):
+            self.invoke(self.probe,'auto',*opt,target,ok=False)
+        for args in (['--win-env'],['--win-env','key'],[*opt,self.pe,'X'*1024]):
+            self.invoke(self.probe,'auto',*args,ok=False)
 
     def test_routing_and_argument_boundary(self):
         tail = ['--gui', '--env', 'two words', '', 'a"b', 'end\\', '$(false)', '\n']

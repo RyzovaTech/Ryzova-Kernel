@@ -39,6 +39,9 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
         if(g->posix && g->posix->options.text && target>=M28Global &&
            target-M28Global<8*M28Keys)
             target=g->posix->base+M28KeyOffset+(target-M28Global);
+        if(g->posix && g->posix->options.animation && target>=M29Global &&
+           target-M29Global<8*M29Keys)
+            target=g->posix->base+M29Offset+(target-M29Global);
         for(j=0;j<8;j++)buf[p->tag-tag+j]=(unsigned char)(target>>(8*j));
         g->applied++;
     }
@@ -173,6 +176,7 @@ m20_launch(int argc,char **argv,Mac23Task *task)
     g->files=files;
     g->objc=objc;
     g->io.framework=opts.foundation;
+    g->io.animation=opts.animation;
     for(i=0;i<files;i++)g->file[i].fd=-1;
     memset(&pool,0,sizeof pool);
     pool.limit=limit*(RyzMemMiB/PgSize);

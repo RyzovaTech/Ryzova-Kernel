@@ -5,7 +5,7 @@
 #endif
 #include "resource_volume.h"
 typedef struct ResourceCLI {
-    int volume,wait_volume;
+    int volume,wait_volume,cache_volume;
     Volume *disk;
     RyzFsResources resources;RyzFsMount mounts[RYZ_FS_MOUNTS];ResourceHost hosts[RYZ_FS_MOUNTS];
     RyzFsView views[16];char *mounts_text[RYZ_FS_MOUNTS],*views_text[16],*control;
@@ -19,7 +19,8 @@ typedef struct ResourceCLI {
 static int resource_cli_mib(ResourceCLI *c,const char *value)
 {
     if(c->resources.store_mib)return 0;
-    if(!strcmp(value,"160")){c->resources.store_mib=RYZ_STORE_MIB_MAX;return 1;}
+    if(!strcmp(value,"160")){c->resources.store_mib=RYZ_STORE_MIB_V2;return 1;}
+    if(!strcmp(value,"576")){c->resources.store_mib=RYZ_STORE_MIB_MAX;return 1;}
     if(!strcmp(value,"16")){c->resources.store_mib=16;return 1;}
     if(value[0]<'2' || value[0]>'8' || value[1])return 0;
     c->resources.store_mib=(unsigned int)(value[0]-'0');
@@ -30,8 +31,9 @@ static int resource_cli_mib(ResourceCLI *c,const char *value)
 static int resource_cli_volume_valid(ResourceCLI *c)
 {
     unsigned int mib=c->resources.store_mib;
-    if(!c->volume)return !c->wait_volume && mib!=RYZ_STORE_MIB_MAX;
-    return mib==16 || mib==RYZ_STORE_MIB_MAX;
+    if(c->cache_volume && (!c->volume || mib!=RYZ_STORE_MIB_MAX))return 0;
+    if(!c->volume)return !c->wait_volume && mib<RYZ_STORE_MIB_V2;
+    return mib==16 || mib==RYZ_STORE_MIB_V2 || mib==RYZ_STORE_MIB_MAX;
 }
 /* The lock is a launcher resource, never a guest descriptor. Only one
  * mount may be writable. Readers using this option serialize too. */
@@ -51,7 +53,7 @@ static int resource_cli_lock(ResourceCLI *c)
     if(c->volume){
         RyzFsMount *m=&c->mounts[index-1];
         c->disk=vol_load(h,m->rights&RYZ_FS_WRITE,c->resources.store_mib,
-                         c->wait_volume?500:0);
+                         c->wait_volume?500:0,c->cache_volume);
         if(!c->disk)return 0;
         m->context=c->disk;
         m->allowed=vol_allowed;
@@ -99,11 +101,13 @@ static int resource_cli_finish(ResourceCLI *c)
     if(!v)return 1;
     if(v->failed || (v->dirty && (!vol_allowed(v,RYZ_FS_WRITE) || vol_sync(v))))return 0;
 #ifdef RYZ_PLAN9
-    fprint(2,"COMPACT_VOLUME generation=%ud barriers=%ud storage=virtio-scsi waits=%ud reads=%ud writes=%ud\n",
-           v->generation,v->barriers,v->waits,v->reads,v->writes);
+    fprint(2,"COMPACT_VOLUME generation=%ud barriers=%ud storage=virtio-scsi waits=%ud reads=%ud writes=%ud hits=%ud evictions=%ud cache_bytes=%ud\n",
+           v->generation,v->barriers,v->waits,v->reads,v->writes,
+           v->hits,v->evictions,v->cache?VOL_LINES*VOL_MAX_PAGE:0U);
 #else
-    fprintf(stderr,"COMPACT_VOLUME generation=%u barriers=%u storage=image waits=%u reads=%u writes=%u\n",
-            v->generation,v->barriers,v->waits,v->reads,v->writes);
+    fprintf(stderr,"COMPACT_VOLUME generation=%u barriers=%u storage=image waits=%u reads=%u writes=%u hits=%u evictions=%u cache_bytes=%u\n",
+            v->generation,v->barriers,v->waits,v->reads,v->writes,
+           v->hits,v->evictions,v->cache?VOL_LINES*VOL_MAX_PAGE:0U);
 #endif
     return 1;
 }

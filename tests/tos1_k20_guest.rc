@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Three virtual frames. No GUI, dedicated volume or live USB grants.
+if(ryz open --demand 1 --mac-profile text motion20 >denied20 >[2]deny20.log) exit k20implicit
+! test -s denied20 && grep -s 'reason=unsupported-framework' deny20.log || exit k20profile
+grep -s 'remaining=0 steps=0 ' deny20.log && echo K20_REFUSAL_OK || exit k20steps
+
+mkdir reel20 || exit k20mkdir
+ryz open --demand 1 --mac-profile animation motion20 >reel20/frames >[2]motion20.log || { cat motion20.log; exit k20render }
+grep 'ca_live=0 .*ca_windows=0 .*ca_tracks=1 .*ca_presents=3 ' motion20.log && echo K20_M29_OK || exit k20counters
+cp reel20/frames original20 || exit k20copy
+opts20=(--win-env නම 'මල🚀' --win-cow data reel20/frames)
+if(ryz plan $opts20 --win-env RYZ_FRAME 0 --win-env ryz_frame 1 pick20.exe) exit k20duplicate
+ryz plan $opts20 --win-env RYZ_FRAME 1 pick20.exe >plan20 || exit k20plan
+grep -s 'mode=win-cow display=off read=file libs=0 env=2 ' plan20 || exit k20scope
+if(grep -s 'RYZ_FRAME|මල|reel20' plan20) exit k20disclosure
+root20=`{pwd}
+check20=(compact-linux -r --vm-cow 4000000 -M 'r:/home/share='^$root20/reel20 ./proof20)
+for(t in 0 2 1){
+	ryz open $opts20 --win-env RYZ_FRAME $t pick20.exe -env RYZ_FRAME 0 >reel20/pick >[2]win20.log || { cat win20.log; exit k20pick }
+	$check20 $t >[2]verify20.log || { cat verify20.log; exit k20verify }
+	grep -s 'status=0 exited=1 exit=0 ' verify20.log || exit k20exit
+}
+cmp original20 reel20/frames && echo K20_W28_OK || exit k20source
+if($check20 0 >[2]wrong20.log) exit k20mismatch
+grep -s 'status=0 exited=1 exit=2 ' wrong20.log || exit k20reject
+if(ryz open $opts20 pick20.exe >missing20 >[2]missing20.log) exit k20inherit
+! test -s missing20 && echo K20_PROOF_OK || exit k20output
+
+# A writable directory is never an L23 disk. The hosted test uses a fresh v3 image.
+v20=(compact-linux -r --vm-cow 4000000 --job-locks --store-lock /data --volume --volume-cache -M 'rw:/data='^$root20/db17)
+if($v20 --store-mib 160 ./proof20 1 s >[2]old20.log) exit k20cache
+grep -s 'volume requires --store-mib' old20.log || exit k20v2
+if($v20 --store-mib 576 ./proof20 1 s >[2]regular20.log) exit k20directory
+grep -s 'store lock unavailable or invalid grant' regular20.log && cmp frame27 db17/frame && ! test -e db17/.ryz-store-lock && echo K20_L23_OK || exit k20disk
+
+@{
+	cd examples/driver-sandbox/h2 || exit k20lab
+	mk -f ../h25/mkfile h25usb >build25.log >[2=1] || { tail -n 20 build25.log; exit k20mk }
+	for(mode in scan guard){
+		if(./h25usb $mode >lab25.log) exit k20access
+		grep -s '^H19_DENIED use scan or guard in dedicated USB guest$' lab25.log || exit k20labprofile
+	}
+	echo K20_H25_OK
+} || exit k20usb

@@ -6,6 +6,21 @@
 #include <stdarg.h>
 #include "../health.c"
 
+#ifdef H25_RUNTIME
+#include "../../h25/policy.c"
+static int held;
+
+int
+h25hold(int i)
+{
+	assert(i == 1);
+	if(held)
+		return 0;
+	held = 1;
+	return 1;
+}
+#endif
+
 #ifdef H24_RUNTIME
 char*
 h24isolation(int i)
@@ -123,5 +138,23 @@ main(void)
 	assert(saturated && retained == H23Depth && overwritten == H2MaxSerial);
 	assert(sequence == H2MaxSerial && ports[1][H23Probe] == H2MaxSerial);
 	assert(h23command("health 2", 2));
+#ifdef H25_RUNTIME
+	assert(held && ports[1][H25ProbeHold] == 1 && faults[1].probes == H9Attempts);
+	held = 0;
+	h23port(1, H24Resume);
+	assert(!h23send(H25DataHold) && !h23send(H25ProbeHold));
+	memset(&s, 0, sizeof s);
+	s.slot = 2;
+	assert(feed(&s, "H18[2] H16_ABORT slot=2\n", 1) == 2);
+	assert(feed(&s, "\202\202\204\205\206+", 1) == 1);
+	assert(!held && !faults[1].data && !faults[1].probes);
+	assert(feed(&s, "\203", 1) == 2 && faults[1].data == 1 && !held);
+	assert(feed(&s, "\207+", 1) == 1 && !faults[1].data);
+	assert(feed(&s, "\203+", 1) == 1 && !held);
+	assert(feed(&s, "\203", 1) == 2 && held);
+	assert(feed(&s, "\203+", 1) == 1 && faults[1].data == DataLimit);
+	assert(ports[1][H25DataHold] == 1 && !faults[0].data);
+	puts("PASS H25 operation accounting and private channel scope");
+#endif
 	return 0;
 }

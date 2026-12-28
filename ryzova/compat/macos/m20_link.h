@@ -39,6 +39,11 @@ m20_dependencies(M20Graph *g,int inspect)
                 d->provider=M28CT;
                 kind="CoreText";
                 g->frameworks++;
+            }else if(!i && g->posix && g->posix->options.animation && m29_framework(d->key)){
+                d->provider=M29QC;
+                g->posix->quartz=1;
+                kind="QuartzCore";
+                g->frameworks++;
             }else if(m20_private(d->key)){
                 for(k=1;k<g->files;k++)if(!strcmp(g->file[k].id,d->key))break;
                 if(k==g->files)kind=reason="missing-library";
@@ -97,6 +102,10 @@ m20_symbol(M20Graph *g,unsigned provider,const char *name)
 {
     M20File *f;
     unsigned i;
+    if((provider==M29QC || provider==M20Files || !provider) && g->posix && g->posix->options.animation){
+        uint64_t address=m29_bind(g->posix,provider,name);
+        if(address || provider==M29QC)return address;
+    }
     if(provider>=M26CF && g->posix && g->posix->options.text){
         uint64_t addr=m28_bind(g->posix,provider,name);
         if(addr || provider==M28CT)return addr;
