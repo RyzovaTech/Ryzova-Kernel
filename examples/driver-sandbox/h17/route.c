@@ -13,6 +13,9 @@
 #include "h17.h"
 #ifdef H18_RUNTIME
 #include "../h18/h18.h"
+#ifdef H23_RUNTIME
+#include "../h23/h23.h"
+#endif
 #define Tag "H18["
 #else
 #define Tag "H17["
@@ -76,6 +79,18 @@ h17receive(H17Stream *s, int fd, int busy)
 	ack = 0;
 	for(i = 0; i < n; i++){
 #ifdef H18_RUNTIME
+#ifdef H23_RUNTIME
+		/* Port identity comes from the channel, never from text. */
+		if(!s->used && (unsigned char)buf[i] >= H23Wire){
+			int event;
+
+			event = (unsigned char)buf[i]-H23Wire;
+			if(event > H23Success)
+				return -1;
+			h23port(s->slot-1, event);
+			continue;
+		}
+#endif
 		/* A detach is a control byte only at a record boundary. */
 		if(!s->used && buf[i] == '!'){
 			h18detach(s->slot-1);

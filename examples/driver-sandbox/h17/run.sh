@@ -10,10 +10,12 @@ auto=
 profiles=
 recovery=
 replacement=
+health=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
     --recovery) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1 ;;
+    --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
@@ -30,6 +32,9 @@ fi
 if [ -n "$replacement" ]; then
     set -- "$@" -DH22_RUNTIME
 fi
+if [ -n "$health" ]; then
+    set -- "$@" -DH23_RUNTIME
+fi
 native=
 plan=
 if [ -n "$auto" ]; then
@@ -40,6 +45,9 @@ if [ -n "$auto" ]; then
         set -- "$@" -DH20_RUNTIME
         plan="$plan ../h20/profiles.c"
     fi
+fi
+if [ -n "$health" ]; then
+    plan="$plan ../h23/health.c"
 fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
@@ -64,6 +72,12 @@ if [ -n "$extra" ] && [ -z "$auto" ]; then
     cmp "$build/expected" "$build/actual"
     echo 'PASS H18 detach notices and fragmented reports'
 fi
+if [ -n "$health" ]; then
+    "${CC:-cc}" "$@" route.c ../h23/tests/records.c -o "$build/records"
+    "$build/records" >"$build/records.log"
+    grep -q '^H23_END query=health slot=2 retained=32 overwritten=2147483647 saturated=1$' "$build/records.log"
+    echo 'PASS H23 event framing, channel identity, invalid codes and saturation'
+fi
 if [ -n "$auto" ]; then
     set -- "$@" $plan ../h19/tests/bus.c
 fi
@@ -76,6 +90,10 @@ fi
     ../h2/host.c "$build"/*.o ../hid.c "$port/ryzovadrvmatch.c" "$usb/m1class.c" -o "$build/h17test"
 if [ -n "$profiles" ]; then
     python3 -B ../h20/tests/console.py
+fi
+if [ -n "$health" ]; then
+    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests python3 -B ../h23/tests/health.py
+    exit
 fi
 if [ -n "$replacement" ]; then
     H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests python3 -B ../h22/tests/replacement.py

@@ -46,6 +46,8 @@ keeping every data operation subject to fresh approval.
 [H22 broker replacement](h22/README.md) lets an operator replace a lost
 idle port process after unplugging its device and reviews the affected
 group before reopening it.
+[H23 health and history](h23/README.md) shows per-port failures, USB
+timeouts, broker loss and recovery events inside the running guard.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

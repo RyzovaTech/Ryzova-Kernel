@@ -22,6 +22,9 @@
 #include "../h17/h17.h"
 #ifdef H18_RUNTIME
 #include "../h18/h18.h"
+#ifdef H23_RUNTIME
+#include "../h23/h23.h"
+#endif
 #ifdef H22_RUNTIME
 #include "../h19/h19.h"
 #endif
@@ -419,6 +422,19 @@ replaceport(char *id)
 }
 #endif
 
+#ifdef H23_RUNTIME
+char*
+h23location(int i, int *hub, int *port)
+{
+	Port *p;
+
+	p = ports+i;
+	*hub = p->hub;
+	*port = p->port;
+	return p->fd < 0 ? "offline" : p->busy ? "busy" : "idle";
+}
+
+#endif
 static int
 dispatch(char *s)
 {
@@ -430,6 +446,10 @@ dispatch(char *s)
 	if(!strcmp(s, "quit"))
 		return 0;
 	refresh();
+#ifdef H23_RUNTIME
+	if(h23command(s, nports))
+		return 1;
+#endif
 	if(!strcmp(s, "status")){
 		for(i = 0; i < nports; i++){
 			p = &ports[i];
