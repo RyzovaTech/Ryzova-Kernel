@@ -763,6 +763,10 @@ launchscale(Scale *s,int argc,char **argv)
             s->cli=calloc(1,sizeof *s->cli);
             if(!s->cli)return CW_MEMORY;
         }
+        else if(s->cli && !strcmp(argv[i],"-env") && i+2<argc){
+            if(!cli_env_add(&s->cli->env,argv[i+1],argv[i+2]))return CW_API;
+            i+=2;
+        }
         else if(s->cli && i+2<argc && files<CliMaxFiles &&
                 (!strcmp(argv[i],"-input-file") || !strcmp(argv[i],"-map-file") || !strcmp(argv[i],"-cow-file") ||
                  !strcmp(argv[i],"-output-file") || !strcmp(argv[i],"-stdout-file") ||
@@ -798,6 +802,8 @@ launchscale(Scale *s,int argc,char **argv)
         char *name,*tail,*args[128];
         int k;
         if(((workdir || directory) && !files) || i+2>argc || inspect || s->pipes || s->display || cw_present)return CW_API;
+        if(s->cli->env.count && !(s->masks[0]&(1U<<CW_GET_ENVIRONMENT_VARIABLE)))return CW_API;
+        cli_env_pack(&s->cli->env);
         name=argv[i+1];
         for(tail=name;*tail;tail++)if(*tail=='/' || *tail=='\\')name=tail+1;
         s->cli->module[0]='C';s->cli->module[1]=':';s->cli->module[2]='\\';
@@ -844,6 +850,7 @@ cw_scale(int argc,char **argv)
     if(s->cli && (!s->stdio || rc)){
         Cli *c=s->cli;
         CliInputs *fs=c->files;
+        cli_env_report(&c->env);
         if(fs && fs->count){
             cli_map_report(fs);
 #ifdef CW_PLAN9
