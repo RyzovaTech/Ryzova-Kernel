@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Use only the public launcher. The same U1 boot produced db17/frame in K17.
+if(ryz plan --mac-profile graphics intel18) exit k18implicit
+if(ryz plan --demand 1 --mac-profile graphics copy25.exe) exit k18pe
+if(ryz open --demand 1 --mac-profile foundation intel18 >denied18 >[2]deny18.log) exit k18grant
+! test -s denied18 && grep -s 'reason=unsupported-framework' deny18.log || exit k18framework
+grep -s 'remaining=0 steps=0 ' deny18.log && echo K18_REFUSAL_OK || exit k18steps
+
+# The Intel and ARM64 programs pass the same six floating-point arguments.
+for(img in intel18 arm18){
+	ryz plan --memory 1 --demand 1 --mac-profile graphics $img >plan18 || exit k18plan
+	grep 'mode=demand-mac .*scope=pages mac_profile=graphics args=0 check=entry' plan18 || exit k18scope
+	ryz open --memory 1 --demand 1 --mac-profile graphics $img >render18 >[2]render18.log || { cat render18.log; exit k18render }
+	cmp pixels18 render18 || exit k18pixels
+	grep 'cg_live=0 .*cg_left=0 .*gradients=1 ' render18.log || exit k18draw
+	grep -s 'remaining=0 .*code=0' render18.log || exit k18cleanup
+	if(~ $img arm18) grep -s 'M21_RUN cpu=arm64 ' render18.log && echo K18_ARM_OK || exit k18arm
+	if(~ $img intel18) grep -s 'M21_RUN cpu=x86_64 ' render18.log && echo K18_INTEL_OK || exit k18intel
+}
+
+# A word after the image stays an argument. Grant only the K17 frame.
+if(ryz open --demand 1 --mac-profile posix read18 --graphics >denied18 >[2]deny18.log) exit k18implicitfile
+grep -s 'remaining=0 .*code=99' deny18.log || exit k18filecheck
+ryz open --demand 1 --mac-profile posix --read-file frame db17/frame read18 --graphics >echo18 >[2]file18.log || { cat file18.log; exit k18read }
+cmp frame27 echo18 && grep -s 'input=24 output=24 .*opens=1 ' file18.log && echo K18_FILE_OK || exit k18frame
+
+# Mixed profiles must retain distinct arguments, budgets and output order.
+cat expected26 pixels18 >expected18 || exit k18expected
+ryz proc parallel --jobs 2 --budget 2 --stats --demand 1 --mac-profile foundation cf26 :: --demand 1 --mac-profile graphics arm18 >pair18 >[2]pair18.log || { cat pair18.log; exit k18parallel }
+cmp expected18 pair18 && grep 'K6 jobs=2 lanes=2 peak=2 peak_mib=2 failed=0' pair18.log && echo K18_PARALLEL_OK || exit k18order

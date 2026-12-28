@@ -322,14 +322,18 @@ class Graphics(DemandFixture):
         a.context('SetBlendMode',4).paint(0,1,0,0.5).rect('FillRect',0,0,1,1)
         self.assertEqual(self.guest(a.finish(4))[0].hex(),'404000c0')
 
-    def radial(self, values, flags=0, scale=1, reason='ok'):
+    @staticmethod
+    def radial_program(values, flags=0, scale=1):
         a = Canvas(struct.pack('<4d',0,1,1,1)).start(6,1,info=0,gray=True)
         save(load(a,1).call('CGGradientCreateWithColorComponents',None,DATA,0,2),2)
         a.fp(scale,1).context('ScaleCTM').fp(*values)
         a.code.extend(b'\x4c\x89\xe7\x4c\x89\xf6\xba'+struct.pack('<I',flags))
         a.call('CGContextDrawRadialGradient')
         load(a,2).call('CGGradientRelease',None)
-        return self.guest(a.finish(6),reason)
+        return a.finish(6).image()
+
+    def radial(self, values, flags=0, scale=1, reason='ok'):
+        return self.guest(self.radial_program(values, flags, scale), reason)
 
     def test_concentric_gradient_and_extensions(self):
         values = (0.5,0.5,1,0.5,0.5,3)
@@ -388,7 +392,8 @@ class Graphics(DemandFixture):
         self.assertEqual(self.guest(a.finish(10))[0],bytes([0,128,128,128,0,255,0,0,0,255]))
         self.guest(Canvas().start().context('StrokeLineSegments',DATA,3),'graphics-service')
 
-    def test_arm64_radial_abi(self):
+    @staticmethod
+    def arm_radial_program():
         # Chained ARM64 imports. The six CGFloat arguments use D0 through D5,
         # leaving the options word in X2 and the gradient handle in X1.
         code,imports = [0xaa1e03f3],[]  # preserve LR in X19
@@ -440,7 +445,10 @@ class Graphics(DemandFixture):
         code.append(0xd65f03c0)
         app = dy.image(dy.words(*code),needs=[CG,dy.SYSTEM],imports=imports,arm=True,
                        data=struct.pack('<10d',0,1,1,1,0.5,0.5,0,1.5,0.5,3))
-        out,s = self.guest(app)
+        return app
+
+    def test_arm64_radial_abi(self):
+        out,s = self.guest(self.arm_radial_program())
         self.assertEqual((out,s['gradients'],s['cpu']),(bytes([0,64,128,191,255,255]),1,'arm64'))
 
     @unittest.skipUnless(os.getenv('MAC_M8_REFERENCES'), 'Mac reference pair required')

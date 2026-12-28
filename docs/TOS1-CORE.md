@@ -32,6 +32,8 @@ See [K16](TOS1-K16.md) for Linux, Windows, macOS and USB checks in one pc64 gues
 
 See [K17](TOS1-K17.md) for a macOS bitmap passed through Windows and Linux plus the H22 boot check.
 
+See [K18](TOS1-K18.md) for demand-paged Intel and ARM64 Mach-O profiles in the terminal launcher.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership
