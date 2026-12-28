@@ -6,14 +6,13 @@ from pathlib import Path
 import struct
 import unittest
 
-import compact_macos_m29_check as ref
-
 import test_tos1_m14_dyld as dy
 import test_tos1_m27_graphics as cg
 import test_tos1_m28_text as ct
 from test_tos1_m20_demand import DemandFixture
 from test_tos1_m24_ipc import load
 from test_tos1_m26_foundation import CF, OBJC, UTF8
+import compact_macos_m29_check as ref
 
 QC = b'/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore'
 PROFILE = ct.PROFILE + ['--animation']
