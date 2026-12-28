@@ -76,7 +76,9 @@ fn ryz-help {
 		echo 'ryz open --demand MIB [--swap MIB] IMAGE (static AMD64 ELF or freestanding PE/Mach-O)'
 		echo 'ryz open --demand MIB [--swap MIB] --dll PATH [--dll PATH ...] IMAGE (private AMD64 PE imports)'
 		echo 'ryz open --demand MIB --mac-profile LEVEL [--read-file NAME FILE] MACH-O [ARGS...]'
-		echo 'Thin Intel or ARM64. Levels add services in order: posix vfs ipc dispatch foundation graphics text.'
+		echo 'Thin Intel or ARM64. Levels add services in order: posix vfs ipc dispatch foundation graphics text animation.'
+		echo 'ryz open --win-env NAME VALUE [--win-env NAME VALUE ...] [--win-cow NAME FILE] PE [ARGS...]'
+		echo 'Up to 16 private Windows settings. Keep secrets off the command line.'
 		echo 'ryz open --win-cow NAME FILE PE [ARGS...] (one read-only source, private Windows views)'
 		echo 'ryz open [--read-dir DIR | --read-file NAME FILE] IMAGE [ARGS...]'
 	case app

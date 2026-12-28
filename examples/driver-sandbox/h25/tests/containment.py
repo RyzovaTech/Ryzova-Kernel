@@ -200,8 +200,14 @@ class Containment(isolation.Isolation):
         self.start("", wait=False)
         self.n = 1
         self.expect("H25_ISOLATED slot=1 reason=probe failures=3")
+        # The supervisor can emit the hold before forwarding the broker's
+        # final probe row. Drain that row before marking the retry offset.
+        third = "H17_PROBE_FAILED slot=1 id=3 attempt=3\n"
+        self.expect(third)
         a = self.send("recover 1")
-        self.expect("H17_PROBE_FAILED slot=1 id=3 attempt=3", a)
+        self.expect("RECOVERY complete group=1", a)
+        self.expect(third, a)
+        self.assertEqual(self.log.count(third.encode()), 2)
         self.check(self.query("health", 1)[0], probe_streak=3, probes_failed=6, probe_holds=1, aborts=0)
         failure.unlink()
         a = self.send("recover 1")

@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* K1-K3. A plan is private to one ryzwork invocation. No command strings. */
+enum { WinEnvLimit = 16 };
+
 typedef struct CorePlan CorePlan;
 struct CorePlan {
 	WorkImage image;
 	char path[WorkPath+2];
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
-	int input, stream, macprofile, wincow;
+	int input, stream, macprofile, wincow, nenv;
+	char *winname[WinEnvLimit], *winvalue[WinEnvLimit];
 	char *program;
 	int ndll, forwarders;
 	char *dll[K9Libraries];
@@ -58,9 +61,9 @@ corename(char *s, int env)
 
 #include "wincow.h"
 
-/* The Windows service reserves one of its 256 UTF-16 units for NUL. */
+/* Windows launch limits include the trailing UTF-16 NUL. */
 static int
-corevalue(char *value)
+coretext(char *value, int capacity)
 {
 	const unsigned char *p, *end;
 	int scalar, units;
@@ -73,16 +76,52 @@ corevalue(char *value)
 		if(scalar < 0)
 			return 0;
 		units += scalar > 0xffff ? 2 : 1;
-		if(units >= 256)
+		if(units >= capacity)
 			return 0;
 	}
 	return 1;
 }
 
+/* W28 folds only ASCII letters. Valid UTF-8 has one encoding per scalar,
+ * so non-ASCII name bytes must match exactly. */
+static int
+winnameequal(char *a, char *b)
+{
+	int x, y;
+
+	do{
+		x = *a++;
+		y = *b++;
+		if(x >= 'a' && x <= 'z')x -= 'a'-'A';
+		if(y >= 'a' && y <= 'z')y -= 'a'-'A';
+		if(x != y)
+			return 0;
+	}while(x);
+	return 1;
+}
+
+static char*
+winentry(CorePlan *p, char *name, char *value)
+{
+	int i;
+
+	if(p->nenv == WinEnvLimit)
+		return "too many Windows settings";
+	if(!*name || strchr(name, '=') || !coretext(name, 64) || !coretext(value, 256))
+		return "invalid Windows setting";
+	for(i=0; i<p->nenv; i++)
+		if(winnameequal(name, p->winname[i]))
+			return "duplicate Windows setting";
+	p->winname[i] = name;
+	p->winvalue[i] = value;
+	p->nenv++;
+	return 0;
+}
+
 static char*
 coreparse(CorePlan *p, int argc, char **argv)
 {
-	char *s, *v;
+	char *s, *v, *err;
 	int i, mib;
 
 	for(i=0; i<argc; i++){
@@ -106,6 +145,13 @@ coreparse(CorePlan *p, int argc, char **argv)
 			if(p->dir || ++i >= argc)
 				return "expected one --read-dir DIR";
 			p->dir = argv[i];
+		}else if(!strcmp(s, "--win-env")){
+			if(i+2 >= argc)
+				return "expected --win-env NAME VALUE";
+			err = winentry(p, argv[i+1], argv[i+2]);
+			if(err)
+				return err;
+			i += 2;
 		}else if(!strcmp(s, "--win-cow")){
 			if(p->file || i+2 >= argc)
 				return "expected one --win-cow NAME FILE";
@@ -123,7 +169,7 @@ coreparse(CorePlan *p, int argc, char **argv)
 				return "invalid read-only guest basename";
 		}else if(!strcmp(s, "--mac-profile")){
 			if(p->macprofile || ++i >= argc || !(p->macprofile = maclevel(argv[i])))
-				return "expected one --mac-profile posix|vfs|ipc|dispatch|foundation|graphics|text";
+				return "expected one --mac-profile posix|vfs|ipc|dispatch|foundation|graphics|text|animation";
 		}else if(!strcmp(s, "--dll")){
 			if(p->ndll == K9Libraries || ++i >= argc || !*argv[i] || strlen(argv[i]) >= WorkPath)
 				return "expected up to four --dll PATH grants";
@@ -137,7 +183,7 @@ coreparse(CorePlan *p, int argc, char **argv)
 				return "expected one --env NAME VALUE";
 			p->key = argv[++i];
 			p->value = argv[++i];
-			if(!corename(p->key, 1) || !corevalue(p->value))
+			if(!corename(p->key, 1) || !coretext(p->value, 256))
 				return "invalid Windows environment entry";
 		}else if(!strcmp(s, "--memory")){
 			if(p->memory || ++i >= argc || !(p->memory_mib = ryzmem_mib(argv[i])))
@@ -248,16 +294,16 @@ corecheck(CorePlan *p, char *requested)
 	}
 	if(p->ndll && (!w->demand || strcmp(target, "windows")))
 		return "--dll requires Windows --demand";
-	if(p->wincow){
+	if(p->wincow || p->nenv){
 		if(strcmp(target, "windows") || strcmp(w->cpu, "amd64") ||
 		   p->display || p->libs || p->dir || p->key || p->input || p->stream ||
-		   p->pages || p->memory || p->macprofile)
-			return "--win-cow requires a standalone AMD64 Windows CLI";
-		if(strlen(p->file) >= WorkPath || !cowsource(p->file))
+		   p->pages || p->memory || p->macprofile || (p->file && !p->wincow))
+			return "--win-env and --win-cow require a standalone AMD64 Windows CLI";
+		if(p->wincow && (strlen(p->file) >= WorkPath || !cowsource(p->file)))
 			return "expected a regular source of at most 8 GiB";
 		if(!cowargs(p))
 			return "invalid Windows module or command line";
-		w->mode = "win-cow";
+		w->mode = p->wincow ? "win-cow" : "win-env";
 		return 0;
 	}
 	if(p->macprofile){
@@ -358,7 +404,8 @@ corecheck(CorePlan *p, char *requested)
 
 /* Build the exact vector used by exec before reporting a successful plan.
  * The fixed prefix holds at most 3 display words, 25 Windows options or
- * 8 Linux options + 2 per object, and 3 image words. */
+ * 8 Linux options + 2 per object, and 3 image words. Each W28 setting
+ * needs three additional words, including its switch. */
 static char*
 corevector(CorePlan *p, char ***result)
 {
@@ -369,7 +416,7 @@ corevector(CorePlan *p, char ***result)
 
 	if(p->argc > 4096)
 		return "too many application arguments";
-	v = malloc((32+2*MaxGrants+p->argc)*sizeof(char*));
+	v = malloc((32+2*MaxGrants+3*p->nenv+p->argc)*sizeof(char*));
 	if(!v)
 		return "cannot allocate launch arguments";
 	target = p->image.target;
@@ -378,17 +425,24 @@ corevector(CorePlan *p, char ***result)
 		v[n++] = "/amd64/bin/ryzgui";
 		v[n++] = p->display;
 	}
-	if(p->wincow){
+	if(p->wincow || p->nenv){
 		v[n++] = "/amd64/bin/compact-windows";
 		v[n++] = "-scale";
 		v[n++] = "-cli";
 		v[n++] = "-b";
 		v[n++] = "16777216";
-		v[n++] = "-workdir";
-		v[n++] = ".";
-		v[n++] = "-cow-file";
-		v[n++] = p->alias;
-		v[n++] = p->file;
+		for(i=0; i<p->nenv; i++){
+			v[n++] = "-env";
+			v[n++] = p->winname[i];
+			v[n++] = p->winvalue[i];
+		}
+		if(p->wincow){
+			v[n++] = "-workdir";
+			v[n++] = ".";
+			v[n++] = "-cow-file";
+			v[n++] = p->alias;
+			v[n++] = p->file;
+		}
 		v[n++] = "-stdio";
 		v[n++] = "-argv";
 	}else if(p->image.demand){
@@ -556,7 +610,7 @@ corelaunch(int argc, char **argv, int preview)
 		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s%s%s%s%s%s args=%d check=%s\n",
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
 			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
-			p.objects ? (int)p.objects->n : p.ndll, p.key != 0, p.pages ? p.pages : "0",
+			p.objects ? (int)p.objects->n : p.ndll, p.nenv + (p.key != 0), p.pages ? p.pages : "0",
 			p.stream ? " stream=1048576" : p.input ? " stdin=65536" : "",
 			p.memory ? " memory_mib=" : "", p.memory ? p.memory : "",
 			p.memory ? " scope=" : "", p.memory ? p.scope : "",
