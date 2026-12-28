@@ -43,7 +43,8 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False, h20=False, h21=False, h22=False, h23=False, h24=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False, h20=False, h21=False, h22=False, h23=False, h24=False, h25=False):
+    h24 = h24 or h25
     h23 = h23 or h24
     h22 = h22 or h23
     h21 = h21 or h22
@@ -126,6 +127,8 @@ def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=
             inputs.append(LAB + "/h23/" + name)
     if h24:
         inputs.append(LAB + "/h24/mkfile")
+    if h25:
+        inputs.extend([LAB + "/h25/mkfile", LAB + "/h25/policy.c"])
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
@@ -251,7 +254,7 @@ def session(disk, output, label, stages, timeout=180, composite=None, manager=No
                     for off in range(0, len(line), 8):
                         guest.stdin.write(line[off:off + 8])
                         time.sleep(0.03)
-                    if action in ("h12-watch", "h13-watch", "h16-guard", "h17-guard", "h18-guard", "h19-guard", "h20-guard", "h21-guard", "h22-guard", "h23-guard", "h24-guard"):
+                    if action in ("h12-watch", "h13-watch", "h16-guard", "h17-guard", "h18-guard", "h19-guard", "h20-guard", "h21-guard", "h22-guard", "h23-guard", "h24-guard", "h25-guard"):
                         storage.exercise(request, qmp, wait, data, guest.stdin, start, marker)
                     elif action == "h11-motion":
                         wait(rb"^(?:H8_READY workers=1 protocol=report|" + marker + rb")\r?\n", start)

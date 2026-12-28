@@ -50,6 +50,8 @@ group before reopening it.
 timeouts, broker loss and recovery events inside the running guard.
 [H24 port isolation](h24/README.md) stops new operator commands on one
 slot until a fresh review permits new grants.
+[H25 automatic containment](h25/README.md) holds a slot after repeated
+failed data operations or attachment probes until an operator reviews it.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

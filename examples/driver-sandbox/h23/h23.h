@@ -12,6 +12,9 @@ enum {
 #ifdef H24_RUNTIME
 	H24Isolate, H24Resume, H24Refused,
 #endif
+#ifdef H25_RUNTIME
+	H25DataHold, H25ProbeHold,
+#endif
 	H23Auto, H23Operator, H23Limit, H23Repeat, H23Complete,
 	H23Events,
 	H23Wire = 128,
@@ -32,5 +35,10 @@ char *h23state(int);
  * stream's normal ACK (1) and output-only return (2). */
 enum { H24Await = 2, H24Confirmed = 3 };
 char *h24isolation(int);
+#endif
+#ifdef H25_RUNTIME
+int h25hold(int);
+int h25observe(int, int);
+char *h25reason(int, int*, int*);
 #endif
 #endif
