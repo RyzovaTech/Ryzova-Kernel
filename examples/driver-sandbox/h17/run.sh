@@ -11,11 +11,13 @@ profiles=
 recovery=
 replacement=
 health=
+isolation=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
     --recovery) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1 ;;
     --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
+    --isolation) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
@@ -34,6 +36,9 @@ if [ -n "$replacement" ]; then
 fi
 if [ -n "$health" ]; then
     set -- "$@" -DH23_RUNTIME
+fi
+if [ -n "$isolation" ]; then
+    set -- "$@" -DH24_RUNTIME
 fi
 native=
 plan=
@@ -77,6 +82,9 @@ if [ -n "$health" ]; then
     "$build/records" >"$build/records.log"
     grep -q '^H23_END query=health slot=2 retained=32 overwritten=2147483647 saturated=1$' "$build/records.log"
     echo 'PASS H23 event framing, channel identity, invalid codes and saturation'
+    if [ -n "$isolation" ]; then
+        grep "^PASS H24 private review acknowledgement$" "$build/records.log"
+    fi
 fi
 if [ -n "$auto" ]; then
     set -- "$@" $plan ../h19/tests/bus.c
@@ -92,7 +100,11 @@ if [ -n "$profiles" ]; then
     python3 -B ../h20/tests/console.py
 fi
 if [ -n "$health" ]; then
-    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests python3 -B ../h23/tests/health.py
+    tests=../h23/tests/health.py
+    if [ -n "$isolation" ]; then
+        tests=../h24/tests/isolation.py
+    fi
+    H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests python3 -B "$tests"
     exit
 fi
 if [ -n "$replacement" ]; then

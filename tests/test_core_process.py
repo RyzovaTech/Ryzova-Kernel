@@ -129,6 +129,16 @@ class ProcessTest(unittest.TestCase):
             self.assertEqual(self.invoke('core_process','hold',*args).stdout, expected)
         self.batch('--budget','1',*a,'::',*b,status=1)
 
+    def test_k19_mix_private_windows_and_text_profiles(self):
+        (self.d/'mac19').write_bytes(dy.image(b'\xc3'))
+        mac = ['--demand','1','--mac-profile','text','mac19','--win-cow']
+        win = ['--win-cow','data','secret ; $file','plain-pe','-output-dir','where']
+        rows = self.batch(*mac,'::',*win)
+        for args, vector in zip([mac,win],rows[2::2],strict=True):
+            self.assertEqual(vector,self.invoke('core_launch','auto',*args).stdout)
+            self.assertEqual(vector,self.invoke('core_process','hold',*args).stdout)
+        self.batch('--budget','1',*mac,'::',*win,status=1)
+
     def test_k6_width_fallback_and_queue_limit(self):
         args = ['app', '::']*15 + ['app']
         self.assertEqual(self.batch(*args, cpus=0)[0], b'1 1 144 0 0')

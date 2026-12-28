@@ -3,14 +3,14 @@
  * Each page has two physical copies. A zero selector represents a hole.
  * Never overwrite a copy referenced by the current stable generation. */
 enum {
-    VOL_META=32768, VOL_PAGE=4096, VOL_FILES=4, VOL_PAGES=4096,
-    VOL_LIMIT=VOL_PAGE*VOL_PAGES, VOL_BYTES=2*(VOL_META+VOL_FILES*VOL_LIMIT)
+    VOL_META=32768, VOL_MAP=4096, VOL_FILES=4, VOL_MAX_PAGE=32768
 };
 typedef struct Volume {
     ResourceHost *host;
     int fd,raw,lease,dirty,failed;
+    unsigned int limit,page_size,pages,waits,reads,writes;
     unsigned int refs[VOL_FILES+1],generation,barriers;
-    unsigned char stable[VOL_META],work[VOL_META],page[VOL_PAGE];
+    unsigned char stable[VOL_META],work[VOL_META],page[VOL_MAX_PAGE];
 } Volume;
 #include "volume_io.h"
 
@@ -24,11 +24,13 @@ static void vol_put(unsigned char *p,unsigned int x)
 }
 static unsigned int vol_crc(unsigned char *p)
 {
-    unsigned int crc=~0U,i,j;
-    for(i=0;i<VOL_META-4;i++){
-        crc^=p[i];
-        for(j=0;j<8;j++)crc=(crc>>1)^((crc&1)?0xedb88320U:0);
+    unsigned int crc=~0U,i,j,x,table[256];
+    for(i=0;i<256;i++){
+        x=i;
+        for(j=0;j<8;j++)x=(x>>1)^((x&1)?0xedb88320U:0);
+        table[i]=x;
     }
+    for(i=0;i<VOL_META-4;i++)crc=table[(crc^p[i])&255]^(crc>>8);
     return ~crc;
 }
 static unsigned char *vol_entry(unsigned char *m,int i)
@@ -39,35 +41,39 @@ static int vol_name(const char *s)
 {
     return *s && strlen(s)<64 && !strchr(s,'/') && strcmp(s,".") && strcmp(s,"..");
 }
-static int vol_valid(unsigned char *m,unsigned int bank)
+static int vol_valid(Volume *v,unsigned char *m,unsigned int bank)
 {
     unsigned int i,j;
     unsigned char *e;
-    if(memcmp(m,"RYZ-L21-VOL1",12) || (vol_get(m+12)&1)!=bank ||
+    if(memcmp(m,v->page_size==VOL_MAX_PAGE?"RYZ-L22-VOL2":"RYZ-L21-VOL1",12) || (vol_get(m+12)&1)!=bank ||
        vol_get(m+VOL_META-4)!=vol_crc(m))return 0;
     for(i=0;i<VOL_FILES;i++){
         e=vol_entry(m,i);
-        if(e[63] || vol_get(e+64)>VOL_LIMIT || vol_get(e+68)>0777)return 0;
+        if(e[63] || vol_get(e+64)>v->limit || vol_get(e+68)>0777)return 0;
         if(!e[0])continue;
         if(!vol_name((char *)e))return 0;
         for(j=0;j<i;j++)if(!strcmp((char *)e,(char *)vol_entry(m,j)))return 0;
     }
-    for(i=0;i<VOL_FILES*VOL_PAGES;i++)if(m[VOL_PAGE+i]>2)return 0;
+    for(i=0;i<VOL_FILES*v->pages;i++)if(m[VOL_MAP+i]>2)return 0;
     return 1;
 }
-static Volume *vol_load(ResourceHost *host,int writable)
+static Volume *vol_load(ResourceHost *host,int writable,unsigned int mib,unsigned int waits)
 {
     int a,b;
     Volume *v=malloc(sizeof *v);
     if(!v)return NULL;
     memset(v,0,sizeof *v);
     v->host=host;
+    v->page_size=mib==RYZ_STORE_MIB_MAX?VOL_MAX_PAGE:4096;
+    v->limit=mib*RYZ_FS_STORE_MAX;
+    v->pages=v->limit/v->page_size;
+    if(v->pages>(VOL_META-VOL_MAP-4)/VOL_FILES){free(v);return NULL;}
     v->fd=v->raw=v->lease=-1;
-    if(!vol_open(v,host,writable) ||
+    if(!vol_open(v,host,writable,waits) ||
        pread(v->fd,v->stable,VOL_META,0)!=VOL_META ||
        pread(v->fd,v->work,VOL_META,VOL_META)!=VOL_META)goto fail;
-    a=vol_valid(v->stable,0);
-    b=vol_valid(v->work,1);
+    a=vol_valid(v,v->stable,0);
+    b=vol_valid(v,v->work,1);
     if(!a && !b)goto fail;
     if(b && (!a || vol_get(v->work+12)>vol_get(v->stable+12)))
         memcpy(v->stable,v->work,VOL_META);
@@ -100,29 +106,33 @@ fail:
     v->failed=1;
     return -5;
 }
-static unsigned int vol_offset(unsigned int page,unsigned int copy)
+static unsigned int vol_offset(Volume *v,unsigned int page,unsigned int copy)
 {
-    return 2*VOL_META+(2*page+copy-1)*VOL_PAGE;
+    return 2*VOL_META+(2*page+copy-1)*v->page_size;
 }
 static int vol_io(Volume *v,int slot,unsigned int pos,unsigned char *buf,size_t n,int writing)
 {
     unsigned int page,off,len,copy;
     while(n){
-        page=slot*VOL_PAGES+pos/VOL_PAGE;
-        off=pos%VOL_PAGE;
-        len=VOL_PAGE-off;
+        page=slot*v->pages+pos/v->page_size;
+        off=pos%v->page_size;
+        len=v->page_size-off;
         if(len>n)len=(unsigned int)n;
-        copy=v->work[VOL_PAGE+page];
-        if(!writing || len!=VOL_PAGE){
-            if(!copy)memset(v->page,0,VOL_PAGE);
-            else if(pread(v->fd,v->page,VOL_PAGE,vol_offset(page,copy))!=VOL_PAGE)goto fail;
+        copy=v->work[VOL_MAP+page];
+        if(!writing || len!=v->page_size){
+            if(!copy)memset(v->page,0,v->page_size);
+            else{
+                if(pread(v->fd,v->page,v->page_size,vol_offset(v,page,copy))!=v->page_size)goto fail;
+                v->reads++;
+            }
         }
         if(writing){
             if(buf)memcpy(v->page+off,buf,len);
             else memset(v->page+off,0,len);
-            copy=v->stable[VOL_PAGE+page]==1?2:1;
-            if(pwrite(v->fd,v->page,VOL_PAGE,vol_offset(page,copy))!=VOL_PAGE)goto fail;
-            v->work[VOL_PAGE+page]=copy;
+            copy=v->stable[VOL_MAP+page]==1?2:1;
+            if(pwrite(v->fd,v->page,v->page_size,vol_offset(v,page,copy))!=v->page_size)goto fail;
+            v->writes++;
+            v->work[VOL_MAP+page]=copy;
             v->dirty=1;
         }else memcpy(buf,v->page+off,len);
         pos+=len;
@@ -137,10 +147,10 @@ fail:
 static int vol_resize(Volume *v,int i,unsigned int size)
 {
     unsigned char *e=vol_entry(v->work,i);
-    unsigned int first=(size+VOL_PAGE-1)/VOL_PAGE;
+    unsigned int first=(size+v->page_size-1)/v->page_size;
     if(size<vol_get(e+64)){
-        if(size%VOL_PAGE && vol_io(v,i,size,NULL,first*VOL_PAGE-size,1)<0)return -5;
-        memset(v->work+VOL_PAGE+i*VOL_PAGES+first,0,VOL_PAGES-first);
+        if(size%v->page_size && vol_io(v,i,size,NULL,first*v->page_size-size,1)<0)return -5;
+        memset(v->work+VOL_MAP+i*v->pages+first,0,v->pages-first);
     }
     vol_put(e+64,size);
     v->dirty=1;
@@ -191,7 +201,7 @@ static int64_t vol_call(void *context,RyzFsCall *c)
             memset(e,0,128);
             memcpy(e,c->path,strlen(c->path));
             vol_put(e+68,c->mode&0777);
-            memset(v->work+VOL_PAGE+i*VOL_PAGES,0,VOL_PAGES);
+            memset(v->work+VOL_MAP+i*v->pages,0,v->pages);
             v->dirty=1;
         }
         if(c->flags&01000)vol_resize(v,i,0);
@@ -221,14 +231,14 @@ static int64_t vol_call(void *context,RyzFsCall *c)
     case RYZ_FS_UNLINK:*e=0;v->dirty=1;return 0;
     case RYZ_FS_CHMOD:vol_put(e+68,c->mode&0777);v->dirty=1;return 0;
     case RYZ_FS_TRUNCATE:
-        if(c->offset>VOL_LIMIT)return -27;
+        if(c->offset>v->limit)return -27;
         return vol_resize(v,i,(unsigned int)c->offset);
     case RYZ_FS_READ_OP:
         if(c->offset>=size)return 0;
         if(n>size-c->offset)n=size-(size_t)c->offset;
         break;
     case RYZ_FS_WRITE_OP:
-        if(c->offset>VOL_LIMIT || n>VOL_LIMIT-c->offset)return -27;
+        if(c->offset>v->limit || n>v->limit-c->offset)return -27;
         if(n && c->offset+n>size)vol_put(e+64,(unsigned int)(c->offset+n));
         break;
     default:return -95;

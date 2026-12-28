@@ -3,7 +3,7 @@
 
 TARG=ryzwork
 OFILES=ryzwork.$O bundle.$O bundle_native.$O
-HFILES=large.h k10read.h k10types.h k10pe.h k10mach.h deps.h workspace.h macprofile.h launch.h process.h process9.h parallel.h adaptive.h parallel9.h
+HFILES=large.h k10read.h k10types.h k10pe.h k10mach.h deps.h workspace.h wincow.h macprofile.h launch.h process.h process9.h parallel.h adaptive.h parallel9.h
 HFILES=$HFILES universal.h bundle.h bundle_text.h bundle_utf8.h bundle_unicode.h bundle_binary.h bundle_graph.h bundle_xml.h
 HFILES=$HFILES /sys/include/ryzmem.h /sys/include/ryzdemand.h /sys/include/ryzlink.h
 BIN=/$objtype/bin

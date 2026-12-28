@@ -6,6 +6,15 @@
 #include <stdarg.h>
 #include "../health.c"
 
+#ifdef H24_RUNTIME
+char*
+h24isolation(int i)
+{
+	assert(i == 1);
+	return "held";
+}
+#endif
+
 int
 h10slot(void)
 {
@@ -73,6 +82,18 @@ main(void)
 	char code[2] = {0, 0};
 
 	assert(!h23send(H23Loss) && !h23send(-1));
+#ifdef H24_RUNTIME
+	assert(!h23send(H24Resume));
+	assert(feed(&s, "=", 0) == -1 && feed(&s, "=", 1) == -1);
+	assert(feed(&s, "==", H24Await) == -1);
+	assert(feed(&s, "+=", H24Await) == -1 && feed(&s, "=+", H24Await) == -1);
+	assert(feed(&s, "H18[2] H24_RESUMED slot=", H24Await) == 2);
+	assert(feed(&s, "2 ===\n", H24Await) == 2);
+	assert(feed(&s, "+", H24Await) == 1);
+	assert(feed(&s, "H18[2] state=ready\n=", H24Await) == H24Confirmed);
+	assert(!retained);
+	puts("PASS H24 private review acknowledgement");
+#endif
 	assert(feed(&s, "H18[2] H2_USB_", 0) == 2);
 	assert(feed(&s, "TIMEOUT!+\n", 0) == 2);
 	assert(!retained);

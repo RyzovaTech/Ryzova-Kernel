@@ -36,6 +36,9 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
         if(g->posix && g->posix->options.foundation &&
            (target==M26False || target==M26True))
             target=g->posix->base+48+(target-M26False)/2;
+        if(g->posix && g->posix->options.text && target>=M28Global &&
+           target-M28Global<8*M28Keys)
+            target=g->posix->base+M28KeyOffset+(target-M28Global);
         for(j=0;j<8;j++)buf[p->tag-tag+j]=(unsigned char)(target>>(8*j));
         g->applied++;
     }

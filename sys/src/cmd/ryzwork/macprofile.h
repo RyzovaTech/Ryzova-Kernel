@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* K18. M22-M27 are cumulative, in the order consumed by m22_parse.
+/* K18. M22-M28 are cumulative, in the order consumed by m22_parse.
  * Profile 0 keeps the original standalone demand loader. */
 static char *maclevels[] = {
-	"--posix", "--vfs", "--ipc", "--dispatch", "--foundation", "--graphics", 0
+	"--posix", "--vfs", "--ipc", "--dispatch", "--foundation", "--graphics", "--text", 0
 };
 
 static int

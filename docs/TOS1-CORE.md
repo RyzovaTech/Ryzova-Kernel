@@ -34,6 +34,8 @@ See [K17](TOS1-K17.md) for a macOS bitmap passed through Windows and Linux plus 
 
 See [K18](TOS1-K18.md) for demand-paged Intel and ARM64 Mach-O profiles in the terminal launcher.
 
+See [K19](TOS1-K19.md) for TrueType rendering, private Windows file views and Linux verification of the edited images.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

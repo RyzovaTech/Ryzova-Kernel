@@ -48,6 +48,8 @@ idle port process after unplugging its device and reviews the affected
 group before reopening it.
 [H23 health and history](h23/README.md) shows per-port failures, USB
 timeouts, broker loss and recovery events inside the running guard.
+[H24 port isolation](h24/README.md) stops new operator commands on one
+slot until a fresh review permits new grants.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

@@ -91,7 +91,7 @@ class LaunchTest(unittest.TestCase):
         return data[:-1].decode().split('\0')
 
     def test_k18_profiles_both_cpus_and_literal_arguments(self):
-        levels = ['posix','vfs','ipc','dispatch','foundation','graphics']
+        levels = ['posix','vfs','ipc','dispatch','foundation','graphics','text']
         tail = ['--', '--child', '--dylib', '--graphics', '', 'මල 🚀']
         for arm in (False, True):
             name = 'data dir/--hidden'
@@ -161,6 +161,48 @@ class LaunchTest(unittest.TestCase):
         (self.d/'unaligned18').write_bytes(arm)
         self.invoke(self.work,'plan','auto','--mac-profile','posix','--demand','1',
                     'unaligned18',ok=False)
+
+    def test_k19_private_source_and_literal_tail(self):
+        tail = ['-output-dir','where','-cow-file','--dll','','මල 🚀','a"b','end\\']
+        opt = ['--win-cow','data.bin','data dir/input']
+        self.assertEqual(self.vector(*opt,self.pe,*tail),
+                         [BIN+'compact-windows','-scale','-cli','-b','16777216',
+                          '-workdir','.','-cow-file','data.bin','data dir/input',
+                          '-stdio','-argv','./'+self.pe,*tail])
+        out = self.invoke(self.work,'plan','auto',*opt,self.pe,*tail).stdout
+        self.assertIn(b'mode=win-cow display=off read=file ',out)
+        self.assertIn(b'args=8 check=header',out)
+        for secret in (self.pe, 'data.bin', 'data dir/input', 'where'):
+            self.assertNotIn(secret.encode(),out)
+
+    def test_k19_reject_mixed_grants_and_bad_aliases(self):
+        opt = ['--win-cow','data','data dir/input']
+        for other in [opt, ['--env','A','B'], ['--stdin'], ['--stream'], ['--memory','2'],
+                      ['--paged','1'],['--demand','1'], ['--mac-profile','text'],
+                      ['--read-file','f','data dir/input'], ['--read-dir','.'], ['--gui']]:
+            self.invoke(self.probe,'auto',*other,*opt,self.pe,ok=False)
+        for name in ('..','dir/x','x.','D:x','COn.txt','nul','lpt1.txt','PRN','AUX','com9','a'*64):
+            self.invoke(self.probe,'auto','--win-cow',name,'data dir/input',self.pe,ok=False)
+        for image in (self.elf,self.mac,'arm'):
+            self.invoke(self.probe,'auto',*opt,image,ok=False)
+
+    def test_k19_sparse_file_and_quoted_command_limits(self):
+        src = self.d/'sparse19'
+        (self.d/'link19').symlink_to('sparse19')
+        (self.d/'x').write_bytes((self.d/self.pe).read_bytes())
+        opt = ['--win-cow','data','sparse19','x']
+        with src.open('wb') as f:
+            f.truncate(8<<30)
+            self.vector(*opt,*(['']*127))
+            self.invoke(self.probe,'auto',*opt,*(['']*128),ok=False)
+            # "x", space, two quotes and a NUL use seven units.
+            for boundary in ('a'*1017, 'a'*1015+'\\', 'a'*1015+'"', 'a'*1015+'🚀'):
+                self.vector(*opt,boundary)
+                self.invoke(self.probe,'auto',*opt,'a'+boundary,ok=False)
+            for bad in ('link19','data dir','missing'):
+                self.invoke(self.probe,'auto','--win-cow','data',bad,'x',ok=False)
+            f.truncate((8<<30)+1)
+            self.invoke(self.probe,'auto',*opt,ok=False)
 
     def test_routing_and_argument_boundary(self):
         tail = ['--gui', '--env', 'two words', '', 'a"b', 'end\\', '$(false)', '\n']

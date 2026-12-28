@@ -2,22 +2,30 @@
 /* Launcher-private descriptors. Only the prelabelled second QEMU test
  * disk qualifies. The ELF chooses neither the device nor the command. */
 #ifdef RYZ_PLAN9
-static int vol_open(Volume *v, ResourceHost *h, int writable)
+static int vol_open(Volume *v, ResourceHost *h, int writable, unsigned int waits)
 {
     char ctl[512];
     int fd, n;
     if(strcmp(h->root,"/dev/sd01"))return 0;
     /* Cooperating launchers share this volatile service name. Do not
      * rely on rawinuse being set by every devsd version. */
-    v->lease=create("#s/compact-linux-l21",OWRITE|OEXCL|ORCLOSE,0600);
-    if(v->lease<0)return 0;
+    for(;;){
+        v->lease=create("#s/compact-linux-l21",OWRITE|OEXCL|ORCLOSE,0600);
+        if(v->lease>=0)break;
+        if(v->waits>=waits || host_error()!=-17)return 0;
+        sleep(10);
+        v->waits++;
+    }
     fd=open("#S/sd01/ctl",OREAD);
     if(fd<0)return 0;
     n=read(fd,ctl,sizeof ctl-1);
     close(fd);
     if(n<=0 || n>=sizeof ctl-1)return 0;
     ctl[n]=0;
-    if(strncmp(ctl,"inquiry QEMU    RYZOVA-L21 ",27) ||
+    if(v->page_size==VOL_MAX_PAGE){
+        if(strncmp(ctl,"inquiry QEMU    RYZOVA-L22 ",27) ||
+           !strstr(ctl,"\ngeometry 2621568 512\npart data 0 2621568\nbinding sd0 virtio\n"))return 0;
+    }else if(strncmp(ctl,"inquiry QEMU    RYZOVA-L21 ",27) ||
        !strstr(ctl,"\ngeometry 262272 512\npart data 0 262272\nbinding sd0 virtio\n"))return 0;
     v->raw=open("#S/sd01/raw",ORDWR);
     if(v->raw<0)return 0;
@@ -39,12 +47,18 @@ static int vol_flush(Volume *v)
     return 1;
 }
 #else
-static int vol_open(Volume *v, ResourceHost *h, int writable)
+static int vol_open(Volume *v, ResourceHost *h, int writable, unsigned int waits)
 {
     struct stat st;
     v->fd=openat(h->root,"volume.img",(writable?O_RDWR:O_RDONLY)|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
-    return v->fd>=0 && !fstat(v->fd,&st) && S_ISREG(st.st_mode) &&
-           st.st_nlink==1 && st.st_size==VOL_BYTES && !flock(v->fd,LOCK_EX|LOCK_NB);
+    if(v->fd<0)return 0;
+    while(flock(v->fd,LOCK_EX|LOCK_NB)){
+        if(errno!=EWOULDBLOCK || v->waits>=waits)return 0;
+        usleep(10000);
+        v->waits++;
+    }
+    return !fstat(v->fd,&st) && S_ISREG(st.st_mode) && st.st_nlink==1 &&
+           st.st_size==2*(VOL_META+VOL_FILES*v->limit);
 }
 static int vol_flush(Volume *v)
 {
