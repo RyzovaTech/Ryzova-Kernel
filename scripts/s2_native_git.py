@@ -31,7 +31,12 @@ def main(image):
         ("mv held.h sum.h && ryz build --with sum.c && ryz test && cp build/native/app saved", 'STOCK_HEADER_RECOVERY'),
         ("echo invalid >bad.c && ! ryz build --with bad.c && cmp saved build/native/app && ryz test", 'STOCK_PRESERVE'),
         ("! ryz build --with ../stock/sum.c && ! ryz build --with absent.c && ! ryz build --with main.c", 'STOCK_DENY'),
-        ("echo invalid >malformed && ! ryz run <malformed && sha1sum -2 256 main.c sum.c sum.h saved && ryz stop", 'STOCK_END'),
+        ("echo invalid >malformed && ! ryz run <malformed && sha1sum -2 256 main.c sum.c sum.h saved", 'STOCK_END'),
+        ("ryz git init -b front . && ryz git add main.c sum.c sum.h test.rc stock.txt expected", 'STOCK_TRACK'),
+        ("ryz git commit -m stock main.c sum.c sum.h test.rc stock.txt expected", 'STOCK_COMMIT'),
+        ("cd /tmp && ryz git clone -b front /tmp/stock stock-clean && cd stock-clean", 'STOCK_CLONE'),
+        ("cmp .git/refs/heads/front ../stock/.git/refs/heads/front && ! test -e build/native/app && ! test -e actual", 'STOCK_CLEAN'),
+        ("ryz build --with sum.c && ryz test && cat actual && ryz stop", 'STOCK_REBUILD'),
     ]
     commands = [f'{command} && echo S2_GIT_{label} || echo S2_FAILED_{label} $status' for command, label in stages]
     required = {i: f'S2_GIT_{label}' for i, (_, label) in enumerate(stages)}

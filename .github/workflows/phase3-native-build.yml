@@ -230,11 +230,13 @@ jobs:
         id: jq_trials
         run: python3 scripts/u1_jq.py native-build-overlay.qcow2
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (success() || (steps.jq_trials.outcome == 'failure' && hashFiles('artifacts/phase3/u2-guest.json') != '')) }}
         with:
           name: c0-app-drive-baseline
           path: artifacts/phase3/u2-guest.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (success() || (steps.jq_trials.outcome == 'failure' && hashFiles('artifacts/phase3/u1-reference/guest.json') != '')) }}
         with:
           name: u1-jq-reference
           path: artifacts/phase3/u1-reference/
