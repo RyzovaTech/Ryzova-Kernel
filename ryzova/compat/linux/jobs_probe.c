@@ -82,6 +82,10 @@ int main(int argc,char **argv)
             if(resources.store_path || first+1>=argc || argv[first+1][0]!='/')return 64;
             resources.store_path=argv[first+1];first+=2;
         }
+        else if(!strcmp(argv[first],"--volume")){
+            if(resources.volume)return 64;
+            resources.volume=1;first++;
+        }
         else if(!strcmp(argv[first],"--wal-index")){
             if(first+1>=argc || resources.resources.wal_index)return 64;
             resources.resources.wal_index=argv[first+1];first+=2;
@@ -116,6 +120,7 @@ int main(int argc,char **argv)
     }
     /* Reject contradictory grants before opening inputs or allocating the
      * ELF and arena. Usage errors must also be clean under leak checking. */
+    if(resources.volume && resources.resources.store_mib!=16)return 64;
     if(resources.resources.wal_index && !resources.resources.store_mib)return 64;
     if(resources.resources.store_mib && (!resources.store_path || config.large!=RYZ_COW_PROFILE))return 64;
     if(resources.store_path && !config.job_locks)return 64;
@@ -208,6 +213,7 @@ int main(int argc,char **argv)
         if(fclose(file)){remove(stateoutpath);return 65;}
     }
     rc=status==RYZ_VM_OK && result.exited && result.exit_status==0?0:2;
+    if(!rc && !resource_cli_finish(&resources))rc=74;
 cleanup:
     if(source_file)fclose(source_file);
     resource_cli_close(&resources);
