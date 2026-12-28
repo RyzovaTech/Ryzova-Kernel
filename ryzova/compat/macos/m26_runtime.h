@@ -65,6 +65,10 @@ m26_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
     Mac26 *f=g->posix->foundation;
     unsigned cls;
     M26Value *o;
+    if(f->animation){
+        int result=m29_objc(g,op,a,r);
+        if(result>=0)return result;
+    }
     if(!strcmp(op,"_objc_autoreleasePoolPush"))return m26_push(f,r);
     if(!strcmp(op,"_objc_autoreleasePoolPop"))return m26_pop(g,a[0]);
     if(!strcmp(op,"_objc_getClass") || !strcmp(op,"_objc_lookUpClass")){

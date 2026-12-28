@@ -150,6 +150,19 @@ reply(Port *p)
  * broker process. A second isolate can veto an in-progress review. */
 enum { Clear, Isolated, Resuming };
 
+#ifdef H25_RUNTIME
+/* Called synchronously while processing the port's private messages.
+ * A threshold crossed during a pending review vetoes that review. */
+int
+h25hold(int i)
+{
+	if(ports[i].isolation == Isolated)
+		return 0;
+	ports[i].isolation = Isolated;
+	return 1;
+}
+#endif
+
 char*
 h24isolation(int i)
 {

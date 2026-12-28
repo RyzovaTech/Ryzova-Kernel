@@ -21,6 +21,9 @@ static char *events[H23Events] = {
 #ifdef H24_RUNTIME
 	"isolate", "resume", "resume-refused",
 #endif
+#ifdef H25_RUNTIME
+	"data-hold", "probe-hold",
+#endif
 	"automatic", "operator", "manual-limit", "repeat", "complete",
 };
 static int ports[H10Ports][H23Events];
@@ -77,7 +80,7 @@ h23port(int i, int event)
 	switch(event){
 	case H23Success:
 		/* Keep normal data throughput from evicting diagnostic events. */
-		return;
+		break;
 	case H23Attach:
 		binding[i] = "attached";
 		break;
@@ -92,7 +95,15 @@ h23port(int i, int event)
 		binding[i] = "unknown";
 		break;
 	}
-	append(i+1, h23groupof(i), event);
+	if(event != H23Success)
+		append(i+1, h23groupof(i), event);
+#ifdef H25_RUNTIME
+	event = h25observe(i, event);
+	if(event){
+		increment(&ports[i][event]);
+		append(i+1, h23groupof(i), event);
+	}
+#endif
 }
 
 void
@@ -109,6 +120,10 @@ health(int slot, int count)
 {
 	int i, hub, port, g, seen, *c;
 	char *state;
+#ifdef H25_RUNTIME
+	int data, probes;
+	char *reason;
+#endif
 
 	seen = 0;
 	for(i = 0; i < count; i++){
@@ -118,11 +133,17 @@ health(int slot, int count)
 		seen |= 1<<g;
 		c = ports[i];
 		state = h23location(i, &hub, &port);
+#ifdef H25_RUNTIME
+		reason = h25reason(i, &data, &probes);
+#endif
 		h10print("H23_PORT slot=%d group=%d hub=%d port=%d broker=%s binding=%s "
 			"attaches=%d probes_failed=%d timeouts=%d aborts=%d reviews=%d restored=%d "
 			"blocks=%d successes=%d disconnects=%d losses=%d replacements=%d"
 #ifdef H24_RUNTIME
 			" isolation=%s isolations=%d resumes=%d refused=%d"
+#endif
+#ifdef H25_RUNTIME
+			" reason=%s data_streak=%d probe_streak=%d data_holds=%d probe_holds=%d"
 #endif
 			"\n",
 			i+1, g, hub, port, state, binding[i] ? binding[i] : "waiting",
@@ -131,6 +152,9 @@ health(int slot, int count)
 			c[H23Loss], c[H23Replace]
 #ifdef H24_RUNTIME
 			, h24isolation(i), c[H24Isolate], c[H24Resume], c[H24Refused]
+#endif
+#ifdef H25_RUNTIME
+			, reason, data, probes, c[H25DataHold], c[H25ProbeHold]
 #endif
 			);
 	}

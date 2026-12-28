@@ -279,8 +279,16 @@ redeem(Slot *s)
 #ifdef H16_EXIT_TEST
 	fault = Fnormal;
 #endif
-	if(!current(s))
+	if(!current(s)){
+#ifdef H25_RUNTIME
+		/* A consumed run interrupted by detach or a changed identity
+		 * has no publishable result. Report one abort before dropping
+		 * the attachment, without attempting a restart on it. */
+		if(!h23send(H23Abort) || print("H16_ABORT slot=%d\n", s->number) <= 0)
+			return 0;
+#endif
 		return changed(s);
+	}
 	if(!ok){
 #ifdef H23_RUNTIME
 		if(!h23send(H23Abort))

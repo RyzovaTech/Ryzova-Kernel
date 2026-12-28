@@ -4,7 +4,7 @@
 typedef struct Mac23Launch Mac23Launch;
 struct Mac23Launch {
     Mac23Task task;
-    char *argv[M22Args+11];
+    char *argv[M22Args+12];
     char data[M22ArgBytes-PgSize];
 };
 
@@ -47,6 +47,7 @@ m23_spawn(M20Graph *g,Mac21Word *a,Mac21Word *r)
     if(p->foundation)launch->argv[first++]="--foundation";
     if(p->graphics)launch->argv[first++]="--graphics";
     if(p->text)launch->argv[first++]="--text";
+    if(p->animation)launch->argv[first++]="--animation";
     launch->argv[first++]=p->options.image;
     launch->argv[first++]="--";
     for(i=0;i<=M22Args;i++){

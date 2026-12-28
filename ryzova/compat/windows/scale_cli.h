@@ -3,6 +3,7 @@
  * never designate a host address, path, library or process. */
 #define CliBase UINT64_C(0x700000000000)
 #define CliHeap UINT64_C(0x710000000000)
+#include "scale_env.h"
 enum { CliLimit=4*1024*1024,CliBlocks=8192,CliOutput=128*1024,CliHeapID=0x31000,CliKernel=0x34000 };
 typedef struct CliBlock CliBlock;
 struct CliBlock {
@@ -22,7 +23,8 @@ struct Cli {
     ryz_w16_env_t fibers;
     struct {uint64_t at;unsigned depth;} locks[128];
     uint16_t command[CW_COMMAND_UNITS],module[260];
-    unsigned char narrow[CW_COMMAND_UNITS*3],environment[4];
+    unsigned char narrow[CW_COMMAND_UNITS*3];
+    CliEnvironment env;
     uint64_t index,protected_page,filter,handler;
     unsigned char tls[SPage];
     unsigned char src[8192],dst[16384];
@@ -104,7 +106,7 @@ cli_start(Scale *s)
         putle(pp+104,addr+160,8);
         memcpy(pp+160,s->cli->module,2*j+2);
         putle(pp+112,i*2,2);putle(pp+114,i*2+2,2);
-        putle(pp+120,CliBase+SPage,8);putle(pp+128,CliBase+3*SPage,8);
+        putle(pp+120,CliBase+SPage,8);putle(pp+128,CliEnvBase,8);
         putle(s->stack+SPage+0x118,10,4);
         putle(s->stack+SPage+32,addr,8);
     }
@@ -152,8 +154,7 @@ cli_transfer(Scale *s,uint64_t at,unsigned char *buf,size_t n,unsigned right)
         if(right!=CW_R)return 0;
         if(off<2*SPage){p=(unsigned char *)s->cli->command;len=sizeof s->cli->command;}
         else if(off<3*SPage){p=s->cli->narrow;len=sizeof s->cli->narrow;}
-        else if(off<4*SPage){p=s->cli->environment;len=4;}
-        else return 0;
+        else return cli_env_read(&s->cli->env,at,buf,n);
         off%=SPage;
     }
     if(!p || n>len || off>len-n)return 0;
@@ -171,6 +172,7 @@ cli_destroy(Cli *c)
 {
     unsigned i;
     if(!c)return;
+    for(i=0;i<CliEnvCopies;i++)free(c->env.copies[i].data);
     cli_release_files(c->files);
     for(i=0;i<CliBlocks;i++)free(c->blocks[i].data);
     free(c);
@@ -516,12 +518,7 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
     }
     else if(!strcmp(f,"GetCommandLineW"))*result=CliBase+SPage;
     else if(!strcmp(f,"GetCommandLineA"))*result=CliBase+2*SPage;
-    else if(!strcmp(f,"GetEnvironmentStringsW"))*result=CliBase+3*SPage;
-    else if(!strcmp(f,"FreeEnvironmentStringsW"))*result=a[0]==CliBase+3*SPage;
-    else if(!strcmp(f,"GetEnvironmentVariableW")){
-        if(!cli_string(s,a[0],name,sizeof name,1))return CW_MEMORY;
-        *result=0;s->win.teb.last_error=203;
-    }
+    else if(strstr(f,"Environment"))return cli_env_call(s,&s->cli->env,f,a,result);
     else if(!strcmp(f,"GetACP") || !strcmp(f,"GetOEMCP"))*result=65001;
     else if(!strcmp(f,"GetConsoleOutputCP"))*result=0;
     else if(!strcmp(f,"IsValidCodePage"))*result=(uint32_t)a[0]==65001;
