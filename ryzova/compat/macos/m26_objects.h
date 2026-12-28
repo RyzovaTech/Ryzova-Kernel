@@ -74,7 +74,8 @@ m26_drop(Mac26 *f,M26Value *o)
 {
     unsigned i;
     if(!o || o->constant || --o->refs)return;
-    if(o->kind==FDict || o->kind==FArray){
+    if(o->kind>=F28Provider)f->textbytes-=(unsigned)o->number;
+    if(o->kind==FDict || o->kind==FArray || o->kind>=F28Provider){
         for(i=0;i<o->count;i++){
             if(o->kind==FDict)m26_unpin(f,o->keys[i]);
             m26_unpin(f,o->values[i]);
@@ -219,7 +220,7 @@ m26_match(Mac26 *f,M26Value *a,M26Value *b,unsigned depth)
     if(a->kind!=b->kind || a->count!=b->count || a->number!=b->number)return 0;
     if(a->kind==FString || a->kind==FData)
         return !memcmp(a->bytes,b->bytes,a->count);
-    if(a->kind==FObject || a->kind==FPool)return 0;
+    if(a->kind==FObject || a->kind==FPool || a->kind>=F28Provider)return 0;
     for(i=0;i<a->count;i++){
         j=a->kind==FDict?m26_index(b,a->keys[i]):i;
         if(j==b->count || !m26_match(f,a->values[i],b->values[j],depth-1))return 0;
@@ -245,7 +246,7 @@ m26_height(Mac26 *f,M26Value *o,unsigned left)
     if(o->mark==f->stamp)return o->height<=left?o->height:0;
     o->mark=f->stamp;
     o->height=0;
-    if(o->kind==FArray || o->kind==FDict){
+    if(o->kind==FArray || o->kind==FDict || o->kind>=F28Provider){
         for(i=0;i<o->count;i++){
             h=m26_height(f,o->values[i],left-1);
             if(!h)return 0;

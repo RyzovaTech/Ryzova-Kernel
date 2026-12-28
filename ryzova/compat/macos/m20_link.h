@@ -35,6 +35,10 @@ m20_dependencies(M20Graph *g,int inspect)
                 d->provider=M27CG;
                 kind="CoreGraphics";
                 g->frameworks++;
+            }else if(!i && g->posix && g->posix->options.text && m28_framework(d->key)){
+                d->provider=M28CT;
+                kind="CoreText";
+                g->frameworks++;
             }else if(m20_private(d->key)){
                 for(k=1;k<g->files;k++)if(!strcmp(g->file[k].id,d->key))break;
                 if(k==g->files)kind=reason="missing-library";
@@ -93,6 +97,10 @@ m20_symbol(M20Graph *g,unsigned provider,const char *name)
 {
     M20File *f;
     unsigned i;
+    if(provider>=M26CF && g->posix && g->posix->options.text){
+        uint64_t addr=m28_bind(g->posix,provider,name);
+        if(addr || provider==M28CT)return addr;
+    }
     if(provider==M27CG)return m27_bind(g->posix,name);
     if(provider==M26CF || provider==M26NS)return m26_bind(g->posix,provider,name);
     if(provider==M20Files){
@@ -108,6 +116,7 @@ m20_symbol(M20Graph *g,unsigned provider,const char *name)
         }
         return 0;
     }
+    if(provider>=M20Files)return 0;
     f=&g->file[provider];
     if(!provider){
         if(g->posix)return m22_bind(g->posix,name);

@@ -67,7 +67,9 @@ struct Q27Path {
     Q27Point v[M27Vertices];
 };
 struct Q27State {
-    Q27Matrix ctm;
+    Q27Matrix ctm,textmatrix;
+    double textx,texty,spacing;
+    unsigned textmode;
     double width,miter,phase,dash[16];
     unsigned dashes;
     unsigned fill,stroke,alpha,blend,aa,cap,join,interpolation;

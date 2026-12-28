@@ -221,7 +221,7 @@ q27_span(Mac27 *q,unsigned w,double left,double right,unsigned sub,int aa)
 }
 
 static int
-q27_scan(Mac27 *q,Q27Path *p,unsigned left,unsigned w,unsigned y,int even,int aa)
+q27_scan(Mac27 *q,const Q27Point *points,unsigned count,unsigned left,unsigned w,unsigned y,int even,int aa)
 {
     Q27Point a,b;
     Q27Cross *hits=q->crossings;
@@ -232,12 +232,13 @@ q27_scan(Mac27 *q,Q27Path *p,unsigned left,unsigned w,unsigned y,int even,int aa
     for(sub=0;sub<(aa?4U:1U);sub++){
         sample=y+(aa?(sub+0.5)*0.25:0.5);
         n=first=0;
-        for(i=0;i<p->n;i++){
-            a=p->v[i];
+        for(i=0;i<count;i++){
+            a=points[i];
             if(a.flags&QMove)first=i;
-            b=(i+1==p->n || (p->v[i+1].flags&QMove))?p->v[first]:p->v[i+1];
+            b=(i+1==count || (points[i+1].flags&QMove))?points[first]:points[i+1];
             if((a.y>sample)==(b.y>sample))continue;
             x=a.x+(sample-a.y)*(b.x-a.x)/(b.y-a.y);
+            if(n==M27Vertices)return 0;
             j=n++;
             while(j && hits[j-1].x>x){
                 hits[j]=hits[j-1];
@@ -270,13 +271,13 @@ q27_bits(unsigned mask)
  * already in device space. Round outwards before taking the intersection.
  * A clip must still visit pixels OUTSIDE the contour to clear their masks. */
 static int
-q27_bounds(Q27Path *p,unsigned w,unsigned h,unsigned *x,unsigned *y,
+q27_bounds(const Q27Point *points,unsigned count,unsigned w,unsigned h,unsigned *x,unsigned *y,
            unsigned *right,unsigned *top)
 {
     unsigned i;
     double l=w,b=h,r=0,t=0;
-    for(i=0;i<p->n;i++){
-        Q27Point a=p->v[i];
+    for(i=0;i<count;i++){
+        Q27Point a=points[i];
         if(a.x<l)l=a.x;
         if(a.x>r)r=a.x;
         if(a.y<b)b=a.y;
@@ -302,7 +303,7 @@ q27_stroke_path(Mac27 *q,Q27Path *path,Q27State *st)
 }
 
 static int
-q27_render(M20Graph *g,Q27Context *c,Q27Path *path,unsigned op,Q27Paint *paint)
+q27_raster(M20Graph *g,Q27Context *c,const Q27Point *points,unsigned count,unsigned op,Q27Paint *paint)
 {
     Mac27 *q=g->posix->graphics;
     Q27Surface *s=&c->surface;
@@ -312,10 +313,6 @@ q27_render(M20Graph *g,Q27Context *c,Q27Path *path,unsigned op,Q27Paint *paint)
     int clip=op==QClip || op==QEOClip;
     uint64_t addr;
     Q27Point pt;
-    if(op==QStroke){
-        if(!q27_stroke_path(q,path,st))return 0;
-        path=&q->outline;
-    }
     if(clip){
         if(!st->clip){
             st->clip=q27_alloc(q,bytes);
@@ -325,15 +322,15 @@ q27_render(M20Graph *g,Q27Context *c,Q27Path *path,unsigned op,Q27Paint *paint)
         q->clips++;
     }else{
         q->draws++;
-        if(!q27_charge(q,path->n))return 0;
-        if(!q27_bounds(path,w,h,&left,&bottom,&right,&top))return 1;
+        if(!q27_charge(q,count))return 0;
+        if(!q27_bounds(points,count,w,h,&left,&bottom,&right,&top))return 1;
     }
     span=right-left;
-    if(!q27_charge(q,(top-bottom)*(span+(st->aa?4:1)*path->n)))return 0;
+    if(!q27_charge(q,(top-bottom)*(span+(st->aa?4:1)*count)))return 0;
     color=op==QStroke?st->stroke:st->fill;
     mode=op==QClear?16:st->blend;
     for(y=bottom;y<top;y++){
-        if(!q27_scan(q,path,left,span,y,op==QEven || op==QEOClip,st->aa))return 0;
+        if(!q27_scan(q,points,count,left,span,y,op==QEven || op==QEOClip,st->aa))return 0;
         addr=s->address+(h-1-y)*s->stride+left*s->bpp;
         dirty=0;
         for(x=left;x<right;x++){
@@ -357,4 +354,15 @@ q27_render(M20Graph *g,Q27Context *c,Q27Path *path,unsigned op,Q27Paint *paint)
         if(dirty && !m22_copy(g,addr,q->row,span*s->bpp,PgW))return 0;
     }
     return 1;
+}
+
+static int
+q27_render(M20Graph *g,Q27Context *c,Q27Path *path,unsigned op,Q27Paint *paint)
+{
+    Mac27 *q=g->posix->graphics;
+    if(op==QStroke){
+        if(!q27_stroke_path(q,path,c->states+c->level))return 0;
+        path=&q->outline;
+    }
+    return q27_raster(g,c,path->v,path->n,op,paint);
 }
