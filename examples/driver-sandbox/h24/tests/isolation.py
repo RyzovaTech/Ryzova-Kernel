@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """H24 admission and fresh review with real port processes and H22/H23 regressions."""
+from pathlib import Path
 import unittest
 
 import health
@@ -160,12 +161,25 @@ class Isolation(health.Health):
         self.stop()
 
     def test_replacement_preserves_isolation(self):
+        def channels():
+            directory = Path(f"/proc/{self.proc.pid}/fd")
+            targets = (str(fd.readlink()) for fd in directory.iterdir())
+            return [name for name in targets if name.startswith("socket:[")]
+
         self.supervise(plan.FOUR)
         self.isolate()
+        original = channels()
+        self.assertEqual(len(original), 4)
         self.kill()
+        surviving = channels()
+        self.assertEqual(len(surviving), 3)
+        self.assertTrue(set(surviving) < set(original))
         self.expect("DENIED resume slot=1 unavailable", self.send("resume 1"))
         path = self.vacant()
         self.replace()
+        replaced = channels()
+        self.assertEqual(len(replaced), 4)
+        self.assertEqual(set(original) & set(replaced), set(surviving))
         path.unlink()
         self.expect("state=ready ticket=r-t1-1")
         self.held("grant 1 r-t1-1 pointer.v1")

@@ -396,8 +396,9 @@ launch(int i)
 		close(pair[0]);
 		return -1;
 	}
-	p->pid = pid;
+	/* Take ownership of the parent channel before marking the slot live. */
 	p->fd = pair[0];
+	p->pid = pid;
 #ifdef H17_RUNTIME
 	memset(&p->stream, 0, sizeof p->stream);
 	p->stream.slot = i+1;
