@@ -22,7 +22,10 @@ static int vol_open(Volume *v, ResourceHost *h, int writable, unsigned int waits
     close(fd);
     if(n<=0 || n>=sizeof ctl-1)return 0;
     ctl[n]=0;
-    if(v->page_size==VOL_MAX_PAGE){
+    if(v->packed){
+        if(strncmp(ctl,"inquiry QEMU    RYZOVA-L23 ",27) ||
+           !strstr(ctl,"\ngeometry 9437312 512\npart data 0 9437312\nbinding sd0 virtio\n"))return 0;
+    }else if(v->page_size==VOL_MAX_PAGE){
         if(strncmp(ctl,"inquiry QEMU    RYZOVA-L22 ",27) ||
            !strstr(ctl,"\ngeometry 2621568 512\npart data 0 2621568\nbinding sd0 virtio\n"))return 0;
     }else if(strncmp(ctl,"inquiry QEMU    RYZOVA-L21 ",27) ||
@@ -58,7 +61,7 @@ static int vol_open(Volume *v, ResourceHost *h, int writable, unsigned int waits
         v->waits++;
     }
     return !fstat(v->fd,&st) && S_ISREG(st.st_mode) && st.st_nlink==1 &&
-           st.st_size==2*(VOL_META+VOL_FILES*v->limit);
+           st.st_size>=0 && (uint64_t)st.st_size==2*(VOL_META+(uint64_t)VOL_FILES*v->limit);
 }
 static int vol_flush(Volume *v)
 {
@@ -72,5 +75,6 @@ static void vol_close(Volume *v)
     if(v->raw>=0)close(v->raw);
     if(v->lease>=0)close(v->lease);
 #endif
+    free(v->cache);
     free(v);
 }

@@ -82,6 +82,10 @@ int main(int argc,char **argv)
             if(resources.store_path || first+1>=argc || argv[first+1][0]!='/')return 64;
             resources.store_path=argv[first+1];first+=2;
         }
+        else if(!strcmp(argv[first],"--volume-cache")){
+            if(resources.cache_volume)return 64;
+            resources.cache_volume=1;first++;
+        }
         else if(!strcmp(argv[first],"--volume-wait")){
             if(resources.wait_volume)return 64;
             resources.wait_volume=1;first++;
