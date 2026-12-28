@@ -5,6 +5,9 @@
 #include <libc.h>
 #else
 #include <stdio.h>
+#ifdef H24_RUNTIME
+#include <unistd.h>
+#endif
 #include <string.h>
 #define print printf
 #endif
@@ -378,6 +381,21 @@ command(char *line, int *ok)
 #ifdef H17_RUNTIME
 	if(n == 1 && !strcmp(a[0], "recover"))
 		return recover(slots);
+#ifdef H24_RUNTIME
+	/* Only the supervisor can send this private, argument-free verb.
+	 * Recheck this attachment without consuming or renewing its restart
+	 * allowance. A transition to Ready discards any unused grant. */
+	if(n == 1 && !strcmp(a[0], "resume")){
+		s = slots;
+		if(!s->match.id || (s->state != Ready && s->state != Granted))
+			return report(s);
+		if(!current(s))
+			return changed(s);
+		if(!rereview(s, Ready))
+			return 0;
+		return s->state == Ready ? H24Confirmed : 1;
+	}
+#endif
 #endif
 	if(n < 3 || !(slot = h6address(a[1])))
 		goto denied;
@@ -417,7 +435,7 @@ Guardmain(int argc, char **argv)
 {
 	Slot *s;
 	char chunk[128], line[H9Line];
-	int i, j, n, ok, used, bad;
+	int i, j, n, ok, used, bad, result;
 
 	if(argc < 4 || argc > 2+2*H2MaxWorkers || argc%2 ||
 	   strcmp(argv[1], "guard") || !h8dedicated())
@@ -447,11 +465,20 @@ Guardmain(int argc, char **argv)
 		for(i = 0; i < n; i++){
 			if(chunk[i] == '\n'){
 				line[used] = 0;
+				result = 1;
 				if(bad)
 					print("H16_DENIED line\n");
-				else if(!command(line, &ok))
+				else
+					result = command(line, &ok);
+				if(!result)
 					goto done;
 #ifdef H17_RUNTIME
+#ifdef H24_RUNTIME
+				if(result == H24Confirmed){
+					if(write(0, "=", 1) != 1)
+						goto done;
+				}else
+#endif
 				if(!h10done())
 					goto done;
 #endif

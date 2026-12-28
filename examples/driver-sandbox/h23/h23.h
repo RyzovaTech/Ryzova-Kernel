@@ -9,6 +9,9 @@ enum {
 	H23Attach, H23Probe, H23Timeout, H23Abort, H23Review, H23Restored,
 	H23Block, H23Success,
 	H23Detach, H23Loss, H23Replace,
+#ifdef H24_RUNTIME
+	H24Isolate, H24Resume, H24Refused,
+#endif
 	H23Auto, H23Operator, H23Limit, H23Repeat, H23Complete,
 	H23Events,
 	H23Wire = 128,
@@ -24,4 +27,10 @@ int h23command(char*, int);
 char *h23location(int, int*, int*);
 int h23groupof(int);
 char *h23state(int);
+#ifdef H24_RUNTIME
+/* Distinct from an ordinary outstanding command (1) and from the
+ * stream's normal ACK (1) and output-only return (2). */
+enum { H24Await = 2, H24Confirmed = 3 };
+char *h24isolation(int);
+#endif
 #endif

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# From examples/driver-sandbox/h2 run mk -f ../h24/mkfile h24usb
+<../h23/mkfile
+H24FLAGS=$H23FLAGS -DH24_RUNTIME
+H24USB=h24main.$O h24manager.$O h24route.$O h24groups.$O h24guard.$O h24health.$O h20profiles.$O h22plan.$O h19walk.$O h19key.$O h16framework.$O h20drivers.$O h20broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+h24main.$O: native.c $H23HEADERS
+	$CC $H24FLAGS -DH2_QEMU -o $target native.c
+
+h24manager.$O: $H10/manager.c $H23HEADERS
+	$CC $H24FLAGS -o $target $H10/manager.c
+
+h24route.$O: $H17/route.c $H23HEADERS
+	$CC $H24FLAGS -o $target $H17/route.c
+
+h24groups.$O: $H18/groups.c $H23HEADERS
+	$CC $H24FLAGS -o $target $H18/groups.c
+
+h24guard.$O: $H16/guard.c $H23HEADERS
+	$CC $H24FLAGS -o $target $H16/guard.c
+
+h24health.$O: $H23/health.c $H23HEADERS
+	$CC $H24FLAGS -o $target $H23/health.c
+
+h24usb: h7worker h11worker $H24USB $H5COMMON
+	$LD -o $target $H24USB $H5COMMON
+
+clean24:V:
+	rm -f h24usb h24main.$O h24manager.$O h24route.$O h24groups.$O h24guard.$O h24health.$O

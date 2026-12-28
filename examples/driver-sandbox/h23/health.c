@@ -18,6 +18,9 @@ struct Entry {
 static char *events[H23Events] = {
 	"attach", "probe-failed", "usb-timeout", "abort", "review", "restored",
 	"blocked", "success", "detach", "broker-lost", "replacement",
+#ifdef H24_RUNTIME
+	"isolate", "resume", "resume-refused",
+#endif
 	"automatic", "operator", "manual-limit", "repeat", "complete",
 };
 static int ports[H10Ports][H23Events];
@@ -117,11 +120,19 @@ health(int slot, int count)
 		state = h23location(i, &hub, &port);
 		h10print("H23_PORT slot=%d group=%d hub=%d port=%d broker=%s binding=%s "
 			"attaches=%d probes_failed=%d timeouts=%d aborts=%d reviews=%d restored=%d "
-			"blocks=%d successes=%d disconnects=%d losses=%d replacements=%d\n",
+			"blocks=%d successes=%d disconnects=%d losses=%d replacements=%d"
+#ifdef H24_RUNTIME
+			" isolation=%s isolations=%d resumes=%d refused=%d"
+#endif
+			"\n",
 			i+1, g, hub, port, state, binding[i] ? binding[i] : "waiting",
 			c[H23Attach], c[H23Probe], c[H23Timeout], c[H23Abort], c[H23Review],
 			c[H23Restored], c[H23Block], c[H23Success], c[H23Detach],
-			c[H23Loss], c[H23Replace]);
+			c[H23Loss], c[H23Replace]
+#ifdef H24_RUNTIME
+			, h24isolation(i), c[H24Isolate], c[H24Resume], c[H24Refused]
+#endif
+			);
 	}
 	for(g = 1; g <= H10Ports; g++){
 		if(!(seen & (1<<g)))
