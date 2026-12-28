@@ -48,6 +48,13 @@ q27_copy_path(Mac27 *q,Q27Path *path,int writable,Mac21Word *r)
 }
 
 static int
+q27_transform_copy(Mac27 *q,Q27Path *path,const Q27Matrix *m,int writable,Mac21Word *r)
+{
+    q->temp.n=0;
+    return q27_append(&q->temp,path,m) && q27_copy_path(q,&q->temp,writable,r);
+}
+
+static int
 q27_many(M20Graph *g,Q27Path *p,const Q27Matrix *m,uint64_t addr,uint64_t count,int lines)
 {
     double v[4];
@@ -57,7 +64,7 @@ q27_many(M20Graph *g,Q27Path *p,const Q27Matrix *m,uint64_t addr,uint64_t count,
     for(i=0;i<count;i++){
         if(!q27_numbers(g,addr+8*i*n,v,n))return 0;
         if(lines){
-            if(!q27_vertex(p,q27_map(m,v[0],v[1]),i?0:QMove))return 0;
+            if(!q27_vertex(p,q27_map(m,v[0],v[1]),!i || (lines==2 && !(i&1))?QMove:0))return 0;
         }else if(!q27_rect(p,m,v))return 0;
     }
     return 1;
@@ -130,7 +137,7 @@ q27_state(M20Graph *g,Q27State *s,const char *op,uint64_t arg)
     if(!strcmp(op,"SetShouldAntialias"))s->aa=(arg&255)!=0;
     else if(!strcmp(op,"SetInterpolationQuality") && (unsigned)arg<=4)s->interpolation=arg;
     else if(!strcmp(op,"SetBlendMode")){
-        if((unsigned)arg>2 && ((unsigned)arg<16 || (unsigned)arg>27 || (unsigned)arg==26))return 0;
+        if((unsigned)arg>11 && ((unsigned)arg<16 || (unsigned)arg>27 || (unsigned)arg==26))return 0;
         s->blend=arg;
     }else if(!strcmp(op,"SetLineCap") && (unsigned)arg<=2)s->cap=arg;
     else if(!strcmp(op,"SetLineJoin") && (unsigned)arg<=2)s->join=arg;
@@ -192,18 +199,18 @@ q27_make_gradient(M20Graph *g,Mac21Word *a,Mac21Word *r)
 }
 
 static int
-q27_paint(M20Graph *g,Q27Context *c,Mac21Word *a,int blit)
+q27_paint(M20Graph *g,Q27Context *c,Mac21Word *a,unsigned mode)
 {
     Mac27 *q=g->posix->graphics;
     Q27State *s=c->states+c->level;
-    Q27Value *v=q27_get(q,a[1],blit?QImage:QGradient);
+    Q27Value *v=q27_get(q,a[1],mode==QBlit?QImage:QGradient);
     Q27Paint paint;
-    double *r=paint.rect,box[4],norm;
+    double *r=paint.rect,box[4],norm,stops[6];
     if(!v)return 0;
     memset(&paint,0,sizeof paint);
     if(!q27_inverse(&s->ctm,&paint.inv))return 1;
     q->temp.n=0;
-    if(blit){
+    if(mode==QBlit){
         paint.image=v->ptr;
         if(!q27_box(g,r) || !q27_rect(&q->temp,&s->ctm,r))return 0;
         if(q27_abs(r[2])<1e-10 || q27_abs(r[3])<1e-10)return 1;
@@ -211,16 +218,28 @@ q27_paint(M20Graph *g,Q27Context *c,Mac21Word *a,int blit)
     }else{
         paint.gradient=v->ptr;
         paint.flags=a[2];
-        if((paint.flags&~3U) || !q27_numbers(g,0,r,4))return 0;
+        if(paint.flags&~3U)return 0;
+        if(mode==QRadial){
+            if(!q27_numbers(g,0,stops,6) || stops[2]<0 || stops[5]<0)return 0;
+            r[0]=stops[0];r[1]=stops[1];r[2]=stops[3];r[3]=stops[4];
+            paint.radius=stops[2];
+            paint.dr=stops[5]-stops[2];
+            paint.radial=1;
+        }else if(!q27_numbers(g,0,r,4))return 0;
         r[2]-=r[0];r[3]-=r[1];
         norm=r[2]*r[2]+r[3]*r[3];
-        if(norm<1e-12)return 1;
-        r[2]/=norm;r[3]/=norm;
+        if(mode==QRadial){
+            if(!norm && !paint.dr)return 1;
+            paint.quadratic=norm-paint.dr*paint.dr;
+        }else{
+            if(norm<1e-12)return 1;
+            r[2]/=norm;r[3]/=norm;
+        }
         box[0]=box[1]=0;box[2]=c->surface.w;box[3]=c->surface.h;
         if(!q27_rect(&q->temp,&q27_identity,box))return 0;
         q->gradients++;
     }
-    return q27_render(g,c,&q->temp,blit?QBlit:QLinear,&paint);
+    return q27_render(g,c,&q->temp,mode,&paint);
 }
 
 static int
@@ -229,6 +248,7 @@ q27_draw(M20Graph *g,Q27Context *c,const char *op,Mac21Word *a,Mac21Word *r)
     Mac27 *q=g->posix->graphics;
     Q27State *s=c->states+c->level;
     Q27Path *p=&c->path;
+    Q27Matrix inv;
     double rect[4],old=s->width;
     unsigned mode;
     int ok;
@@ -236,9 +256,23 @@ q27_draw(M20Graph *g,Q27Context *c,const char *op,Mac21Word *a,Mac21Word *r)
     if(!strcmp(op,"Flush") || !strcmp(op,"Synchronize"))return 1;
     if(!strcmp(op,"BeginPath")){p->n=0;return 1;}
     if(!strcmp(op,"IsPathEmpty")){*r=p->n==0;return 1;}
-    if(!strcmp(op,"CopyPath"))return !p->n || q27_copy_path(q,p,0,r);
-    if(!strcmp(op,"DrawImage") || !strcmp(op,"DrawLinearGradient"))
-        return q27_paint(g,c,a,op[4]=='I');
+    if(!strcmp(op,"CopyPath")){
+        /* The context stores device coordinates, CGPath uses user space. */
+        return !p->n || (q27_inverse(&s->ctm,&inv) && q27_transform_copy(q,p,&inv,0,r));
+    }
+    if(!strcmp(op,"ReplacePathWithStrokedPath")){
+        if(!q27_stroke_path(q,p,s))return 0;
+        memmove(p,&q->outline,sizeof *p);
+        return 1;
+    }
+    if(!strcmp(op,"StrokeLineSegments")){
+        q->temp.n=0;
+        return !(a[2]&1) && q27_many(g,&q->temp,&s->ctm,a[1],a[2],2) &&
+               q27_render(g,c,&q->temp,QStroke,NULL);
+    }
+    if(!strcmp(op,"DrawImage"))return q27_paint(g,c,a,QBlit);
+    if(!strcmp(op,"DrawLinearGradient"))return q27_paint(g,c,a,QLinear);
+    if(!strcmp(op,"DrawRadialGradient"))return q27_paint(g,c,a,QRadial);
     if(!strcmp(op,"ResetClip")){
         q27_free(q,s->clip,c->surface.w*c->surface.h*2);
         s->clip=NULL;

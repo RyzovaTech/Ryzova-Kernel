@@ -7,7 +7,7 @@ enum {
     M27Memory=16*1024*1024, M27Work=64*1024*1024,
     QSpace=1, QContext, QPath, QImage, QGradient, QColor,
     QMove=1, QClose=2, QFill=0, QEven=1, QStroke=2, QClip=3,
-    QEOClip=4, QClear=5, QBlit=6, QLinear=7
+    QEOClip=4, QClear=5, QBlit=6, QLinear=7, QRadial=8
 };
 #define M27Handle UINT64_C(0x7b0000000000)
 #define M27Range UINT64_C(0x100000000)
@@ -43,7 +43,9 @@ static const char *m27_names[]={
     "ContextAddArc","PathAddArc","PathAddRoundedRect","PathCreateWithRect",
     "PathCreateWithEllipseInRect","PathCreateWithRoundedRect","ContextSetLineDash",
     "ContextAddRects","ContextAddLines","PathAddRects","PathAddLines","ContextFillRects",
-    "ContextClipToRects"
+    "ContextClipToRects","ContextDrawRadialGradient","ContextReplacePathWithStrokedPath",
+    "PathCreateCopyByTransformingPath","PathCreateMutableCopyByTransformingPath",
+    "ContextStrokeLineSegments"
 };
 #define M27Calls (sizeof m27_names/sizeof m27_names[0])
 
@@ -98,7 +100,8 @@ struct Q27Paint {
     Q27Gradient *gradient;
     Q27Matrix inv;
     double rect[4];
-    unsigned flags;
+    double radius,dr,quadratic;
+    unsigned flags,radial;
 };
 struct Q27Cross { double x; int winding; };
 struct Mac27 {
