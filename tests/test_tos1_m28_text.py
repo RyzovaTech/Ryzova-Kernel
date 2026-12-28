@@ -291,7 +291,8 @@ class Typography(DemandFixture):
         self.assertEqual(out,struct.pack('<dd',12,0))
         self.assertEqual(s['text_fonts'],2)
 
-    def test_arm64_font_size_and_double_return(self):
+    @staticmethod
+    def arm_metrics():
         # Size in D0, CGFont in X0, optional pointers in X1 and X2.
         # Save the returned width independently of the CGSize output array.
         code,imports=[0xaa1e03f3],[]
@@ -336,9 +337,11 @@ class Typography(DemandFixture):
         imm(0,0)
         mov(30,19)
         code.append(0xd65f03c0)
-        app=dy.image(dy.words(*code),needs=[CT,cg.CG,CF,dy.SYSTEM],imports=imports,arm=True,
+        return dy.image(dy.words(*code),needs=[CT,cg.CG,CF,dy.SYSTEM],imports=imports,arm=True,
                      data=struct.pack('<d3H',16,2,3,4).ljust(128,b'\0')+font)
-        out,s=self.guest(app)
+
+    def test_arm64_font_size_and_double_return(self):
+        out,s=self.guest(self.arm_metrics())
         self.assertEqual((out,s['cpu']),(struct.pack('<7d',12,0,6,0,12,0,30),'arm64'))
 
     @unittest.skipUnless(os.getenv('MAC_M8_REFERENCES'), 'Mac reference pair required')

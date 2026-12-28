@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Ordinary pc64 boot. No access to a dedicated volume or USB controller.
+if(ryz open --demand 1 --mac-profile graphics font19 >denied19 >[2]deny19.log) exit k19implicit
+! test -s denied19 && grep -s 'reason=unsupported-framework' deny19.log || exit k19type
+grep -s 'remaining=0 steps=0 ' deny19.log && echo K19_REFUSAL_OK || exit k19steps
+
+mkdir sheets19 || exit k19mkdir
+ryz open --demand 1 --mac-profile text arm19 >metrics19 >[2]arm19.log || { cat arm19.log; exit k19arm }
+cmp widths19 metrics19 && grep -s 'cpu=arm64 ' arm19.log || exit k19widths
+ryz open --demand 1 --mac-profile text font19 >sheets19/sheet >[2]font19.log || { cat font19.log; exit k19font }
+grep 'text_drawn=4 text_contours=6 .*text_left=0' font19.log && grep -s 'remaining=0 .*code=0' font19.log && echo K19_M28_OK || exit k19leak
+
+# Exercise the same two views at offset zero in /tmp. The hosted K19 test
+# uses the full 4 GiB + 64 KiB offset, as does the dedicated W27 guest.
+cp sheets19/sheet original19 || exit k19copy
+ryz plan --win-cow data sheets19/sheet views0.exe >plan19 || exit k19plan
+grep -s 'mode=win-cow display=off read=file' plan19 || exit k19scope
+ryz open --win-cow data sheets19/sheet views0.exe -output-dir ignored19 >sheets19/views >[2]win19.log || { cat win19.log; exit k19views }
+cmp original19 sheets19/sheet && ! test -e ignored19 && echo K19_W27_OK || exit k19private
+
+root19=`{pwd}
+check19=(compact-linux -r --vm-cow 1000000 -M 'r:/home/share='^$root19/sheets19)
+$check19 ./proof19 >[2]proof19.log || { cat proof19.log; exit k19check }
+grep -s 'status=0 exited=1 exit=0 ' proof19.log || exit k19result
+echo extra >>sheets19/views || exit k19append
+if($check19 ./proof19 >[2]bad19.log) exit k19length
+grep -s 'status=0 exited=1 exit=1 ' bad19.log && echo K19_PROOF_OK || exit k19reject
+
+# The large L22 profile must never silently turn a directory into a volume.
+v19=(compact-linux -r --vm-cow 1000000 --job-locks --store-lock /data --store-mib 160 -M 'rw:/data='^$root19/db17)
+if($v19 ./proof19 >[2]missing19.log) exit k19volume
+grep -s 'volume requires --store-mib' missing19.log || exit k19permission
+if($v19 --volume --volume-wait ./proof19 >[2]regular19.log) exit k19directory
+grep -s 'store lock unavailable or invalid grant' regular19.log && cmp frame27 db17/frame && ! test -e db17/.ryz-store-lock && echo K19_L22_OK || exit k19disk
+
+@{
+	cd examples/driver-sandbox/h2 || exit k19lab
+	mk -f ../h24/mkfile h24usb >build24.log >[2=1] || { tail -n 20 build24.log; exit k19mk }
+	for(mode in scan guard){
+		if(./h24usb $mode >lab24.log) exit k19access
+		grep -s '^H19_DENIED use scan or guard in dedicated USB guest$' lab24.log || exit k19profile
+	}
+	echo K19_H24_OK
+} || exit k19usb

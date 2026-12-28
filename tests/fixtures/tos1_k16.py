@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build the K16 through K18 offline workloads for the same source-built pc64 guest."""
+"""Build the K16 through K19 offline workloads for the same source-built pc64 guest."""
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT/'scripts'), str(ROOT/'tests')]
 from phase9_process import FLAGS
+from tos1_k19 import inputs as inputs19
 from compact_windows_w24_outputs import EXPECTED, fixture
 from compact_windows_w25_results import fixture as copy_client, OUT, ERR
 from compact_windows_w26_views import fixture as mapped_editor, INPUT, EXPECTED as EDITED, PATCH
@@ -55,6 +56,8 @@ def build(archive):
         for source, name in [('tos1_l20_store.c', 'store20'), ('tos1_k17_bitmap.c', 'bitmap17')]:
             subprocess.run(['cc', *FLAGS, 'tests/fixtures/compact_process_start.S',
                             'tests/fixtures/'+source, '-o', work/name], cwd=ROOT, check=True)
+            out.add(work/name, name)
+        for name in inputs19(work):
             out.add(work/name, name)
         program, output = foundation()
         graphics, frame = bitmap()

@@ -6,7 +6,7 @@ struct CorePlan {
 	char path[WorkPath+2];
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
-	int input, stream, macprofile;
+	int input, stream, macprofile, wincow;
 	char *program;
 	int ndll, forwarders;
 	char *dll[K9Libraries];
@@ -56,6 +56,8 @@ corename(char *s, int env)
 	return 1;
 }
 
+#include "wincow.h"
+
 /* The Windows service reserves one of its 256 UTF-16 units for NUL. */
 static int
 corevalue(char *value)
@@ -104,6 +106,14 @@ coreparse(CorePlan *p, int argc, char **argv)
 			if(p->dir || ++i >= argc)
 				return "expected one --read-dir DIR";
 			p->dir = argv[i];
+		}else if(!strcmp(s, "--win-cow")){
+			if(p->file || i+2 >= argc)
+				return "expected one --win-cow NAME FILE";
+			p->alias = argv[++i];
+			p->file = argv[++i];
+			p->wincow = 1;
+			if(!cowalias(p->alias))
+				return "invalid Windows private view basename";
 		}else if(!strcmp(s, "--read-file")){
 			if(p->file || i+2 >= argc)
 				return "expected one --read-file NAME FILE";
@@ -113,7 +123,7 @@ coreparse(CorePlan *p, int argc, char **argv)
 				return "invalid read-only guest basename";
 		}else if(!strcmp(s, "--mac-profile")){
 			if(p->macprofile || ++i >= argc || !(p->macprofile = maclevel(argv[i])))
-				return "expected one --mac-profile posix|vfs|ipc|dispatch|foundation|graphics";
+				return "expected one --mac-profile posix|vfs|ipc|dispatch|foundation|graphics|text";
 		}else if(!strcmp(s, "--dll")){
 			if(p->ndll == K9Libraries || ++i >= argc || !*argv[i] || strlen(argv[i]) >= WorkPath)
 				return "expected up to four --dll PATH grants";
@@ -238,6 +248,18 @@ corecheck(CorePlan *p, char *requested)
 	}
 	if(p->ndll && (!w->demand || strcmp(target, "windows")))
 		return "--dll requires Windows --demand";
+	if(p->wincow){
+		if(strcmp(target, "windows") || strcmp(w->cpu, "amd64") ||
+		   p->display || p->libs || p->dir || p->key || p->input || p->stream ||
+		   p->pages || p->memory || p->macprofile)
+			return "--win-cow requires a standalone AMD64 Windows CLI";
+		if(strlen(p->file) >= WorkPath || !cowsource(p->file))
+			return "expected a regular source of at most 8 GiB";
+		if(!cowargs(p))
+			return "invalid Windows module or command line";
+		w->mode = "win-cow";
+		return 0;
+	}
 	if(p->macprofile){
 		if(!w->demand || strcmp(target, "macos") || w->bundle || w->base)
 			return "--mac-profile requires --demand and a thin Mach-O executable";
@@ -356,7 +378,20 @@ corevector(CorePlan *p, char ***result)
 		v[n++] = "/amd64/bin/ryzgui";
 		v[n++] = p->display;
 	}
-	if(p->image.demand){
+	if(p->wincow){
+		v[n++] = "/amd64/bin/compact-windows";
+		v[n++] = "-scale";
+		v[n++] = "-cli";
+		v[n++] = "-b";
+		v[n++] = "16777216";
+		v[n++] = "-workdir";
+		v[n++] = ".";
+		v[n++] = "-cow-file";
+		v[n++] = p->alias;
+		v[n++] = p->file;
+		v[n++] = "-stdio";
+		v[n++] = "-argv";
+	}else if(p->image.demand){
 		v[n++] = !strcmp(target, "linux") ? "/amd64/bin/compact-linux" :
 		         !strcmp(target, "windows") ? "/amd64/bin/compact-windows" :
 		         "/amd64/bin/compact-macos-m8";
