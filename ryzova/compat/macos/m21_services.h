@@ -39,7 +39,16 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
     unsigned n=0,index;
     uint64_t at=args[0];
     int action;
-    if(pc==MAC25_RETURN)return m25_resume(g,args,result);
+    if(pc==MAC25_RETURN){
+        Mac25 *d=g->posix?g->posix->dispatch:NULL;
+        if(d && d->depth && d->frames[d->depth-1].kind==M25AppKit)
+            return m30_resume(g,args,result);
+        return m25_resume(g,args,result);
+    }
+    if(g->posix && g->posix->desktop && pc>=M31Base)
+        return m31_invoke(g,pc,args,result);
+    if(g->posix && g->posix->ui && pc>=M30Base)
+        return m30_invoke(g,pc,args,result);
     if(g->posix && g->posix->animation && pc>=M29Base)
         return m29_invoke(g,pc,args,result);
     if(g->posix && g->posix->text && pc>=M28Base)
@@ -112,6 +121,7 @@ m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
         m->r[4]=sp;
         m->r[7]=args[0];
         m->r[6]=args[1];
+        m->r[2]=args[2];
         m->ip=result;
         return CW_OK;
     }

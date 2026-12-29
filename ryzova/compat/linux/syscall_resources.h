@@ -160,7 +160,8 @@ int ryz_resources_install(RyzLinuxWorld *w)
     if(r->store && (!w->job_locks || r->store>r->count))return 0;
     if(r->store_mib && (!r->store || w->large_jobs!=RYZ_COW_PROFILE ||
        r->store_mib<2 || (r->store_mib>8 && r->store_mib!=16 &&
-        r->store_mib!=RYZ_STORE_MIB_V2 && r->store_mib!=RYZ_STORE_MIB_MAX)))return 0;
+        r->store_mib!=RYZ_STORE_MIB_V2 && r->store_mib!=RYZ_STORE_MIB_V3 &&
+       r->store_mib!=RYZ_STORE_MIB_MAX)))return 0;
     if(!w->root_tree || !r->count || r->count>RYZ_FS_MOUNTS || !r->mounts || r->view_count>16U || (r->view_count && !r->views))return 0;
     mask=(1U<<r->count)-1;
     for(i=0;i<r->count;i++)if(!resource_valid_path(r->mounts[i].path) || !r->mounts[i].call || !(r->mounts[i].rights&1) || (r->mounts[i].rights&~3U))return 0;

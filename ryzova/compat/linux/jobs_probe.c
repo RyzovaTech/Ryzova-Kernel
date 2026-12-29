@@ -86,9 +86,9 @@ int main(int argc,char **argv)
             if(resources.cache_volume)return 64;
             resources.cache_volume=1;first++;
         }
-        else if(!strcmp(argv[first],"--volume-wait")){
+        else if(!strcmp(argv[first],"--volume-wait") || !strcmp(argv[first],"--volume-retry")){
             if(resources.wait_volume)return 64;
-            resources.wait_volume=1;first++;
+            resources.wait_volume=!strcmp(argv[first],"--volume-retry")?2:1;first++;
         }
         else if(!strcmp(argv[first],"--volume")){
             if(resources.volume)return 64;

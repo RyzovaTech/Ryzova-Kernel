@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Launcher-private descriptors. Only the prelabelled second QEMU test
  * disk qualifies. The ELF chooses neither the device nor the command. */
+/* Retry only a busy lease before reading metadata or executing code. */
+static unsigned int vol_delay(unsigned int waits,unsigned int attempt)
+{
+    if(waits<=500)return 10;
+    return attempt<4?10U<<attempt:100;
+}
 #ifdef RYZ_PLAN9
 static int vol_open(Volume *v, ResourceHost *h, int writable, unsigned int waits)
 {
@@ -13,7 +19,7 @@ static int vol_open(Volume *v, ResourceHost *h, int writable, unsigned int waits
         v->lease=create("#s/compact-linux-l21",OWRITE|OEXCL|ORCLOSE,0600);
         if(v->lease>=0)break;
         if(v->waits>=waits || host_error()!=-17)return 0;
-        sleep(10);
+        sleep(vol_delay(waits,v->waits));
         v->waits++;
     }
     fd=open("#S/sd01/ctl",OREAD);
@@ -22,7 +28,10 @@ static int vol_open(Volume *v, ResourceHost *h, int writable, unsigned int waits
     close(fd);
     if(n<=0 || n>=sizeof ctl-1)return 0;
     ctl[n]=0;
-    if(v->packed){
+    if(v->meta==VOL_META_V4){
+        if(strncmp(ctl,"inquiry QEMU    RYZOVA-L24 ",27) ||
+           !strstr(ctl,"\ngeometry 18874624 512\npart data 0 18874624\nbinding sd0 virtio\n"))return 0;
+    }else if(v->packed){
         if(strncmp(ctl,"inquiry QEMU    RYZOVA-L23 ",27) ||
            !strstr(ctl,"\ngeometry 9437312 512\npart data 0 9437312\nbinding sd0 virtio\n"))return 0;
     }else if(v->page_size==VOL_MAX_PAGE){
@@ -57,11 +66,11 @@ static int vol_open(Volume *v, ResourceHost *h, int writable, unsigned int waits
     if(v->fd<0)return 0;
     while(flock(v->fd,LOCK_EX|LOCK_NB)){
         if(errno!=EWOULDBLOCK || v->waits>=waits)return 0;
-        usleep(10000);
+        usleep(1000*vol_delay(waits,v->waits));
         v->waits++;
     }
     return !fstat(v->fd,&st) && S_ISREG(st.st_mode) && st.st_nlink==1 &&
-           st.st_size>=0 && (uint64_t)st.st_size==2*(VOL_META+(uint64_t)VOL_FILES*v->limit);
+           st.st_size>=0 && (uint64_t)st.st_size==2*(v->meta+(uint64_t)VOL_FILES*v->limit);
 }
 static int vol_flush(Volume *v)
 {

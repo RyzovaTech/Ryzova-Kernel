@@ -179,7 +179,7 @@ m29_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
         if(!cls){
             if(a[0]<M26Handle)return -1;
             o=m26_get(g,a[0]);
-            if(!o || o->kind<F29Layer)return -1;
+            if(!o || o->kind<F29Layer || o->kind>F29Number)return -1;
         }
         if(!strcmp(op,"_object_getClass")){
             if(cls)return -1;
@@ -214,11 +214,16 @@ m29_invoke(M20Graph *g,uint64_t pc,Mac21Word *a,Mac21Word *r)
     if(i==9){
         o=m26_get(g,a[1]);
         sel=mac26_selector(&g->io,a[2]);
+        if(p->ui && o && o->kind>=F30App)
+            return m30_stret(g,o,sel,a,r);
         ok=p->quartz && g->page==4096 && m26_as(o,F29Layer) && sel &&
            a29_rect_get(&((A29Layer *)o->bytes)->style,sel,rect) &&
            m22_copy(g,a[0],(unsigned char *)rect,sizeof rect,PgW);
         *r=a[0];
-    }else ok=a29_window(g,i,a,r);
+    }else if(i==1 && p->ui && (o=m26_get(g,a[0]))!=NULL && o->kind==F29Layer &&
+             ((A29Layer *)o->bytes)->managed)ok=0;
+    else if(p->ui && (i==2 || i==3 || i==4 || i==8) && u30_by_id(p->ui,a[0]))ok=0;
+    else ok=a29_window(g,i,a,r);
     if(!ok && !g->error)g->error="animation-service";
     return g->error?0:Mac21Return;
 }

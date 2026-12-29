@@ -23,6 +23,8 @@ import compact_macos_m26_check as m26
 import compact_macos_m27_check as m27
 import compact_macos_m28_check as m28
 import compact_macos_m29_check as m29
+import compact_macos_m30_check as m30
+import compact_macos_m31_check as m31
 
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY_ARGS, QUERY_STDOUT, RELEASE, VERSION_STDOUT
 TARGETS = {
@@ -206,6 +208,8 @@ def capture(arch, out):
               paged_graphics=m27.capture(arch, out),
               paged_text=m28.capture(arch, out),
               paged_animation=m29.capture(arch, out),
+              paged_appkit=m30.capture(arch, out),
+              paged_desktop=m31.capture(arch, out),
               objc_probe=objc.capture(arch, out),
               **{key: capture_probe(arch, out, key) for key in PROBES},
               **plist_hashes))
@@ -240,6 +244,10 @@ def audit(references, runner, out, limits):
             m28.verify(arch, directory, receipt["paged_text"])
         if "paged_animation" in receipt:
             m29.verify(arch, directory, receipt["paged_animation"])
+        if "paged_appkit" in receipt:
+            m30.verify(arch, directory, receipt["paged_appkit"])
+        if "paged_desktop" in receipt:
+            m31.verify(arch, directory, receipt["paged_desktop"])
         objc.verify(arch, directory, receipt["objc_probe"])
         for key, (probe_name, _, _, _) in PROBES.items():
             verify_probe(arch, key, (directory/probe_name).read_bytes(), receipt[key])

@@ -99,9 +99,9 @@ main(int argc, char **argv)
             if(resources->cache_volume)sysfatal("duplicate volume cache");
             resources->cache_volume=1;argi++;
         }
-        else if(!strcmp(argv[argi],"--volume-wait")){
+        else if(!strcmp(argv[argi],"--volume-wait") || !strcmp(argv[argi],"--volume-retry")){
             if(resources->wait_volume)sysfatal("duplicate wait option");
-            resources->wait_volume=1;argi++;
+            resources->wait_volume=!strcmp(argv[argi],"--volume-retry")?2:1;argi++;
         }
         else if(!strcmp(argv[argi],"--volume")){
             if(resources->volume)sysfatal("duplicate volume");
@@ -153,7 +153,7 @@ main(int argc, char **argv)
     if(resources->resources.store_mib && (!resources->store_path || config.large!=RYZ_COW_PROFILE))
         sysfatal("store MiB requires --store-lock and --vm-cow");
     if(!resource_cli_volume_valid(resources) || (resources->volume && hjfs))
-        sysfatal("volume requires --store-mib 16, 160 or 576 and excludes --hjfs-sync");
+        sysfatal("volume requires --store-mib 16, 160, 576 or 1152 and excludes --hjfs-sync");
     if(hjfs && !resources->store_path)sysfatal("hjfs sync requires --store-lock");
     if(config.large>=RYZ_VM_PROFILE)config.release=discard_pages;
     if(argi>=argc || (config.terminal && (!config.large || network.count || ryz_linux_present)) ||
@@ -161,7 +161,7 @@ main(int argc, char **argv)
        ((config.exec_count || config.max_steps || config.arena_bytes_max || stateinpath ||
          stateoutpath || network.count || network.wall_milliseconds) && !jobsmode) ||
        (!processmode && (argc-argi!=1 || args.envc!=0))){
-        fprint(2, "usage: compact-linux [--drive] [-b steps | (--large | --app | --vm | --vm-fork | --vm-cow) steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control] [--job-locks [--store-lock guest-mount [--store-mib 2..8|16|160|576 [--volume [--volume-wait] [--volume-cache]] [--wal-index name-shm]] [--hjfs-sync]]]] [-p | -j [-x guest-path[=host-ELF]] [-B arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
+        fprint(2, "usage: compact-linux [--drive] [-b steps | (--large | --app | --vm | --vm-fork | --vm-cow) steps [--console]] [-r [-M rights:guest=host-dir] [-A guest-exec:read-mask:write-mask] [-K revoke-control] [--job-locks [--store-lock guest-mount [--store-mib 2..8|16|160|576|1152 [--volume [--volume-wait|--volume-retry] [--volume-cache]] [--wal-index name-shm]] [--hjfs-sync]]]] [-p | -j [-x guest-path[=host-ELF]] [-B arena-bytes]] [-n guest-IP:port=tcp!host!port] [-t network-ms] [-R snapshot-in] [-W new-snapshot-out] [-e KEY=VALUE] [-i input-file] ELF [args...]\n");
         exits("usage");
     }
     if(rfork(RFNAMEG|RFENVG) < 0)

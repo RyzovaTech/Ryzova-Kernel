@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Single-process AMD64 terminal services. Guest handles and pointer values
+/* AMD64 terminal services. Guest handles and pointer values
  * never designate a host address, path, library or process. */
 #define CliBase UINT64_C(0x700000000000)
 #define CliHeap UINT64_C(0x710000000000)
@@ -11,8 +11,12 @@ struct CliBlock {
     unsigned length;
 };
 typedef struct CliInputs CliInputs;
+typedef struct CliChildren CliChildren;
 struct Cli {
     CliInputs *files;
+    CliChildren *children;
+    unsigned pid,feed_bytes;
+    unsigned char *feed;
     uint64_t redirected[2];
     CliBlock blocks[CliBlocks];
     unsigned committed,peak,random_bytes,received,cost;
@@ -166,12 +170,14 @@ cli_transfer(Scale *s,uint64_t at,unsigned char *buf,size_t n,unsigned right)
 }
 
 static void cli_release_files(CliInputs *);
+static void cli_release_children(CliChildren *);
 
 static void
 cli_destroy(Cli *c)
 {
     unsigned i;
     if(!c)return;
+    cli_release_children(c->children);
     for(i=0;i<CliEnvCopies;i++)free(c->env.copies[i].data);
     cli_release_files(c->files);
     for(i=0;i<CliBlocks;i++)free(c->blocks[i].data);
@@ -344,6 +350,13 @@ cli_read(Scale *s,uint64_t at,unsigned *bytes)
     if(!n)return CW_OK;
     if(n>sizeof c->src)n=sizeof c->src;
     if(n>CW_STDIN_LIMIT-c->received)n=CW_STDIN_LIMIT-c->received;
+    if(c->pid){
+        if(n>c->feed_bytes-c->received)n=c->feed_bytes-c->received;
+        if(n && !transfer(s,at,c->feed+c->received,n,CW_W))return CW_MEMORY;
+        c->received+=n;
+        *bytes=n;
+        return CW_OK;
+    }
     if(n && !transfer(s,at,NULL,n,CW_W))return CW_MEMORY;
     got=read(0,c->src,n?n:1);
     if(got<0)return CW_API;
@@ -355,6 +368,7 @@ cli_read(Scale *s,uint64_t at,unsigned *bytes)
 }
 
 #include "scale_inputs.h"
+#include "scale_children.h"
 
 /* Synchronous NT reads and writes. No events, APC, offsets or keys. */
 static int
@@ -432,6 +446,10 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         }
     }
     if(strcmp(slot->module,"kernel32.dll"))return CW_UNIMPLEMENTED;
+    if(s->cli->children || !strcmp(f,"CreateProcessW")){
+        int rc=cli_child_call(s,f,a,result);
+        if(rc!=CW_UNIMPLEMENTED)return rc;
+    }
     if(s->cli->files){
         int rc=cli_file_call(s,f,a,result);
         if(rc!=CW_UNIMPLEMENTED)return rc;
@@ -452,7 +470,8 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         putle(b,t,8);
         if(!transfer(s,a[0],b,8,CW_W))return CW_MEMORY;
     }
-    else if(!strcmp(f,"GetCurrentThreadId") || !strcmp(f,"GetCurrentProcessId"))*result=1;
+    else if(!strcmp(f,"GetCurrentThreadId"))*result=s->win.teb.thread_id;
+    else if(!strcmp(f,"GetCurrentProcessId"))*result=s->win.teb.process_id;
     else if(!strcmp(f,"GetCurrentProcess"))*result=UINT64_MAX;
     else if(!strcmp(f,"GetCurrentThread"))*result=UINT64_MAX-1;
     else if(!strcmp(f,"IsDebuggerPresent"))*result=0;
@@ -461,6 +480,10 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         unsigned n=!strcmp(f,"GetStartupInfoW")?104:16;
         memset(b,0,n);
         if(n==104)b[0]=104;
+        if(n==104 && s->cli->pid){
+            putle(b+60,0x100,4);
+            putle(b+80,SStdin,8);putle(b+88,SStdout,8);putle(b+96,SStderr,8);
+        }
         if(!transfer(s,a[0],b,n,CW_W))return CW_MEMORY;
     }
     else if(!strcmp(f,"LoadLibraryExW") || !strcmp(f,"LoadLibraryA") ||
@@ -629,6 +652,9 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         if(!transfer(s,a[3],NULL,4,CW_W))return CW_MEMORY;
         rc=cli_read(s,a[1],&n);
         if(rc)return rc;
+        if(s->cli->pid && !n && (uint32_t)a[2]){
+            *result=0;s->win.teb.last_error=109;
+        }
         putle(b,n,4);
         if(!transfer(s,a[3],b,4,CW_W))return CW_MEMORY;
     }
