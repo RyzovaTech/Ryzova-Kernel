@@ -8,7 +8,8 @@ struct CorePlan {
 	char path[WorkPath+2];
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
-	int input, stream, macprofile, wincow, nenv;
+	int input, stream, macprofile, wincow, nenv, childinput;
+	char *child, *childname;
 	char *winname[WinEnvLimit], *winvalue[WinEnvLimit];
 	char *program;
 	int ndll, forwarders;
@@ -152,6 +153,22 @@ coreparse(CorePlan *p, int argc, char **argv)
 			if(err)
 				return err;
 			i += 2;
+		}else if(!strcmp(s, "--win-child")){
+			if(p->child || i+2 >= argc)
+				return "expected one --win-child NAME.exe FILE";
+			p->childname = argv[++i];
+			p->child = argv[++i];
+			v = p->childname;
+			if(!cowalias(v) || strlen(v)<5 || !winnameequal(v+strlen(v)-4, ".exe"))
+				return "invalid Windows child basename";
+		}else if(!strcmp(s, "--win-child-input")){
+			if(p->file || i+2 >= argc)
+				return "expected one --win-child-input NAME FILE";
+			p->alias = argv[++i];
+			p->file = argv[++i];
+			p->childinput = 1;
+			if(!cowalias(p->alias))
+				return "invalid Windows child input basename";
 		}else if(!strcmp(s, "--win-cow")){
 			if(p->file || i+2 >= argc)
 				return "expected one --win-cow NAME FILE";
@@ -169,7 +186,7 @@ coreparse(CorePlan *p, int argc, char **argv)
 				return "invalid read-only guest basename";
 		}else if(!strcmp(s, "--mac-profile")){
 			if(p->macprofile || ++i >= argc || !(p->macprofile = maclevel(argv[i])))
-				return "expected one --mac-profile posix|vfs|ipc|dispatch|foundation|graphics|text|animation";
+				return "expected one --mac-profile posix|vfs|ipc|dispatch|foundation|graphics|text|animation|appkit|desktop";
 		}else if(!strcmp(s, "--dll")){
 			if(p->ndll == K9Libraries || ++i >= argc || !*argv[i] || strlen(argv[i]) >= WorkPath)
 				return "expected up to four --dll PATH grants";
@@ -274,6 +291,26 @@ corememory(CorePlan *p)
 	return 0;
 }
 
+/* Check both headers without starting a process. W29 reopens the named
+ * image and owns full PE admission and all pipe and handle checks. */
+static int
+winchildimage(char *path)
+{
+	WorkImage child;
+	int ok;
+
+	if(strlen(path) >= WorkPath || !winsource(path, (Offset)8<<30))
+		return 0;
+	memset(&child, 0, sizeof child);
+	child.demand = 1;
+	if(openimage(&child, path))
+		return 0;
+	ok = !inspect(&child) && !child.base && !child.bundle &&
+		!strcmp(child.target, "windows") && !strcmp(child.cpu, "amd64");
+	close(child.fd);
+	return ok;
+}
+
 static char*
 corecheck(CorePlan *p, char *requested)
 {
@@ -294,16 +331,21 @@ corecheck(CorePlan *p, char *requested)
 	}
 	if(p->ndll && (!w->demand || strcmp(target, "windows")))
 		return "--dll requires Windows --demand";
-	if(p->wincow || p->nenv){
+	if(p->wincow || p->nenv || p->child || p->childinput){
 		if(strcmp(target, "windows") || strcmp(w->cpu, "amd64") ||
 		   p->display || p->libs || p->dir || p->key || p->input || p->stream ||
-		   p->pages || p->memory || p->macprofile || (p->file && !p->wincow))
-			return "--win-env and --win-cow require a standalone AMD64 Windows CLI";
-		if(p->wincow && (strlen(p->file) >= WorkPath || !cowsource(p->file)))
+		   p->pages || p->memory || p->macprofile || (p->file && !p->wincow && !p->childinput))
+			return "Windows grants require a standalone AMD64 Windows CLI";
+		if(p->childinput && (!p->child || winnameequal(p->alias, p->childname) ||
+		   strlen(p->file) >= WorkPath || !winsource(p->file, 65536)))
+			return "expected a distinct child input of at most 65536 bytes with --win-child";
+		if(p->child && (p->wincow || !winchildimage(p->child)))
+			return "expected an AMD64 Windows child without --win-cow";
+		if(p->wincow && (strlen(p->file) >= WorkPath || !winsource(p->file, (Offset)8<<30)))
 			return "expected a regular source of at most 8 GiB";
 		if(!cowargs(p))
 			return "invalid Windows module or command line";
-		w->mode = p->wincow ? "win-cow" : "win-env";
+		w->mode = p->child ? "win-child" : p->wincow ? "win-cow" : "win-env";
 		return 0;
 	}
 	if(p->macprofile){
@@ -425,7 +467,7 @@ corevector(CorePlan *p, char ***result)
 		v[n++] = "/amd64/bin/ryzgui";
 		v[n++] = p->display;
 	}
-	if(p->wincow || p->nenv){
+	if(p->wincow || p->nenv || p->child || p->childinput){
 		v[n++] = "/amd64/bin/compact-windows";
 		v[n++] = "-scale";
 		v[n++] = "-cli";
@@ -436,7 +478,16 @@ corevector(CorePlan *p, char ***result)
 			v[n++] = p->winname[i];
 			v[n++] = p->winvalue[i];
 		}
-		if(p->wincow){
+		if(p->child){
+			v[n++] = "-child";
+			v[n++] = p->childname;
+			v[n++] = p->child;
+			if(p->childinput){
+				v[n++] = "-child-input";
+				v[n++] = p->alias;
+				v[n++] = p->file;
+			}
+		}else if(p->wincow){
 			v[n++] = "-workdir";
 			v[n++] = ".";
 			v[n++] = "-cow-file";
@@ -609,7 +660,7 @@ corelaunch(int argc, char **argv, int preview)
 		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
 		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s%s%s%s%s%s args=%d check=%s\n",
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
-			p.display ? p.display : "off", p.dir ? "dir" : p.file ? "file" : "none",
+			p.display ? p.display : "off", p.dir ? "dir" : p.childinput ? "child" : p.file ? "file" : "none",
 			p.objects ? (int)p.objects->n : p.ndll, p.nenv + (p.key != 0), p.pages ? p.pages : "0",
 			p.stream ? " stream=1048576" : p.input ? " stdin=65536" : "",
 			p.memory ? " memory_mib=" : "", p.memory ? p.memory : "",

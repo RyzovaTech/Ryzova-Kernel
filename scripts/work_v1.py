@@ -51,7 +51,7 @@ def integration_checks(files, url, out):
     linked_forwarder(files)
     forward_images(files)
     subprocess.run([sys.executable, '-B', 'tests/fixtures/tos1_k16.py', files/'k16.tgz'], check=True)
-    for stage in ('k16', 'k17', 'k18', 'k19', 'k20'):
+    for stage in ('k16', 'k17', 'k18', 'k19', 'k20', 'k21'):
         (files/f'{stage}.rc').write_bytes(Path(f'tests/tos1_{stage}_guest.rc').read_bytes())
     fixed = bytearray((files / 'shift.dll').read_bytes())
     struct.pack_into('<II', fixed, 0x98+152, 0, 0)
@@ -186,6 +186,7 @@ def integration_script(url):
         f'hget {url}/k18.rc >k18.rc && @{{cd k16 && . ../k18.rc}} || exit k18',
         f'hget {url}/k19.rc >k19.rc && @{{cd k16 && . ../k19.rc}} || exit k19',
         f'hget {url}/k20.rc >k20.rc && @{{cd k16 && . ../k20.rc}} || exit k20',
+        f'hget {url}/k21.rc >k21.rc && @{{cd k16 && . ../k21.rc}} || exit k21',
         'ryz inspect --large client.exe >plan || exit k10pe',
         "grep 'imports=537 delay=0 ' plan && grep -s 'execution=off' plan || exit k10imports",
         f'hget {url}/k10-mach >k10-mach || exit k10get',

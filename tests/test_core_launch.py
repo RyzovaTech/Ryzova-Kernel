@@ -91,7 +91,7 @@ class LaunchTest(unittest.TestCase):
         return data[:-1].decode().split('\0')
 
     def test_k18_profiles_both_cpus_and_literal_arguments(self):
-        levels = ['posix','vfs','ipc','dispatch','foundation','graphics','text','animation']
+        levels = ['posix','vfs','ipc','dispatch','foundation','graphics','text','animation','appkit','desktop']
         tail = ['--', '--child', '--dylib', '--graphics', '', 'මල 🚀']
         for arm in (False, True):
             name = 'data dir/--hidden'
@@ -244,6 +244,53 @@ class LaunchTest(unittest.TestCase):
             self.invoke(self.probe,'auto',*opt,target,ok=False)
         for args in (['--win-env'],['--win-env','key'],[*opt,self.pe,'X'*1024]):
             self.invoke(self.probe,'auto',*args,ok=False)
+
+    def test_k21_child_snapshot_and_settings_are_separate_from_argv(self):
+        child = ['--win-child','tile.EXE',self.pe]
+        data = ['--win-child-input','screen','data dir/input']
+        tail = ['-child','other.exe','temp','--win-child-input','secret','.', '']
+        for grant in ([],data):
+            args = [*grant,*child,'--win-env','Label','මල',self.pe,*tail]
+            vector = [BIN+'compact-windows','-scale','-cli','-b','16777216',
+                      '-env','Label','මල','-child',*child[1:]]
+            if grant:
+                vector += ['-child-input',*data[1:]]
+            self.assertEqual(self.vector(*args),vector+['-stdio','-argv','./'+self.pe,*tail])
+            out = self.invoke(self.work,'plan','auto',*args).stdout.decode()
+            read = 'child' if grant else 'none'
+            self.assertIn(f'mode=win-child display=off read={read} libs=0 env=1 ',out)
+            for private in ('tile','screen','data dir',self.pe,'Label','මල','other','secret'):
+                self.assertNotIn(private,out)
+        plain = self.vector(self.pe,*tail)
+        self.assertEqual(plain[-len(tail):],tail)
+        self.assertNotIn('-child',plain[:-len(tail)])
+
+    def test_k21_child_policy_before_admission(self):
+        child = ['--win-child','tile.exe',self.pe]
+        data = ['--win-child-input','data','data dir/input']
+        for name in ('','.exe','tile','bad.com','../bad.exe','C:app.exe','Nul.EXE','com1.exe',
+                     'x'*60+'.exe','tool.exe.', 'a/b.exe'):
+            self.invoke(self.probe,'auto','--win-child',name,self.pe,self.pe,ok=False)
+        for f in (self.elf,self.mac,'arm','missing','short','data dir'):
+            self.invoke(self.probe,'auto',*child[:2],f,self.pe,ok=False)
+            self.invoke(self.probe,'auto',*child,f,ok=False)
+        for extra in (child, [*data,*data], ['--win-child-input','TILE.EXE',data[2]],
+                      ['--win-child-input','../a',data[2]],['--win-child-input','a','data dir'],
+                      ['--win-cow',*data[1:]],['--read-file',*data[1:]],['--read-dir','.'],
+                      ['--env','x','y'],['--stdin'],['--stream'],['--gui'],['--demand','1'],
+                      ['--dll','other.dll'],['--memory','16'],['--mac-profile','desktop']):
+            self.invoke(self.probe,'auto',*child,*extra,self.pe,ok=False)
+        for args in (['--win-child'],child[:2],[*data,self.pe],[*child,*data[:2]],
+                     [*data,'--win-env','X','y',self.pe]):
+            self.invoke(self.probe,'auto',*args,ok=False)
+        (self.d/'child-link').symlink_to(self.pe)
+        self.invoke(self.probe,'auto',*child[:2],'child-link',self.pe,ok=False)
+        opts = [*child,*data[:2],'snapshot',self.pe]
+        with (self.d/'snapshot').open('wb') as f:
+            f.truncate(65536)
+            self.vector(*opts)
+            f.truncate(65537)
+            self.invoke(self.probe,'auto',*opts,ok=False)
 
     def test_routing_and_argument_boundary(self):
         tail = ['--gui', '--env', 'two words', '', 'a"b', 'end\\', '$(false)', '\n']
