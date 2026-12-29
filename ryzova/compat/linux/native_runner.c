@@ -153,7 +153,7 @@ main(int argc, char **argv)
     if(resources->resources.store_mib && (!resources->store_path || config.large!=RYZ_COW_PROFILE))
         sysfatal("store MiB requires --store-lock and --vm-cow");
     if(!resource_cli_volume_valid(resources) || (resources->volume && hjfs))
-        sysfatal("volume requires --store-mib 16, 160 or 576 and excludes --hjfs-sync");
+        sysfatal("volume requires --store-mib 16, 160, 576 or 1152 and excludes --hjfs-sync");
     if(hjfs && !resources->store_path)sysfatal("hjfs sync requires --store-lock");
     if(config.large>=RYZ_VM_PROFILE)config.release=discard_pages;
     if(argi>=argc || (config.terminal && (!config.large || network.count || ryz_linux_present)) ||
