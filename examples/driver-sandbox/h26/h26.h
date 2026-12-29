@@ -16,6 +16,7 @@ struct H26Device {
 };
 
 int h26parse(H11Probe*, H26Device*);
+int h26snapshot(int, int, int, H26Device*, H11Probe*);
 int h26read(int, int, int, H26Device*);
 int h26show(H26Device*, int, int, int, int);
 #endif

@@ -17,8 +17,8 @@ HASHES = "sha1sum -2 256 h26usb h7worker h11worker"
 READS = ["8006000100001300", "8006000200006e00", "8008000000000100"]
 
 
-def control(path):
-    """Two inspections, each reading device, configuration and active ID twice."""
+def control(path, inspections=2):
+    """Each inspection reads the device, configuration and active ID twice."""
     data = path.read_bytes()
     if data[:4] != bytes.fromhex("d4c3b2a1") or int.from_bytes(data[20:24], "little") != 220:
         raise ValueError("expected USB capture")
@@ -39,7 +39,8 @@ def control(path):
             pending = None
         else:
             raise ValueError(("control pairing", path))
-    if pending is not None or requests[-12:] != READS*4 or requests.count(READS[0]) != 4:
+    expected = READS*(2*inspections)
+    if pending is not None or requests[-len(expected):] != expected or requests.count(READS[0]) != 2*inspections:
         raise ValueError(("inspection control requests", path, requests))
     return len(requests)
 

@@ -100,7 +100,7 @@ h26parse(H11Probe *p, H26Device *out)
 }
 
 int
-h26read(int id, int hub, int port, H26Device *out)
+h26snapshot(int id, int hub, int port, H26Device *out, H11Probe *sample)
 {
 	H11Probe a, b;
 	int ok;
@@ -113,7 +113,15 @@ h26read(int id, int hub, int port, H26Device *out)
 		!memcmp(a.device, b.device, H6Device) && !memcmp(a.config, b.config, a.length) &&
 		h9here(id, hub, port) && h26parse(&a, out);
 	h8disconnect();
+	if(ok && sample)
+		*sample = a;
 	return ok;
+}
+
+int
+h26read(int id, int hub, int port, H26Device *out)
+{
+	return h26snapshot(id, hub, port, out, 0);
 }
 
 static char*

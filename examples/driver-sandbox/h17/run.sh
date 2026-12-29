@@ -14,6 +14,7 @@ health=
 isolation=
 containment=
 inspect=
+match=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
@@ -21,6 +22,7 @@ case "${1:-}" in
     --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
     --containment) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1 ;;
     --inspect) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1 ;;
+    --match) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
     --isolation) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
@@ -67,6 +69,10 @@ fi
 if [ -n "$inspect" ]; then
     set -- "$@" -DH26_RUNTIME
     plan="$plan ../h26/inspect.c"
+fi
+if [ -n "$match" ]; then
+    set -- "$@" -DH27_RUNTIME
+    plan="$plan ../h27/match.c"
 fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
@@ -129,6 +135,9 @@ if [ -n "$health" ]; then
     fi
     if [ -n "$inspect" ]; then
         H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h8 python3 -B ../h26/tests/inventory.py
+    fi
+    if [ -n "$match" ]; then
+        H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h26/tests:../h8 python3 -B ../h27/tests/matching.py
     fi
     H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests:../h24/tests python3 -B "$tests"
     exit

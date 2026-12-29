@@ -12,6 +12,35 @@ static H20Profile pointer = {"pointer.v1", "pointer", "0102010101"};
 static H20Profile keyboard = {"keyboard.v1", "private", "010104020d0c"};
 static H20Profile capacity = {"capacity.v1", "builtin", "lun0"};
 
+H20Profile*
+h20capacity(void)
+{
+	return &capacity;
+}
+
+/* Both the guard and the advisory matcher require the same installed
+ * module, approval bytes and interface protocol. This grants no access. */
+H20Profile*
+h20profile(H4Package *pkg, Rzdevkey *key)
+{
+	H5Program program;
+	H20Profile *profile;
+	char *path;
+
+	if(!pkg || (unsigned)pkg->profile != key->protocol)
+		return 0;
+	if(pkg->profile == Pointer)
+		profile = &pointer;
+	else if(pkg->profile == Keyboard)
+		profile = &keyboard;
+	else
+		return 0;
+	path = h16module(profile->module);
+	if(!path || !h5load(&program, path, profile->approval) || !h5valid(&program, key->protocol))
+		return 0;
+	return profile;
+}
+
 /* Use the same descriptor bytes as H11 and the report bindings from H16.
  * This only lists candidates. The isolated H7 parser still has to accept
  * the layout at run time, before the broker opens an interrupt endpoint. */
@@ -21,14 +50,12 @@ h20identify(H20Set *set, H11Probe *p, H11Match *m, H8Review *review)
 	H8Device dev;
 	H8Interface *f;
 	H4Package *pkg;
-	H5Program program;
 	H20Profile *profile;
-	char *path;
 	int i;
 
 	memset(set, 0, sizeof *set);
 	if(m->driver->probe == h11storage){
-		set->profile[0] = &capacity;
+		set->profile[0] = h20capacity();
 		return 1;
 	}
 	if(!h9parse(&dev, p->id, p->device, H6Device, p->config, p->length, p->active) ||
@@ -39,17 +66,8 @@ h20identify(H20Set *set, H11Probe *p, H11Match *m, H8Review *review)
 		if(!f->report || !review->binding[i][0])
 			continue;
 		pkg = h20pick(&f->port.key);
-		if(!pkg)
-			continue;
-		if(pkg->profile == Pointer)
-			profile = &pointer;
-		else if(pkg->profile == Keyboard)
-			profile = &keyboard;
-		else
-			continue;
-		path = h16module(profile->module);
-		if(!path || !h5load(&program, path, profile->approval) ||
-		   !h5valid(&program, f->port.key.protocol))
+		profile = h20profile(pkg, &f->port.key);
+		if(!profile)
 			continue;
 		set->profile[i] = profile;
 		set->package[i] = pkg;

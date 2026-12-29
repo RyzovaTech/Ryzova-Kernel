@@ -15,6 +15,9 @@
 #ifdef H26_RUNTIME
 #include "../h26/h26.h"
 #endif
+#ifdef H27_RUNTIME
+#include "../h27/h27.h"
+#endif
 
 typedef struct Row Row;
 struct Row {
@@ -259,6 +262,46 @@ inspect(int *ids, int groups)
 }
 #endif
 
+#ifdef H27_RUNTIME
+/* Keep one validated registry for the whole plan. Release its lock even
+ * on a failed sample and before writing to a possibly slow terminal. */
+static int
+recommend(int *ids, int groups)
+{
+	H4Registry registry;
+	H27Device dev[H10Ports];
+	Row *r;
+	int i, ok, total, matched, n;
+	char buf[112];
+
+	if(!h4lock(&registry)){
+		print("H27_DENIED registry missing, busy or invalid\n");
+		return 0;
+	}
+	total = matched = 0;
+	for(i = 0; i < first.count; i++){
+		r = first.row+i;
+		if(!h27read(&registry, r->id, r->hub, r->port, dev+i))
+			break;
+		total += dev[i].count;
+		matched += dev[i].matched;
+	}
+	ok = i == first.count && snapshot() && !memcmp(&first, &current, sizeof first);
+	if(!h4unlock() || !ok){
+		print("H27_DENIED incomplete or changing inventory\n");
+		return 0;
+	}
+	for(i = 0; i < first.count; i++){
+		r = first.row+i;
+		if(!h27show(dev+i, i+1, ids[i], r->hub, r->port))
+			return 0;
+	}
+	n = snprint(buf, sizeof buf, "H27_END ports=%d groups=%d interfaces=%d candidates=%d auto-bind=no\n",
+		i, groups, total, matched);
+	return n > 0 && n < (int)sizeof buf && write(1, buf, n) == n;
+}
+#endif
+
 int
 h3main(int argc, char **argv)
 {
@@ -266,12 +309,18 @@ h3main(int argc, char **argv)
 	char *args[3+3*H10Ports], values[3*H10Ports][8], buf[128];
 	Row *r;
 
+#ifdef H27_RUNTIME
+	if(argc != 2 || (strcmp(argv[1], "match") && strcmp(argv[1], "inspect") &&
+	   strcmp(argv[1], "scan") && strcmp(argv[1], "guard")) || !h8dedicated()){
+		print("H19_DENIED use match, inspect, scan or guard in dedicated USB guest\n");
+#else
 #ifdef H26_RUNTIME
 	if(argc != 2 || (strcmp(argv[1], "inspect") && strcmp(argv[1], "scan") && strcmp(argv[1], "guard")) || !h8dedicated()){
 		print("H19_DENIED use inspect, scan or guard in dedicated USB guest\n");
 #else
 	if(argc != 2 || (strcmp(argv[1], "scan") && strcmp(argv[1], "guard")) || !h8dedicated()){
 		print("H19_DENIED use scan or guard in dedicated USB guest\n");
+#endif
 #endif
 		return 0;
 	}
@@ -281,6 +330,10 @@ h3main(int argc, char **argv)
 	if(!snapshot() || memcmp(&first, &current, sizeof first))
 		goto invalid;
 	groups = group(ids);
+#ifdef H27_RUNTIME
+	if(!strcmp(argv[1], "match"))
+		return recommend(ids, groups);
+#endif
 #ifdef H26_RUNTIME
 	if(!strcmp(argv[1], "inspect"))
 		return inspect(ids, groups);
