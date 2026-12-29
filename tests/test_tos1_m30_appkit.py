@@ -29,7 +29,7 @@ class Desk(ca.Stage):
                 return ca.CF
             if k.startswith((b'_objc_', b'_sel_', b'_object_', b'_class_')):
                 return ca.OBJC
-            if k.startswith((b'_OBJC_CLASS_$_NS', b'_NSApp')):
+            if k.startswith((b'_OBJC_CLASS_$_NS', b'_NSApp', b'_NSPasteboardTypeString')):
                 return KIT
             return dy.SYSTEM
 

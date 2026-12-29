@@ -56,7 +56,16 @@ struct CliOpen {
     uint64_t token,maximum;
     unsigned kind,node,readable,writable,share,next;
 };
+enum { CliRanges=64 };
+typedef struct CliRange CliRange;
+struct CliRange {
+    CliCursor *owner;
+    uint64_t start,end;
+    unsigned node,exclusive;
+};
 struct CliInputs {
+    CliRange ranges[CliRanges];
+    unsigned locks,unlocks,offset_reads,offset_writes;
     InputCopy *copies;
     CliSource sources[CliMaxFiles];
     CliFrame *frames;
@@ -316,6 +325,8 @@ cli_find(Scale *s,CliOpen *h,uint64_t at,uint64_t *result,int first)
     return CW_OK;
 }
 
+#include "scale_ranges.h"
+
 static int
 cli_file_open(Scale *s,char *f,uint64_t *a,uint64_t *result,unsigned id,unsigned glob)
 {
@@ -482,6 +493,8 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
        !strcmp(f,"FlushViewOfFile") ||
        (!strcmp(f,"CloseHandle") && cli_handle(fs,a[0],CliMapping)))
         return cli_map_call(s,f,a,result);
+    if(!strcmp(f,"LockFileEx") || !strcmp(f,"UnlockFileEx"))
+        return cli_range_call(s,a,result,f[0]=='L');
     if(fs->outputs && (!strcmp(f,"SetEndOfFile") || !strcmp(f,"FlushFileBuffers"))){
         h=cli_handle(fs,a[0],CliDisk);
         if(!h)return cli_file_error(s,result,0,6);
@@ -506,7 +519,11 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     node=&fs->nodes[h->node];
     size=node->file?node->file->size:0;
     out=a[1];
-    if(!strcmp(f,"CloseHandle")){h->cursor->refs--;h->kind=0;return CW_OK;}
+    if(!strcmp(f,"CloseHandle")){
+        if(!--h->cursor->refs)cli_release_ranges(fs,h->cursor);
+        h->kind=0;
+        return CW_OK;
+    }
     if(!strcmp(f,"GetFileType"))return CW_OK;
     if(!strcmp(f,"GetFinalPathNameByHandleW")){
         unsigned i,j=0;
@@ -525,16 +542,9 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         return CW_OK;
     }
     if(!strcmp(f,"ReadFile")){
-        int rc;
         uint64_t extra;
-        n=(unsigned)a[2];
         if(!cli_args(s,&extra,1))return CW_ABI;
-        if(extra)return cli_file_error(s,result,0,50);
-        if(!transfer(s,a[3],NULL,4,CW_W))return CW_MEMORY;
-        if(!h->readable || !node->file)return cli_file_error(s,result,0,5);
-        rc=cli_file_read(s,a[0],a[1],&n);
-        if(rc)return rc;
-        putle(b,n,4);n=4;out=a[3];
+        return cli_disk_io(s,h,a,extra,result,0);
     }else if(!strcmp(f,"GetFileSizeEx")){
         putle(b,size,8);n=8;
     }else if(!strcmp(f,"SetFilePointerEx")){

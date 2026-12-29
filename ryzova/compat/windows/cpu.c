@@ -545,7 +545,7 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
     if(d.prefix==0xf2 && op!=0x0f)return CW_OPCODE;
     if(d.prefix==0xf3 && op!=0x0f && op!=0x90 && op!=0xc3 && op!=0xa4 && op!=0xa5 && op!=0xaa && op!=0xab)return CW_OPCODE;
     if(d.locked && op!=0x0f && op!=0x86 && op!=0x87 && op!=0x80 && op!=0x81 && op!=0x83 &&
-       !(cli && (op==0xff || op==0xfe)))return CW_OPCODE;
+       !(cli && (op==0xff || op==0xfe || (op<=0x31 && (op&7)<2))))return CW_OPCODE;
     if(op>=0xb8 && op<=0xbf){v=fetch(&d,n);put(&d,regop(&d,(op-0xb8)+((d.rex&1)?8:0),n),n,v);}
     else if(op>=0xb0 && op<=0xb7){v=fetch(&d,1);put(&d,regop(&d,(op-0xb0)+((d.rex&1)?8:0),1),1,v);}
     else if(op>=0x50 && op<=0x57){if(d.prefix)return CW_OPCODE;push(&d,m->r[(op-0x50)+((d.rex&1)?8:0)]);}
@@ -609,6 +609,13 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
         if(!(form&1))n=1;
         if(form<=3){
             o=operand(&d,&reg,&group,n);
+            /* LOCK on a register-source ALU instruction requires a writable
+             * memory destination. The interpreter runs one worker at a time. */
+            if(d.locked){
+                if(d.error)return d.error;
+                if(o.reg>=0)return CW_OPCODE;
+                if(!writable(&d,address(&d,o),n))return CW_MEMORY;
+            }
             if(n>=4 && o.reg>=0 && !d.error){
                 unsigned int dst=o.reg,src=reg;
                 if(form&2){dst=reg;src=o.reg;}

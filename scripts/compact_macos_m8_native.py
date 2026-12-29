@@ -28,6 +28,7 @@ import compact_macos_m28_check as m28
 import compact_macos_m29_check as m29
 import compact_macos_m30_check as m30
 import compact_macos_m31_check as m31
+import compact_macos_m32_check as m32
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
@@ -290,6 +291,23 @@ def qualify_guest_commit(image, output, binaries, url, setup, program, runner_sh
 
 
 
+def native_build_steps(sqlite):
+    """Keep each build line short enough for the emulated serial console."""
+    steps = [
+        ('M8_RUNNER_OK', 'cd /sys/src/cmd/compact-m8/macos && rc m8_build.rc'),
+    ]
+    if sqlite:
+        steps.append(('M8_NATIVE_OK', '@{cd ../windows/hjfs && mk install}'))
+    else:
+        steps.extend([
+            ('M8_LIBDRAW_OK', "@{cd /sys/src/libdraw && mk -a 'LIB=/tmp/ws31.a' install}"),
+            ('M8_NATIVE_OK', '@{rfork n && bind /tmp/ws31.a /amd64/lib/libdraw.a && '
+                             'cd /sys/src/cmd/ryzgui && mk install && test -x /bin/ryzgui}'),
+        ])
+    return [(marker, f'{cmd} >/tmp/m8-build.log >[2=1] && echo {marker}; cat /tmp/m8-build.log')
+            for marker, cmd in steps]
+
+
 def verify(image, bootstrap, references, output, sqlite=False):
     base_sha = bootstrap_provenance(image, bootstrap)
     output.mkdir(parents=True, exist_ok=True)
@@ -386,23 +404,20 @@ def verify(image, bootstrap, references, output, sqlite=False):
     with ThreadingHTTPServer(('127.0.0.1', 8000), handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
+            steps = native_build_steps(sqlite)
+            required = {i: marker for i, (marker, _) in enumerate(steps, start=3)}
+            required[3+len(steps)] = 'M8_KERNEL_OK'
+            required[4+len(steps)] = 'M8_COPY_OK'
             build = session(image, [
                 setup,
                 f'hget {url}/source.tgz > /tmp/m8-source.tgz; sha1sum -2 256 /tmp/m8-source.tgz',
                 'cd /; tar xzf /tmp/m8-source.tgz',
-                'cd /sys/src/cmd/compact-m8/macos; '
-                'rc m8_build.rc >/tmp/m8-build.log >[2=1] && '
-                + ('@{cd ../windows/hjfs; mk install >> /tmp/m8-build.log >[2=1]} && ' if sqlite else '')
-                + ('' if sqlite else
-                   "@{rfork n && cd /sys/src/libdraw && mk -a 'LIB=/tmp/ws31.a' install && "
-                   'bind /tmp/ws31.a /amd64/lib/libdraw.a && cd /sys/src/cmd/ryzgui && '
-                   'mk install && test -x /bin/ryzgui} >> /tmp/m8-build.log >[2=1] && ')
-                + 'echo M8_NATIVE_OK; cat /tmp/m8-build.log',
+                *(command for _, command in steps),
                 'cd /sys/src/9/pc64; mk >/tmp/m8-kernel.log >[2=1] && echo M8_KERNEL_OK; tail -n 25 /tmp/m8-kernel.log',
                 '9fs 9fat; cd /sys/src/9/pc64; cp 9pc64 /n/9fat/9pc64 && cmp 9pc64 /n/9fat/9pc64 '
                 '&& echo M8_COPY_OK; sha1sum -2 256 9pc64',
                 f'sha1sum -2 256 {program}; echo sync >> /srv/hjfs.cmd; sleep 3',
-            ], output, 'build', 850, {3:'M8_NATIVE_OK', 4:'M8_KERNEL_OK', 5:'M8_COPY_OK'})
+            ], output, 'build', 850, required)
             if digest_line(build, '/tmp/m8-source.tgz') != source_sha:
                 raise ValueError('native source archive differs')
             kernel_sha = digest_line(build, '9pc64')
@@ -488,6 +503,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 m29_checks = m29.guest_checks(commands, markers, output, url, references)
                 m30_checks = m30.guest_checks(commands, markers, output, url, references)
                 m31_checks = m31.guest_checks(commands, markers, output, url, references)
+                m32_checks = m32.guest_checks(commands, markers, output, url)
                 for key in PROBES:
                     probe_checks(commands, markers, output, url, key, probes[key])
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
@@ -571,7 +587,11 @@ def verify(image, bootstrap, references, output, sqlite=False):
                     # M23 adds two downloads and two launches per CPU,
                     # one of which also starts a second interpreter.
                     vfs_seconds = 15 * len(binaries)
-                    run = session(image, commands, output, 'fresh', 240 + stream_seconds + vfs_seconds, markers)
+                    # Include the M24-M32 probes and both display launches in
+                    # the overall boot allowance. Keep the per-probe limits.
+                    desktop_seconds = 60 * len(binaries)
+                    run = session(image, commands, output, 'fresh',
+                                  240 + stream_seconds + vfs_seconds + desktop_seconds, markers)
                     remote_route = transport_evidence(route, commit, run)
         finally:
             server.shutdown()
@@ -669,6 +689,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt["tos1_m29"] = m29.guest_receipt(run, m29_checks, digest_line)
         receipt["tos1_m30"] = m30.guest_receipt(run, m30_checks, digest_line)
         receipt["tos1_m31"] = m31.guest_receipt(run, m31_checks, digest_line)
+        receipt["tos1_m32"] = m32.guest_receipt(run, m32_checks, digest_line)
         for key, (_, _, label, _) in PROBES.items():
             receipt[label.lower()] = probe_receipt(run, key, probes[key])
         input_digest = hashlib.sha256(INPUT).hexdigest()

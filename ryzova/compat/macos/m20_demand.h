@@ -44,6 +44,8 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
             target=g->posix->base+M29Offset+(target-M29Global);
         if(g->posix && g->posix->options.appkit && target==M30Global)
             target=g->posix->base+M30Offset;
+        if(g->posix && g->posix->options.desktop && target==M32Type)
+            target=g->posix->base+M30Offset+8;
         for(j=0;j<8;j++)buf[p->tag-tag+j]=(unsigned char)(target>>(8*j));
         g->applied++;
     }
@@ -218,8 +220,10 @@ m20_launch(int argc,char **argv,Mac23Task *task)
     return code>255?1:(int)code;
 }
 
+#include "m32_server.h"
 static int
 m20_run(int argc,char **argv)
 {
+    if(argc>=2 && !strcmp(argv[1],"--workspace"))return b32_run(argc,argv);
     return m20_launch(argc,argv,NULL);
 }

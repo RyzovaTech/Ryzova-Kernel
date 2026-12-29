@@ -35,6 +35,8 @@ struct Cli {
     unsigned char narrow[CW_COMMAND_UNITS*3];
     CliEnvironment env;
     uint64_t index,protected_page,filter,handler;
+    uint64_t control[8];
+    unsigned controls,ignore_ctrl_c;
     unsigned char tls[SPage];
     unsigned char src[8192],dst[16384];
 };
@@ -266,6 +268,27 @@ cli_lock(Scale *s,char *f,uint64_t at)
     return CW_OK;
 }
 
+/* Exclusive SRW locks are pointer-sized. Zero also represents the static
+ * initializer. A contended blocking acquire cannot progress on this runner. */
+static int
+cli_srw(Scale *s,char *f,uint64_t at,uint64_t *result)
+{
+    unsigned char b[8];
+    uint64_t owner=s->cli->current+1;
+    if((at&7) || !transfer(s,at,b,8,CW_R) || !transfer(s,at,NULL,8,CW_W))return CW_MEMORY;
+    if(f[0]=='R'){
+        if(rd_u64(b)!=owner)return CW_API;
+        owner=0;
+    }else if(f[0]=='I')owner=0;
+    else if(rd_u64(b)){
+        if(f[0]!='T')return CW_API;
+        *result=0;
+        return CW_OK;
+    }
+    putle(b,owner,8);
+    return transfer(s,at,b,8,CW_W)?CW_OK:CW_MEMORY;
+}
+
 static int
 cli_string(Scale *s,uint64_t at,char *out,unsigned limit,int wide)
 {
@@ -298,7 +321,7 @@ cli_convert(Scale *s,uint64_t *a,uint64_t *result,int wide)
     unsigned char *src=s->cli->src,*dst=s->cli->dst;
     unsigned units=(uint32_t)a[3],width=wide?2:1,needed=0,i,used,cp;
     if(!cli_args(s,x,wide?4:2))return CW_ABI;
-    if((a[0] && a[0]!=65001) || (a[1]&~(uint64_t)(wide?128:8)) || !units ||
+    if((a[0] && a[0]!=65001) || (a[1]&~(uint64_t)(wide?128:(a[0]?8:9))) || !units ||
        (wide && (x[2] || x[3])))return CW_API;
     if(units==UINT32_MAX){
         for(units=1;units<=4096;units++){
@@ -402,13 +425,18 @@ cli_io(Scale *s,uint64_t *a,uint64_t *result,int writing)
         }else{
             CliOpen *h=cli_handle(s->cli->files,a[0],CliDisk);
             if(!h || !h->writable)return CW_API;
+            if(cli_blocked(s->cli->files,h,h->cursor->position,n,1))return CW_API;
             rc=cli_file_write(s,h,x[1],n);
         }
         if(rc)return rc;
     }else{
         int rc;
         if(a[0]==SStdin)rc=cli_read(s,x[1],&n);
-        else rc=cli_file_read(s,a[0],x[1],&n);
+        else{
+            CliOpen *h=cli_handle(s->cli->files,a[0],CliDisk);
+            if(!h || cli_blocked(s->cli->files,h,h->cursor->position,n,0))return CW_API;
+            rc=cli_file_read(s,a[0],x[1],&n);
+        }
         if(rc)return rc;
         if(!n && (uint32_t)x[2])code=0xc0000011U;
     }
@@ -416,6 +444,43 @@ cli_io(Scale *s,uint64_t *a,uint64_t *result,int writing)
     if(!transfer(s,x[0],iosb,16,CW_W))return CW_MEMORY;
     *result=code;
     return CW_OK;
+}
+
+/* FILETIME starts on Monday, 1601-01-01. Reduce to a Gregorian cycle
+ * before walking at most 399 years. The virtual timezone is UTC. */
+static int
+cli_calendar(Scale *s,uint64_t input,uint64_t output,uint64_t *result)
+{
+    static const unsigned lengths[]={31,28,31,30,31,30,31,31,30,31,30,31};
+    unsigned char b[16];
+    uint64_t ticks;
+    unsigned ms,days,year,month,leap,n;
+    if(!transfer(s,input,b,8,CW_R))return CW_MEMORY;
+    ticks=rd_u64(b);
+    if(ticks>>63)return cli_file_error(s,result,0,87);
+    ms=(unsigned)((ticks/10000)%86400000);
+    days=(unsigned)(ticks/UINT64_C(864000000000));
+    putle(b+4,(days+1)%7,2);
+    year=1601+(days/146097)*400;
+    days%=146097;
+    for(;;year++){
+        leap=year%4==0 && (year%100!=0 || year%400==0);
+        if(days<365+leap)break;
+        days-=365+leap;
+    }
+    for(month=0;month<12;month++){
+        n=lengths[month]+(month==1 && leap);
+        if(days<n)break;
+        days-=n;
+    }
+    putle(b,year,2);
+    putle(b+2,month+1,2);
+    putle(b+6,days+1,2);
+    putle(b+8,ms/3600000,2);
+    putle(b+10,(ms/60000)%60,2);
+    putle(b+12,(ms/1000)%60,2);
+    putle(b+14,ms%1000,2);
+    return transfer(s,output,b,16,CW_W)?CW_OK:CW_MEMORY;
 }
 
 static int
@@ -471,7 +536,7 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         if(rc!=CW_UNIMPLEMENTED)return rc;
     }
     *result=1;
-    if(!strcmp(f,"GetSystemTimeAsFileTime") || !strcmp(f,"QueryPerformanceCounter") ||
+    if(!strcmp(f,"GetSystemTimePreciseAsFileTime") || !strcmp(f,"GetSystemTimeAsFileTime") || !strcmp(f,"QueryPerformanceCounter") ||
        !strcmp(f,"QueryPerformanceFrequency")){
         uint64_t t;
 #ifdef CW_PLAN9
@@ -481,10 +546,25 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         if(clock_gettime(CLOCK_REALTIME,&ts))return CW_API;
         t=(uint64_t)ts.tv_sec*1000000000+ts.tv_nsec;
 #endif
-        if(!strcmp(f,"GetSystemTimeAsFileTime"))t=t/100+UINT64_C(116444736000000000);
+        if(f[0]=='G')t=t/100+UINT64_C(116444736000000000);
         else if(!strcmp(f,"QueryPerformanceFrequency"))t=1000000000;
         putle(b,t,8);
         if(!transfer(s,a[0],b,8,CW_W))return CW_MEMORY;
+    }
+    /* Deterministic process clock for the bounded interpreter. */
+    else if(!strcmp(f,"GetTickCount64"))*result=s->machine.instructions/1000;
+    else if(!strcmp(f,"FileTimeToSystemTime"))return cli_calendar(s,a[0],a[1],result);
+    else if(!strcmp(f,"GetTimeZoneInformation")){
+        unsigned char zone[172];
+        memset(zone,0,sizeof zone);
+        putle(zone+4,0x004300540055ULL,8);
+        putle(zone+88,0x004300540055ULL,8);
+        if(!transfer(s,a[0],zone,sizeof zone,CW_W))return CW_MEMORY;
+        *result=0;
+    }
+    else if(!strcmp(f,"SystemTimeToTzSpecificLocalTime")){
+        if(a[0])return cli_file_error(s,result,0,50);
+        if(!transfer(s,a[1],b,16,CW_R) || !transfer(s,a[2],b,16,CW_W))return CW_MEMORY;
     }
     else if(!strcmp(f,"GetCurrentThreadId"))*result=s->win.teb.thread_id;
     else if(!strcmp(f,"GetCurrentProcessId"))*result=s->win.teb.process_id;
@@ -535,6 +615,9 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
             !strcmp(f,"InitializeCriticalSectionAndSpinCount") ||
             !strcmp(f,"EnterCriticalSection") || !strcmp(f,"LeaveCriticalSection") ||
             !strcmp(f,"DeleteCriticalSection"))return cli_lock(s,f,a[0]);
+    else if(!strcmp(f,"InitializeSRWLock") || !strcmp(f,"AcquireSRWLockExclusive") ||
+            !strcmp(f,"ReleaseSRWLockExclusive") || !strcmp(f,"TryAcquireSRWLockExclusive"))
+        return cli_srw(s,f,a[0],result);
     else if(!strcmp(f,"FlsAlloc"))*result=ryz_w16_tls_alloc(&s->cli->fibers);
     else if(!strcmp(f,"FlsGetValue"))*result=ryz_w16_tls_get(&s->cli->fibers,(uint32_t)a[0]);
     else if(!strcmp(f,"FlsSetValue"))*result=ryz_w16_tls_set(&s->cli->fibers,(uint32_t)a[0],a[1]);
@@ -553,7 +636,24 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         if(a[0]<SStdin || a[0]>SStderr){s->win.teb.last_error=6;*result=0;}
         else *result=3;
     }
-    else if(!strcmp(f,"GetConsoleMode") || !strcmp(f,"GetConsoleScreenBufferInfo")){
+    else if(!strcmp(f,"SetConsoleCtrlHandler")){
+        /* Registration is process-local. No console events are synthesized. */
+        Cli *c=s->cli;
+        unsigned i=c->controls;
+        if(!a[0])c->ignore_ctrl_c=(unsigned)a[1]!=0;
+        else if((unsigned)a[1]){
+            if(!transfer(s,a[0],NULL,1,CW_X))return CW_MEMORY;
+            if(i==8)return cli_file_error(s,result,0,8);
+            c->control[c->controls++]=a[0];
+        }else{
+            while(i && c->control[i-1]!=a[0])i--;
+            if(!i)return cli_file_error(s,result,0,87);
+            for(;i<c->controls;i++)c->control[i-1]=c->control[i];
+            c->controls--;
+        }
+    }
+    else if(!strcmp(f,"SetConsoleMode") || !strcmp(f,"GetConsoleMode") ||
+            !strcmp(f,"GetConsoleScreenBufferInfo")){
         *result=0;s->win.teb.last_error=6;
     }
     else if(!strcmp(f,"GetCommandLineW"))*result=CliBase+SPage;
@@ -656,6 +756,11 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
             if(!transfer(s,a[2],out,2*(j+1),CW_W))return CW_MEMORY;
             *result=j;
         }
+    }
+    else if(!strcmp(f,"GetFileAttributesExW") || !strcmp(f,"GetFileAttributesW")){
+        if(!cli_string(s,a[0],name,sizeof name,1))return CW_MEMORY;
+        *result=!strcmp(f,"GetFileAttributesW")?UINT32_MAX:0;
+        s->win.teb.last_error=2;
     }
     else if(!strcmp(f,"CreateFileW") || !strcmp(f,"FindFirstFileExW")){
         /* This profile grants only the three standard streams. */

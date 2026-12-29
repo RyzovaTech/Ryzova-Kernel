@@ -16,7 +16,7 @@ int
 h27read(H4Registry *registry, int id, int hub, int port, H27Device *out)
 {
 	H26Device *inventory;
-	H11Probe sample;
+	H11Probe *sample;
 	H8Device dev;
 	H8Interface *f;
 	H4Package *pkg;
@@ -28,10 +28,11 @@ h27read(H4Registry *registry, int id, int hub, int port, H27Device *out)
 	/* A hardware-only diagnosis deliberately skips every package and
 	 * module lookup. Keep the same two observations in either mode. */
 	inventory = &out->inventory;
-	if(!registry)
-		return h26read(id, hub, port, inventory);
-	if(!h26snapshot(id, hub, port, inventory, &sample))
+	sample = &out->probe;
+	if(!h26snapshot(id, hub, port, inventory, sample))
 		return 0;
+	if(!registry)
+		return 1;
 	if(!strcmp(inventory->candidate, "storage.capacity.v1")){
 		choice = out->iface;
 		choice->profile = h20capacity()->name;
@@ -46,7 +47,7 @@ h27read(H4Registry *registry, int id, int hub, int port, H27Device *out)
 			out->iface[i].reason = "no-driver";
 		return 1;
 	}
-	if(!h9parse(&dev, id, sample.device, H6Device, sample.config, sample.length, sample.active) ||
+	if(!h9parse(&dev, id, sample->device, H6Device, sample->config, sample->length, sample->active) ||
 	   dev.count != inventory->count)
 		return 0;
 	for(i = 0; i < dev.count; i++){
@@ -69,6 +70,7 @@ h27read(H4Registry *registry, int id, int hub, int port, H27Device *out)
 		choice->profile = profile->name;
 		/* Names are unique in H4. Leave the approval token and IDs private. */
 		choice->package = pkg->name;
+		choice->source = pkg;
 		choice->capability = h4cap(pkg->profile);
 		choice->reason = pkg->exact ? "device-id" : "class-protocol";
 		out->matched++;

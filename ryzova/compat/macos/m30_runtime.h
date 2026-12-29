@@ -195,7 +195,8 @@ m30_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
     const char *sel;
     if(!g->posix->appkit)return -1;
     if(g->posix->desktop){
-        int next=m31_objc(g,op,a,r);
+        int next=b32_objc(g,op,a,r);
+        if(next<0)next=m31_objc(g,op,a,r);
         if(next>=0)return next;
     }
     if(!strcmp(op,"_objc_getClass") || !strcmp(op,"_objc_lookUpClass")){

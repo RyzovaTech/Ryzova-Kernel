@@ -45,8 +45,8 @@ m31_start(M20Graph *g)
     if(!d->screen)return 0;
     d->screen->kind=F31Screen;d->screen->constant=1;
     d->width=1024;d->height=768;d->space=1;
-    d->connected=cw_present!=NULL && !p->task;
-    return 1;
+    d->connected=(cw_present!=NULL || b32_link.id) && !p->task;
+    return b32_start(g);
 }
 
 static void
@@ -62,7 +62,7 @@ m31_finish(Mac22 *p)
             d->calls,d->frames,d->changed,d->skips,d->packets,d->bytes,d->hid,d->events,
             d->merged,d->switches,d->connected,d->closed);
     }
-    free(d->packet);free(d->pixels);
+    free(d->plane);free(d->packet);free(d->pixels);
     p->ui->desktop=p->desktop=NULL;
     free(d);
 }
