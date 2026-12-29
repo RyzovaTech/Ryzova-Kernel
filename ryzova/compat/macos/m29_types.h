@@ -62,7 +62,7 @@ struct A29Style {
 struct A29Layer {
     A29Style style,sampled;
     M26Value *parent;
-    unsigned frozen,window,tracks,capacity;
+    unsigned frozen,window,tracks,capacity,managed;
     double speed,offset,begin;
     A29Spec *track;
 };

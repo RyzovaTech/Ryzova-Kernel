@@ -28,7 +28,7 @@ int __wrap_fsync(int fd)
 ssize_t __wrap_pwrite(int fd,const void *p,size_t n,off_t pos)
 {
     const char *fail=getenv("L21_FAULT");
-    if(fail && n==32768 && pos<65536 && !strcmp(fail,"tear"))
+    if(fail && (n==32768 || n==65536) && pos<2*(off_t)n && !strcmp(fail,"tear"))
         return __real_pwrite(fd,p,512,pos);
     if(fail && (n==4096 || n==32768) && pos>=65536 && !strcmp(fail,"data"))
         return __real_pwrite(fd,p,512,pos);

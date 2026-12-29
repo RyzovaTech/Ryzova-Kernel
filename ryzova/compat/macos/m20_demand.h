@@ -42,6 +42,8 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
         if(g->posix && g->posix->options.animation && target>=M29Global &&
            target-M29Global<8*M29Keys)
             target=g->posix->base+M29Offset+(target-M29Global);
+        if(g->posix && g->posix->options.appkit && target==M30Global)
+            target=g->posix->base+M30Offset;
         for(j=0;j<8;j++)buf[p->tag-tag+j]=(unsigned char)(target>>(8*j));
         g->applied++;
     }
@@ -140,7 +142,7 @@ m20_launch(int argc,char **argv,Mac23Task *task)
     PgSpace space;
     int limit,status=CW_HEADER,inspect,swapmib=0,objc=0;
     /* Preserve K3/K11 standalone images, including the explicit swap form. */
-    if(argc==2 || (argc==4 && !strcmp(argv[1],"--swap")))return dm_run(1,argc,argv);
+    if(argc==2 || (argc==4 && !strcmp(argv[1],"--swap")))return cw_present?64:dm_run(1,argc,argv);
     if(argc<3 || !(limit=ryzmem_mib(argv[0])))return 64;
     if(!strcmp(argv[1],"--swap")){
         if(argc<5 || !(swapmib=ryzmem_mib(argv[2])))return 64;
@@ -153,6 +155,7 @@ m20_launch(int argc,char **argv,Mac23Task *task)
     if(argc>=3 && !strcmp(argv[1],"--posix")){
         if(!m22_parse(&opts,&argc,&argv,inspect))return 64;
     }
+    if(cw_present && (!opts.desktop || opts.input || opts.program || opts.path || task))return 64;
     if(opts.foundation)objc=1;
     if(argc>=3 && !strcmp(argv[1],"--objc")){objc=1;argc--;argv++;}
     while(argc>2){

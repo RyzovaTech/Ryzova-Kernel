@@ -147,6 +147,16 @@ class ProcessTest(unittest.TestCase):
             self.assertEqual(vector,self.invoke('core_launch','auto',*args).stdout)
             self.assertEqual(vector,self.invoke('core_process','hold',*args).stdout)
 
+    def test_k21_child_scope_ends_at_job_boundary(self):
+        child = ['--win-child','child.exe','plain-pe']
+        data = ['--win-child-input','data','secret ; $file']
+        jobs = [[*child,*data,'plain-pe'],['plain-pe'],[*child,'plain-pe']]
+        rows = self.batch(*jobs[0],'::',*jobs[1],'::',*jobs[2])
+        for args, vector in zip(jobs,rows[2::2],strict=True):
+            self.assertEqual(vector,self.invoke('core_launch','auto',*args).stdout)
+            self.assertEqual(vector,self.invoke('core_process','hold',*args).stdout)
+        self.batch(*jobs[0],'::',*data,'plain-pe',status=1)
+
     def test_k6_width_fallback_and_queue_limit(self):
         args = ['app', '::']*15 + ['app']
         self.assertEqual(self.batch(*args, cpus=0)[0], b'1 1 144 0 0')

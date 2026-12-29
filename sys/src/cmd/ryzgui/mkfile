@@ -2,7 +2,7 @@
 </$objtype/mkfile
 TARG=ryzgui
 OFILES=ryzgui.$O surface.$O input.$O
-HFILES=surface.h input.h
+HFILES=surface.h input.h wsframe.h /sys/include/ryzws.h
 BIN=/$objtype/bin
 CFLAGS=$CFLAGS -DRYZ_PLAN9
 </sys/src/cmd/mkone

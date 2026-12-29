@@ -77,11 +77,11 @@ main(int argc, char **argv)
     Mac9Database database;
     char *database_dir = nil;
 
+    if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;argc--;argv++;}
     if(argc>=2 && !strcmp(argv[1],"--demand")){
         if(m20_run(argc-2,argv+2))exits("demand");
         exits(nil);
     }
-    if(argc>2 && !strcmp(argv[1],"-G")){cw_present=ryzdisplay;argc--;argv++;}
     if(argc>2 && !strcmp(argv[1],"--memory")){
         mib = ryzmem_mib(argv[2]);
         if(!mib || ryzmem_bytes(mib)<Mac8ArenaBytes)

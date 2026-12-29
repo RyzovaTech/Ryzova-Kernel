@@ -10,7 +10,7 @@ enum {
     M25Copies=64, M25Bytes=512, M25Label=128,
     M25Storage=M25Copies*M25Bytes+M25Objects*M25Label,
     M25Queue=1, M25Group, M25Semaphore, M25Timer,
-    M25Sync, M25Once, M25MainLoop
+    M25Sync, M25Once, M25MainLoop, M25AppKit
 };
 static const char *m25_globals[]={
     "__NSConcreteStackBlock","__NSConcreteGlobalBlock","__NSConcreteMallocBlock",

@@ -24,8 +24,10 @@ def check(image, out, url, runtime):
     src=Path(__file__).resolve().parents[2]/'sys/src'
     ui=src/'cmd/ryzgui'
     with tarfile.open(out/'ui.tgz','w:gz',format=tarfile.USTAR_FORMAT) as archive:
-        for name in ('input.c','input.h','mkfile','ryzgui.c','surface.c','surface.h'):
-            archive.add(ui/name,arcname=name)
+        # The shared renderer also builds the M31 receiver. Keep all local
+        # headers together. The W1 source overlay supplies /sys/include.
+        for f in sorted(ui.glob('*.[ch]'))+[ui/'mkfile']:
+            archive.add(f,arcname=f.name)
         for f in sorted((src/'libdraw').glob('*.c'))+[src/'libdraw/mkfile']:
             archive.add(f,arcname='libdraw/'+f.name)
     digests['ui.tgz']=hashlib.sha256((out/'ui.tgz').read_bytes()).hexdigest()

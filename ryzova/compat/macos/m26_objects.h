@@ -74,6 +74,7 @@ m26_drop(Mac26 *f,M26Value *o)
 {
     unsigned i;
     if(!o || o->constant || --o->refs)return;
+    if(o->kind>=F30App)m30_dispose(f,o);
     if(o->kind==F29Layer)m29_dispose(f->animation,o);
     if(o->kind>=F28Provider && o->kind<=F28Run)f->textbytes-=(unsigned)o->number;
     if(o->kind==FDict || o->kind==FArray || o->kind>=F28Provider){

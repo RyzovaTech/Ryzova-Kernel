@@ -44,6 +44,11 @@ m20_dependencies(M20Graph *g,int inspect)
                 g->posix->quartz=1;
                 kind="QuartzCore";
                 g->frameworks++;
+            }else if(!i && g->posix && g->posix->options.appkit && m30_framework(d->key)){
+                d->provider=M30Kit;
+                g->posix->appkit=1;
+                kind="AppKit";
+                g->frameworks++;
             }else if(m20_private(d->key)){
                 for(k=1;k<g->files;k++)if(!strcmp(g->file[k].id,d->key))break;
                 if(k==g->files)kind=reason="missing-library";
@@ -102,6 +107,14 @@ m20_symbol(M20Graph *g,unsigned provider,const char *name)
 {
     M20File *f;
     unsigned i;
+    if(g->posix && g->posix->options.desktop){
+        uint64_t address=m31_bind(g->posix,provider,name);
+        if(address)return address;
+    }
+    if((provider==M30Kit || !provider) && g->posix && g->posix->options.appkit){
+        uint64_t address=m30_bind(g->posix,provider,name);
+        if(address || provider==M30Kit)return address;
+    }
     if((provider==M29QC || provider==M20Files || !provider) && g->posix && g->posix->options.animation){
         uint64_t address=m29_bind(g->posix,provider,name);
         if(address || provider==M29QC)return address;

@@ -20,7 +20,7 @@ cowalias(char *s)
 }
 
 static int
-cowsource(char *s)
+winsource(char *s, Offset limit)
 {
 #ifdef RYZ_PLAN9
 	Dir *d;
@@ -29,13 +29,13 @@ cowsource(char *s)
 	d = dirstat(s);
 	if(!d)
 		return 0;
-	ok = !(d->qid.type & (QTDIR|QTMOUNT)) && (Offset)d->length <= ((Offset)8<<30);
+	ok = !(d->qid.type & (QTDIR|QTMOUNT)) && (Offset)d->length <= limit;
 	free(d);
 	return ok;
 #else
 	struct stat st;
 
-	return !lstat(s, &st) && S_ISREG(st.st_mode) && (Offset)st.st_size <= ((Offset)8<<30);
+	return !lstat(s, &st) && S_ISREG(st.st_mode) && (Offset)st.st_size <= limit;
 #endif
 }
 

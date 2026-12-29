@@ -17,6 +17,8 @@ struct H20Set {
 };
 
 H4Package *h20pick(Rzdevkey*);
+H20Profile *h20profile(H4Package*, Rzdevkey*);
+H20Profile *h20capacity(void);
 int h20identify(H20Set*, H11Probe*, H11Match*, H8Review*);
 int h20show(H20Set*, int, H16Request*);
 int h20prepare(H20Set*, H16Driver*, H8Review*, H16Request*, int, char**);

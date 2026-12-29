@@ -19,7 +19,11 @@ static long call(long n,long a,long b,long c,long d,long e,long f)
 #define C(n,a,b,c) call(SYS_##n,(long)(a),(long)(b),(long)(c),0,0,0)
 #define PATH "/data/large"
 #define MIB 1048576L
+#ifdef L24
+#define LIMIT (1152*MIB)
+#else
 #define LIMIT (576*MIB)
+#endif
 #define PAGE 32768L
 static unsigned char data[PAGE];
 
@@ -31,7 +35,11 @@ static long scan(void)
     char output[]="pages 00000 sample 00000000\n";
     CHECK(fd>=3);
     len=C(lseek,fd,0,2);
+#ifdef L24
+    CHECK(len==1024*MIB);
+#else
     CHECK(len==256*MIB || len==512*MIB);
+#endif
     CHECK(C(lseek,fd,0,0)==0);
     for(i=0;i<len;i+=PAGE){
         CHECK(C(read,fd,data,PAGE)==PAGE);

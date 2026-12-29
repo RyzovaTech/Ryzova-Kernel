@@ -83,9 +83,13 @@ a29_edit(M20Graph *g,M26Value *o,const char *sel,Mac21Word *a)
     const char *key;
     unsigned i,p;
     double d[4],x;
-    if(l->frozen)return 0;
+    if(l->frozen || (l->managed && !strcmp(sel,"removeFromSuperlayer")))return 0;
     if(!strcmp(sel,"addSublayer:") || !strcmp(sel,"insertSublayer:atIndex:"))
-        return a29_attach(g,o,m26_get(g,a[0]),sel[0]=='a'?o->count:(unsigned)a[1]);
+    {
+        v=m26_get(g,a[0]);
+        if(!m26_as(v,F29Layer) || ((A29Layer *)v->bytes)->managed)return 0;
+        return a29_attach(g,o,v,sel[0]=='a'?o->count:(unsigned)a[1]);
+    }
     if(!strcmp(sel,"removeFromSuperlayer")){
         a29_detach(f,o);
         return 1;

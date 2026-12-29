@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Read back two private desktops. No native display or raw USB grant.
+if(ryz open --demand 1 --mac-profile appkit desk21 >denied21 >[2]deny21.log) exit k21implicit
+! test -s denied21 && grep -s 'reason=unresolved-symbol' deny21.log || exit k21profile
+grep -s 'remaining=0 steps=0 ' deny21.log && echo K21_REFUSAL_OK || exit k21steps
+
+mkdir deskdata21 || exit k21mkdir
+ryz open --demand 1 --mac-profile desktop desk21 >deskdata21/spaces >[2]desk21.log || { cat desk21.log; exit k21render }
+grep -s 'ui_windows=0 ui_views=0 ' desk21.log || exit k21cleanup
+grep 'ws_frames=2 .*ws_spaces=1 ws_native=0 ' desk21.log && echo K21_M31_OK || exit k21counters
+cp deskdata21/spaces original21 || exit k21copy
+data21=(--win-child-input spaces deskdata21/spaces)
+child21=(--win-child tile.exe tile21.exe)
+if(ryz plan $data21 request21.exe) exit k21orphan
+ryz plan $child21 $data21 --win-env RYZ_SPACE 2 request21.exe >plan21 || exit k21plan
+grep -s 'mode=win-child display=off read=child libs=0 env=1 ' plan21 || exit k21scope
+if(grep -s 'tile|spaces|RYZ_SPACE|deskdata21' plan21) exit k21disclosure
+if(ryz open $child21 --win-env RYZ_SPACE 1 request21.exe >missing21 >[2]missing21.log) exit k21input
+! test -s missing21 || exit k21leak
+root21=`{pwd}
+check21=(compact-linux -r --vm-cow 4000000 -M 'r:/home/share='^$root21/deskdata21 ./proof21)
+for(t in 1 2){
+	ryz open $child21 $data21 --win-env RYZ_SPACE $t request21.exe >deskdata21/reply >[2]win21.log || { cat win21.log; exit k21child }
+	$check21 $t >[2]verify21.log || { cat verify21.log; exit k21verify }
+	grep -s 'status=0 exited=1 exit=0 ' verify21.log || exit k21exit
+}
+cmp original21 deskdata21/spaces && echo K21_W29_OK || exit k21source
+if($check21 1 >[2]wrong21.log) exit k21mismatch
+grep -s 'status=0 exited=1 exit=2 ' wrong21.log && echo K21_PROOF_OK || exit k21reject
+
+# A writable directory is never an L24 disk. The hosted test uses a fresh v4 image.
+v21=(compact-linux -r --vm-cow 4000000 --job-locks --store-lock /data --volume --volume-cache --volume-retry -M 'rw:/data='^$root21/db17)
+if($v21 --store-mib 576 ./proof21 2 s >[2]old21.log) exit k21retry
+grep -s 'volume requires --store-mib' old21.log || exit k21v3
+if($v21 --store-mib 1152 ./proof21 2 s >[2]regular21.log) exit k21directory
+grep -s 'store lock unavailable or invalid grant' regular21.log && cmp frame27 db17/frame && ! test -e db17/.ryz-store-lock && echo K21_L24_OK || exit k21disk
+
+@{
+	cd examples/driver-sandbox/h2 || exit k21lab
+	mk -f ../h28/mkfile h28usb >build28.log >[2=1] || { tail -n 20 build28.log; exit k21mk }
+	echo 'H19_DENIED use diagnose [hardware], match, inspect, scan or guard in dedicated USB guest' >expected28 || exit k21expected
+	for(mode in inspect match diagnose scan guard){
+		if(./h28usb $mode >lab28.log) exit k21access
+		cmp expected28 lab28.log || exit k21labprofile
+	}
+	if(./h28usb diagnose hardware >lab28.log) exit k21hardware
+	cmp expected28 lab28.log && echo K21_H28_OK || exit k21denial
+} || exit k21usb

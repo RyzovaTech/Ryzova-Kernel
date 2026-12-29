@@ -8,6 +8,10 @@
 #include <keyboard.h>
 #include "surface.h"
 #include "input.h"
+#include "wsframe.h"
+
+static WsFrame staged;
+static int desktop;
 
 enum { Auto, Terminal, Capture, Draw, MaxFrames=4096, MaxTraffic=64*1024*1024 };
 static Surface surface;
@@ -146,12 +150,25 @@ windowevent(void)
         }
         if(type==Ekeyboard){
             if(e.kbdc==Kesc || e.kbdc==Kdel || e.kbdc==17 || e.kbdc==3)return 0;
+            if(desktop){
+                if(e.kbdc==Kleft)return KeyEvent|0xf702;
+                if(e.kbdc==Kright)return KeyEvent|0xf703;
+                if(e.kbdc==Kup)return KeyEvent|0xf700;
+                if(e.kbdc==Kdown)return KeyEvent|0xf701;
+            }
             return KeyEvent|(e.kbdc&0x1fffff);
         }
         if(type!=Emouse)continue;
         if(!(e.mouse.buttons&7) && !buttons)continue;
         buttons=e.mouse.buttons&7;
-        if(!ptinrect(e.mouse.xy,viewport))continue;
+        if(!ptinrect(e.mouse.xy,viewport)){
+            if(!desktop || buttons)continue;
+            /* A release in the letterbox must end guest pointer capture. */
+            if(e.mouse.xy.x<viewport.min.x)e.mouse.xy.x=viewport.min.x;
+            if(e.mouse.xy.y<viewport.min.y)e.mouse.xy.y=viewport.min.y;
+            if(e.mouse.xy.x>=viewport.max.x)e.mouse.xy.x=viewport.max.x-1;
+            if(e.mouse.xy.y>=viewport.max.y)e.mouse.xy.y=viewport.max.y-1;
+        }
         x=(e.mouse.xy.x-viewport.min.x)*surface.width/Dx(viewport);
         y=(e.mouse.xy.y-viewport.min.y)*surface.height/Dy(viewport);
         kind=(buttons&1)?2:(buttons&4)?3:(buttons&2)?4:5;
@@ -220,15 +237,23 @@ main(int argc,char **argv)
     else if(!strcmp(argv[1],"tty"))mode=Terminal;
     else if(!strcmp(argv[1],"capture"))mode=Capture;
     else sysfatal("invalid display mode");
+    desktop=argc>4 && !strcmp(argv[2],"/amd64/bin/compact-macos-m8") && !strcmp(argv[4],"--demand");
     launch(argv+2);
     for(;;){
         n=readn(channel,&len,4);
         if(n==0)break;
         if(n!=4 || closed || len<16 || len>MaxFrame || len>MaxTraffic-total ||
-           surface.frames>=MaxFrames || readn(channel,packet,len)!=len ||
-           !render(&surface,packet,len))sysfatal("invalid frame or GUI budget exceeded");
+           surface.frames>=MaxFrames || readn(channel,packet,len)!=len)
+            sysfatal("invalid frame or GUI budget exceeded");
         total+=len;
-        ev=nextinput();
+        if(desktop){
+            n=wsreceive(&surface,&staged,packet,len);
+            if(n<0)sysfatal("invalid desktop frame");
+            ev=n?nextinput():WsAck;
+        }else{
+            if(!render(&surface,packet,len))sysfatal("invalid display list");
+            ev=nextinput();
+        }
         closed=!ev;
         if(write(channel,&ev,4)!=4)sysfatal("GUI response: %r");
     }
@@ -246,6 +271,8 @@ main(int argc,char **argv)
     free(msg);
     cleanup();
     if(reason[0])sysfatal("GUI application stopped after %ud frames: %s",surface.frames,reason);
+    if(staged.used)sysfatal("incomplete desktop frame");
+    free(staged.data);
     if(!surface.frames)sysfatal("application sent no display frames");
     if(mode==Capture){
         print("P6\n%d %d\n255\n",surface.width,surface.height);
