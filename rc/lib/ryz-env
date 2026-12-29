@@ -50,6 +50,7 @@ fn ryz-help {
 		if(~ $1 inspect) echo 'ryz inspect --large FILE (PE or Mach-O metadata only)'
 	case gui
 		echo 'ryz gui IMAGE [ARGS...] (foreground W10 app, Ctrl-Q closes)'
+		echo 'ryz gui --demand MIB --mac-profile desktop MACH-O [ARGS...]'
 	case proc
 		echo 'ryz proc start [OPTIONS] IMAGE [ARGS...] (print a background job ID)'
 		echo 'ryz proc hold [OPTIONS] IMAGE [ARGS...] (wait for resume before exec)'
@@ -77,6 +78,8 @@ fn ryz-help {
 		echo 'ryz open --demand MIB [--swap MIB] --dll PATH [--dll PATH ...] IMAGE (private AMD64 PE imports)'
 		echo 'ryz open --demand MIB --mac-profile LEVEL [--read-file NAME FILE] MACH-O [ARGS...]'
 		echo 'Thin Intel or ARM64. Levels add services in order: posix vfs ipc dispatch foundation graphics text animation appkit desktop.'
+		echo 'ryz open [--gui | --tty | --capture] --demand MIB --mac-profile desktop MACH-O [ARGS...]'
+		echo 'Display modes are foreground only. No file or stdin grants. Capture writes the last complete P6 frame.'
 		echo 'ryz open --win-child NAME.exe FILE [--win-child-input NAME FILE] [--win-env NAME VALUE] PE [ARGS...]'
 		echo 'One named Windows child image. Optional read-only child snapshot up to 65536 bytes.'
 		echo 'ryz open --win-env NAME VALUE [--win-env NAME VALUE ...] [--win-cow NAME FILE] PE [ARGS...]'

@@ -62,6 +62,17 @@ inputbyte(void)
 }
 
 static int
+terminalevent(void)
+{
+    int ev;
+    do{
+        if(desktop)ev=desktopinput(inputbyte,surface.width,surface.height);
+        else ev=vtinput(inputbyte,surface.width,surface.height);
+    }while(ev<0);
+    return ev;
+}
+
+static int
 terminal(void)
 {
     char row[4096],*p,*end=row+sizeof row;
@@ -87,8 +98,7 @@ terminal(void)
         if(!writeall(1,row,p-row))sysfatal("terminal write: %r");
     }
     print("\033[0m\033[21;1H Ryzova  |  %d x %d  |  Ctrl-Q closes this app\033[K",surface.width,surface.height);
-    do i=vtinput(inputbyte,surface.width,surface.height);while(i<0);
-    return i;
+    return terminalevent();
 }
 
 void
@@ -151,10 +161,10 @@ windowevent(void)
         if(type==Ekeyboard){
             if(e.kbdc==Kesc || e.kbdc==Kdel || e.kbdc==17 || e.kbdc==3)return 0;
             if(desktop){
-                if(e.kbdc==Kleft)return KeyEvent|0xf702;
-                if(e.kbdc==Kright)return KeyEvent|0xf703;
-                if(e.kbdc==Kup)return KeyEvent|0xf700;
-                if(e.kbdc==Kdown)return KeyEvent|0xf701;
+                if(e.kbdc==Kleft)return KeyEvent|DesktopLeft;
+                if(e.kbdc==Kright)return KeyEvent|DesktopRight;
+                if(e.kbdc==Kup)return KeyEvent|DesktopUp;
+                if(e.kbdc==Kdown)return KeyEvent|DesktopDown;
             }
             return KeyEvent|(e.kbdc&0x1fffff);
         }
@@ -179,7 +189,6 @@ windowevent(void)
 static int
 nextinput(void)
 {
-    int ev;
     if(mode==Auto){
         mode=Terminal;
         if(access("/dev/draw/new",AEXIST)==0 && access("/dev/mouse",AEXIST)==0 &&
@@ -190,8 +199,7 @@ nextinput(void)
     }
     if(mode==Draw)return windowevent();
     if(mode==Terminal)return terminal();
-    do ev=vtinput(inputbyte,surface.width,surface.height);while(ev<0);
-    return ev;
+    return terminalevent();
 }
 
 /* Execute only a built-in interpreter. An rc argument is never evaluated. */

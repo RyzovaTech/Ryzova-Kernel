@@ -342,6 +342,40 @@ class LaunchTest(unittest.TestCase):
                 else:
                     self.assertIn('-M' if image == self.elf else '-R', v)
 
+    def test_k22_foreground_desktop_modes_and_literal_arguments(self):
+        profile = ['--demand','1','--mac-profile','desktop','--memory','2','--swap','1']
+        chain = ['--'+level for level in
+                 'posix vfs ipc dispatch foundation graphics text animation appkit desktop'.split()]
+        tail = ['-G','--capture','--read-only','private','--','මල 🚀','']
+        for arm in (False,True):
+            name = 'data dir/--desk'
+            (self.d/name).write_bytes(dy.image(dy.words(0xd65f03c0) if arm else b'\xc3',arm=arm))
+            for flag,mode in [('--gui','auto'),('--tty','tty'),('--capture','capture')]:
+                args = [*profile,flag,name,*tail]
+                expect = [BIN+'ryzgui',mode,BIN+'compact-macos-m8','-G','--demand','1',
+                          '--swap','1',*chain,'./'+name,'--','--desk',*tail]
+                self.assertEqual(self.vector(*args),expect)
+                self.assertEqual(self.vector(flag,*profile,name,*tail,target='macintosh'),expect)
+                plan = self.invoke(self.work,'plan','auto',*args).stdout.decode()
+                self.assertIn('mode=demand-mac display='+mode+' read=none',plan)
+                self.assertIn('memory_mib=2 scope=pages swap_mib=1 mac_profile=desktop args=7 check=entry',plan)
+                for secret in ('private','data dir','--desk','මල'):
+                    self.assertNotIn(secret,plan)
+
+    def test_k22_display_needs_desktop_without_file_or_input_grants(self):
+        (self.d/'desktop22').write_bytes(dy.image(b'\xc3'))
+        profile = ['--demand','1','--mac-profile','desktop']
+        for mode in ('--gui','--tty','--capture'):
+            for level in ('posix','foundation','graphics','animation','appkit'):
+                self.invoke(self.probe,'auto',mode,*profile[:-1],level,'desktop22',ok=False)
+            for opts in (['--read-file','input','data dir/input'],['--stdin'],['--stream'],
+                         ['--read-dir','data dir'],['--gui'],['--env','X','v'],['--memory','1','--memory','2']):
+                self.invoke(self.probe,'auto',mode,*profile,*opts,'desktop22',ok=False)
+            for image in (self.elf,self.pe,self.mac,'arm'):
+                self.invoke(self.work,'plan','auto',mode,*profile,image,ok=False)
+            self.invoke(self.probe,'auto',mode,'--mac-profile','desktop','desktop22',ok=False)
+        self.assertNotIn('-G',self.vector(*profile,'desktop22'))
+
     def test_memory_accounting_and_virtual_ranges(self):
         self.invoke(self.memory)
 

@@ -66,7 +66,10 @@ test_bounds(void)
 int main(int argc,char **argv)
 {
     if(argc>1 && !strcmp(argv[1],"bounds"))test_bounds();
-    else if(argc>1 && !strcmp(argv[1],"events")){
+    else if(argc>1 && !strcmp(argv[1],"desktop")){
+        int val;
+        do{val=desktopinput(nextbyte,384,240);printf("%d\n",val);}while(val);
+    }else if(argc>1 && !strcmp(argv[1],"events")){
         int val;
         do{val=vtinput(nextbyte,384,240);printf("%d\n",val);}while(val);
     }else{

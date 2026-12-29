@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Run a real paged Mach-O through the foreground ryzgui channel.
+desk22=(--demand 1 --mac-profile desktop)
+if(ryz plan --capture --demand 1 --mac-profile appkit click22) exit k22profile
+if(ryz plan --capture $desk22 --read-file keys mouse22 click22) exit k22file
+if(ryz plan --gui $desk22 --stdin click22) exit k22stdin
+if(ryz plan --tty --capture $desk22 click22) exit k22duplicate
+ryz plan --gui $desk22 click22 >plan22 && grep -s 'display=auto read=none .*mac_profile=desktop ' plan22 || exit k22gui
+ryz plan --tty $desk22 click22 >plan22 && grep -s 'display=tty read=none .*mac_profile=desktop ' plan22 || exit k22tty
+ryz plan --capture $desk22 click22 --read-only secret >plan22 || exit k22plan
+grep -s 'display=capture read=none .*mac_profile=desktop args=2 check=entry' plan22 || exit k22capture
+if(grep -s 'click22|secret' plan22) exit k22private
+echo K22_PLAN_OK
+
+ryz open --capture $desk22 click22 <mouse22 >click22.ppm >[2]click22.log || { cat click22.log; exit k22mouse }
+grep -s '^W10_CAPTURE frames=3 size=192x128$' click22.log && cmp front22.ppm click22.ppm && echo K22_POINTER_OK || exit k22pixels
+
+# A premature close cannot publish the incomplete edit.
+if(ryz open --capture $desk22 type22 </dev/null >bad22.ppm >[2]bad22.log) exit k22early
+! test -s bad22.ppm && echo K22_REFUSAL_OK || exit k22partial
+for(keys in edit22 direct22){
+	ryz open --capture $desk22 type22 <$keys >$keys^.ppm >[2]type22.log || { cat type22.log; exit k22edit }
+	grep -s '^W10_CAPTURE frames=11 size=160x64$' type22.log || exit k22frames
+}
+test -s edit22.ppm && cmp edit22.ppm direct22.ppm && echo K22_UTF8_OK || exit k22text
+
+ryz open --capture $desk22 pad22 <edit22 >pad22.ppm >[2]pad22.log || { cat pad22.log; exit k22pad }
+cmp edit22.ppm pad22.ppm && echo K22_PAD_OK || exit k22padframe

@@ -36,6 +36,12 @@ See [K18](TOS1-K18.md) for demand-paged Intel and ARM64 Mach-O profiles in the t
 
 See [K19](TOS1-K19.md) for TrueType rendering, private Windows file views and Linux verification of the edited images.
 
+See [K20](TOS1-K20.md) for animation and process-local Unicode settings.
+
+See [K21](TOS1-K21.md) for private desktops and named Windows child processes.
+
+See [K22](TOS1-K22.md) for interactive desktop launch, terminal input and capture.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership
@@ -88,7 +94,8 @@ arguments stay separate. The planner never evaluates argument text.
 | --- | --- | --- |
 | Linux AMD64 ELF | `--libs DIR` and/or `--read-dir DIR`, or `--paged MIB` alone | `--read-dir DIR` maps read-only at `/home/share` |
 | Windows AMD64 PE32+ | `--env NAME VALUE` and/or `--read-dir DIR` | `--read-dir DIR` uses the existing rights mask 9 |
-| macOS Mach-O | `--read-file NAME FILE` | AMD64 only, with optional `--read-file NAME FILE` |
+| macOS Mach-O (original route) | `--read-file NAME FILE` | AMD64 only, with optional `--read-file NAME FILE` |
+| Thin Mach-O with `--demand MIB --mac-profile desktop` | Private desktop with optional read-only file | Intel or ARM64, foreground only, no file or stdin grants |
 
 Choose one of `--gui`, `--tty` and `--capture` for display. `ryz gui`
 adds `--gui`. Each option may occur once. Compatible options work in either

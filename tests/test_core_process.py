@@ -157,6 +157,16 @@ class ProcessTest(unittest.TestCase):
             self.assertEqual(vector,self.invoke('core_process','hold',*args).stdout)
         self.batch(*jobs[0],'::',*data,'plain-pe',status=1)
 
+    def test_k22_display_stays_foreground_only(self):
+        (self.d/'desk22').write_bytes(dy.image(b'\xc3'))
+        args = ['--demand','1','--mac-profile','desktop','desk22']
+        self.invoke('core_process','hold',*args)
+        for flag in ('--capture','--tty','--gui'):
+            for op in ('start','hold'):
+                self.invoke('core_process',op,flag,*args,status=1)
+            self.batch('app','::',flag,*args,status=1)
+            self.batch('--adaptive',flag,*args,'::','app',status=1)
+
     def test_k6_width_fallback_and_queue_limit(self):
         args = ['app', '::']*15 + ['app']
         self.assertEqual(self.batch(*args, cpus=0)[0], b'1 1 144 0 0')

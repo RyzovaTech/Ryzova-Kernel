@@ -351,8 +351,11 @@ corecheck(CorePlan *p, char *requested)
 	if(p->macprofile){
 		if(!w->demand || strcmp(target, "macos") || w->bundle || w->base)
 			return "--mac-profile requires --demand and a thin Mach-O executable";
-		if(p->display || p->libs || p->dir || p->key || p->input || p->stream)
-			return "--mac-profile accepts only a read-file grant and memory options";
+		if(p->libs || p->dir || p->key || p->input || p->stream)
+			return "unsupported Mac profile grant";
+		/* M31 gives the display peer exclusive use of the event stream. */
+		if(p->display && (p->macprofile != maclevel("desktop") || p->file))
+			return "paged display requires --mac-profile desktop without file grants";
 		if(p->file && (strlen(p->file) >= WorkPath || !resourcekind(p->file, 0)))
 			return "invalid read file grant";
 		if(!macarguments(p))
@@ -500,6 +503,7 @@ corevector(CorePlan *p, char ***result)
 		v[n++] = !strcmp(target, "linux") ? "/amd64/bin/compact-linux" :
 		         !strcmp(target, "windows") ? "/amd64/bin/compact-windows" :
 		         "/amd64/bin/compact-macos-m8";
+		if(p->display)v[n++] = "-G";
 		v[n++] = "--demand";
 		v[n++] = p->pages;
 		if(p->swap){
