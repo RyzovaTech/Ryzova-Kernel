@@ -42,6 +42,21 @@ class Graphics(unittest.TestCase):
         self.assertEqual(list(map(int,proc.stdout.split())),
                          [0x100006b,0x1000077,(2<<24)|(54<<12)|24,(5<<24)|(234<<12)|381,-1,0])
 
+    def test_k22_desktop_unicode_arrows_and_mouse(self):
+        def keys(data):
+            p = subprocess.run([self.bin,'desktop'],input=data,capture_output=True,check=True,timeout=5)
+            return list(map(int,p.stdout.split()))
+        samples = 'qéම🚀\u07ff\u0800\ud7ff\ue000\U0010ffff'
+        data = samples.encode()+b'\x1b[A\x1b[B\x1b[C\x1b[D\x1b[<0;5;5M\x11ignored'
+        self.assertEqual(keys(data),[(1<<24)|ord(c) for c in samples]+
+                         [0x100f700,0x100f701,0x100f703,0x100f702,(2<<24)|(54<<12)|24,0])
+        for bad in (b'\x80',b'\xc0\x80',b'\xe0\x9f\xbf',b'\xed\xa0\x80',b'\xf0\x80\x80\x80',
+                    b'\xf4\x90\x80\x80',b'\xf5\x80\x80\x80',b'\xe2',b'\xf0\x9f'):
+            self.assertEqual([v for v in keys(bad+b'A') if v!=-1],[0x1000041,0])
+            self.assertEqual([v for v in keys(bad+b'\x11Z') if v!=-1],[0])
+        self.assertEqual(keys(b'\xf0\x9f'),[0])
+        self.assertEqual(keys(b'\xe1'+'ම'.encode()),[(1<<24)|ord('ම'),0])
+
     def test_frame_validation_and_atomicity(self):
         subprocess.run([self.bin,'bounds'], check=True, timeout=5)
 

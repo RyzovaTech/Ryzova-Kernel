@@ -3,7 +3,7 @@
  * Each page has two physical copies. A zero selector represents a hole.
  * Never overwrite a copy referenced by the current stable generation. */
 enum {
-    VOL_META=32768, VOL_META_V4=65536, VOL_MAP=4096, VOL_FILES=4, VOL_MAX_PAGE=32768, VOL_LINES=16
+    VOL_META=32768, VOL_META_V4=65536, VOL_META_V5=131072, VOL_MAP=4096, VOL_FILES=4, VOL_MAX_PAGE=32768, VOL_LINES=16
 };
 typedef struct VolLine {
     unsigned int page,copy;
@@ -16,7 +16,7 @@ typedef struct Volume {
     unsigned int hits,evictions;
     unsigned int meta,limit,page_size,pages,waits,reads,writes;
     unsigned int refs[VOL_FILES+1],generation,barriers;
-    unsigned char stable[VOL_META_V4],work[VOL_META_V4],page[VOL_MAX_PAGE];
+    unsigned char stable[VOL_META_V5],work[VOL_META_V5],page[VOL_MAX_PAGE];
 } Volume;
 #include "volume_io.h"
 
@@ -47,7 +47,7 @@ static int vol_name(const char *s)
 {
     return *s && strlen(s)<64 && !strchr(s,'/') && strcmp(s,".") && strcmp(s,"..");
 }
-/* V3 and V4 use two bits per logical page. All slot starts are byte aligned.
+/* V3 through V5 use two bits per logical page. All slot starts are byte aligned.
  * V1 and V2 retain the original one-byte selectors. */
 static unsigned int vol_selector(Volume *v,unsigned char *bank,unsigned int page)
 {
@@ -73,7 +73,10 @@ static int vol_valid(Volume *v,unsigned char *m,unsigned int bank)
 {
     unsigned int i,j;
     unsigned char *e;
-    if(memcmp(m,v->meta==VOL_META_V4?"RYZ-L24-VOL4":v->packed?"RYZ-L23-VOL3":v->page_size==VOL_MAX_PAGE?"RYZ-L22-VOL2":"RYZ-L21-VOL1",12) || (vol_get(m+12)&1)!=bank ||
+    const char *magic=v->meta==VOL_META_V5?"RYZ-L25-VOL5":
+        v->meta==VOL_META_V4?"RYZ-L24-VOL4":v->packed?"RYZ-L23-VOL3":
+        v->page_size==VOL_MAX_PAGE?"RYZ-L22-VOL2":"RYZ-L21-VOL1";
+    if(memcmp(m,magic,12) || (vol_get(m+12)&1)!=bank ||
        vol_get(m+v->meta-4)!=vol_crc(v,m))return 0;
     for(i=0;i<VOL_FILES;i++){
         e=vol_entry(m,i);
@@ -85,6 +88,21 @@ static int vol_valid(Volume *v,unsigned char *m,unsigned int bank)
     for(i=0;i<VOL_FILES*v->pages;i++)if(vol_selector(v,m,i)>2)return 0;
     return 1;
 }
+/* Transfer at most 64 KiB per call. A v5 bank has two chunks, with
+ * the CRC at the end. Only a complete inactive bank can be published. */
+static int vol_bank(Volume *v,unsigned char *data,unsigned int bank,int writing)
+{
+    unsigned int pos,n,offset;
+    for(pos=0;pos<v->meta;pos+=n){
+        n=v->meta-pos;
+        if(n>VOL_META_V4)n=VOL_META_V4;
+        offset=bank*v->meta+pos;
+        if(writing){
+            if(pwrite(v->fd,data+pos,n,offset)!=n)return 0;
+        }else if(pread(v->fd,data+pos,n,offset)!=n)return 0;
+    }
+    return 1;
+}
 static Volume *vol_load(ResourceHost *host,int writable,unsigned int mib,unsigned int waits,int cache)
 {
     int a,b;
@@ -92,7 +110,7 @@ static Volume *vol_load(ResourceHost *host,int writable,unsigned int mib,unsigne
     if(!v)return NULL;
     memset(v,0,sizeof *v);
     v->host=host;
-    v->meta=mib==RYZ_STORE_MIB_MAX?VOL_META_V4:VOL_META;
+    v->meta=mib==RYZ_STORE_MIB_V5?VOL_META_V5:mib==RYZ_STORE_MIB_V4?VOL_META_V4:VOL_META;
     v->packed=mib>=RYZ_STORE_MIB_V3;
     v->page_size=mib==16?4096:VOL_MAX_PAGE;
     v->limit=mib*RYZ_FS_STORE_MAX;
@@ -105,8 +123,7 @@ static Volume *vol_load(ResourceHost *host,int writable,unsigned int mib,unsigne
     }
     v->fd=v->raw=v->lease=-1;
     if(!vol_open(v,host,writable,waits) ||
-       pread(v->fd,v->stable,v->meta,0)!=v->meta ||
-       pread(v->fd,v->work,v->meta,v->meta)!=v->meta)goto fail;
+       !vol_bank(v,v->stable,0,0) || !vol_bank(v,v->work,1,0))goto fail;
     a=vol_valid(v,v->stable,0);
     b=vol_valid(v,v->work,1);
     if(!a && !b)goto fail;
@@ -129,8 +146,7 @@ static int vol_sync(Volume *v)
         if(!next)goto fail;
         vol_put(v->work+12,next);
         vol_put(v->work+v->meta-4,vol_crc(v,v->work));
-        if(pwrite(v->fd,v->work,v->meta,(next&1)*v->meta)!=v->meta ||
-           !vol_flush(v))goto fail;
+        if(!vol_bank(v,v->work,next&1,1) || !vol_flush(v))goto fail;
         memcpy(v->stable,v->work,v->meta);
         v->generation=next;
         v->dirty=0;

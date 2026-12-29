@@ -544,7 +544,7 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
         /* One span for the parent, a second for a child, a third for atomic
          * exec staging. A fork may also consume the staging slot. */
         if(config->arena_bytes_max>RYZ_PROFILE_SPAN(config->large)){free(jobs);return RYZ_VM_BAD_INPUT;}
-        limit=(uint64_t)jobs->capacity*RYZ_COW_SLOTS;
+        limit=(uint64_t)jobs->capacity*ryz_memory_slots(config->large,config->resources,jobs->capacity);
         ryzmem_init(&jobs->arenas,limit);
     }else ryzmem_init(&jobs->arenas,config->arena_bytes_max?config->arena_bytes_max:limit);
     if(jobs->arenas.limit>limit ||

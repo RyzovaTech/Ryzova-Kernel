@@ -48,6 +48,15 @@ class Session(Desk):
         return self.msg(APP,'nextEventMatchingMask:untilDate:inMode:dequeue:',(1<<kind,),(0,)).stow(slot)
 
 
+def build_display(program):
+    root=ROOT/'ryzova/compat'
+    subprocess.run(['cc','-std=c11','-O0','-Werror','-Wall','-Wextra','-pedantic',
+                    ROOT/'tests/fixtures/tos1_m31_display.c',ROOT/'sys/src/cmd/ryzgui/input.c',
+                    *(root/'macos'/(s+'.c') for s in 'm8_image m8_start m8_fma m8_heap'.split()),
+                    *(root/'windows'/(s+'.c') for s in 'cpu loader api crt sync_objects files'.split()),
+                    '-o',program],check=True)
+
+
 class Desktop(DemandFixture):
     def guest(self,a,reason='ok',profile=PROFILE):
         out,s=ca.cg.Graphics.guest(self,a,reason,profile)
@@ -182,13 +191,8 @@ class Desktop(DemandFixture):
         subprocess.run([program],check=True,timeout=10)
 
     def test_private_display_roundtrip(self):
-        root=ROOT/'ryzova/compat'
         program=self.root/'display'
-        subprocess.run(['cc','-std=c11','-O0','-Werror','-Wall','-Wextra','-pedantic',
-                        ROOT/'tests/fixtures/tos1_m31_display.c',ROOT/'sys/src/cmd/ryzgui/input.c',
-                        *(root/'macos'/(s+'.c') for s in 'm8_image m8_start m8_fma m8_heap'.split()),
-                        *(root/'windows'/(s+'.c') for s in 'cpu loader api crt sync_objects files'.split()),
-                        '-o',program],check=True)
+        build_display(program)
         app=self.root/'scene'
         app.write_bytes(ref.scene(Desk).image())
         p=subprocess.run([program,'--capture',*PROFILE,app,'--','test'],input=ref.KEYS,

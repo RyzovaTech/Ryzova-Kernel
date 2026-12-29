@@ -11,7 +11,8 @@
 #define RYZ_FORK_PROFILE 4U
 #define RYZ_COW_PROFILE 5U
 #define RYZ_COW_SPAN (1024U*1024U*1024U)
-#define RYZ_COW_SLOTS 3U
+#define RYZ_DEFAULT_SLOTS 3U
+#define RYZ_COW_SLOTS 4U
 #define RYZ_PROFILE_SPAN(p) ((p)==RYZ_COW_PROFILE?RYZ_COW_SPAN:((p)==RYZ_FORK_PROFILE?RYZ_FORK_SPAN:RYZ_VM_SPAN))
 #define RYZ_FORK_SPAN (512U*1024U*1024U)
 #define RYZ_VM_SPAN (256U*1024U*1024U)
@@ -42,7 +43,8 @@ typedef struct RyzLinuxFD {
 } RyzLinuxFD;
 #include "resource_fs.h"
 #define RYZ_WORLD_DESCRIPTIONS 64U
-#define RYZ_WORLD_PIPES 4U
+#define RYZ_DEFAULT_PIPES 4U
+#define RYZ_WORLD_PIPES 6U
 #define RYZ_LINUX_BLOCKED ((int64_t)-4096)
 typedef struct RyzLinuxPipe {
     int used;size_t head,size;

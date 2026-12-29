@@ -17,6 +17,7 @@ enum {
 #include "m29_types.h"
 #include "m30_types.h"
 #include "m31_types.h"
+#include "m32_channel.h"
 typedef struct Mac22Opts Mac22Opts;
 typedef struct Mac22Fd Mac22Fd;
 typedef struct Mac22Pipe Mac22Pipe;
@@ -208,6 +209,7 @@ m22_errno(M20Graph *g,Mac21Word *result,uint64_t value,unsigned error)
 #include "m28_runtime.h"
 #include "m29_runtime.h"
 #include "m30_runtime.h"
+#include "m32_client.h"
 #include "m31_runtime.h"
 
 /* The first page stores errno, argc, pointers and the two null-terminated

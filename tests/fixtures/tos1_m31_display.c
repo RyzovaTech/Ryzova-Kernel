@@ -39,7 +39,7 @@ exchange(const unsigned char *p,unsigned n)
         if(!emit() || fread(b,1,4,stdin)!=4)return -1;
         ev=(int)wsword(b);
         if(ev<0 || ev>0x07ffffff)return -1;
-    }else do ev=vtinput(nextbyte,screen.width,screen.height);while(ev<0);
+    }else do ev=desktopinput(nextbyte,screen.width,screen.height);while(ev<0);
     closed=!ev;
     return ev;
 }
