@@ -167,6 +167,10 @@ symbol(Scale *s,uint64_t rva,char *buf,int lower)
 }
 
 static int transfer(void *,uint64_t,unsigned char *,size_t,unsigned);
+static int storecount(Scale *,uint64_t,unsigned);
+static int admit(Scale *);
+static int execute(Scale *);
+static void scale_release(Scale *);
 #include "scale_cli.h"
 
 static int
@@ -464,6 +468,8 @@ filecall(Scale *s,int id,uint64_t *a,uint64_t *result)
         return CW_OK;
     }
     if(a[4] || !transfer(s,a[3],NULL,4,CW_W))return CW_API;
+    if(id==CW_WRITE_FILE && s->cli && s->cli->children && cli_channel_token(h))
+        return cli_channel_io(s,a,result,1);
     if(id==CW_WRITE_FILE && s->cli && s->cli->files && s->cli->files->outputs &&
        h!=SStderr && h!=SStdout){
         CliOpen *file=cli_handle(s->cli->files,h,CliDisk);
@@ -683,7 +689,7 @@ execute(Scale *s)
     CwPageIO io;
     unsigned count;
     int rc;
-    s->pager=ryz_w15_create(s->pe.size_of_image,SFrames,-1,0,s->swap,SSwap);
+    s->pager=ryz_w15_create(s->pe.size_of_image,s->cli && s->cli->pid?CliChildFrames:SFrames,-1,0,s->swap,SSwap);
     if(!s->pager)return CW_MEMORY;
     if(s->display){
         ryz_w18_msg_t initial;
@@ -708,7 +714,8 @@ execute(Scale *s)
     s->win.teb.peb_ptr=m->stack_base+SPage;
     s->win.teb.stack_base=m->stack_base+CW_STACK;
     s->win.teb.stack_limit=m->stack_base+2*SPage;
-    s->win.teb.thread_id=s->win.teb.process_id=1;
+    s->win.teb.process_id=s->cli && s->cli->pid?s->cli->pid:1;
+    s->win.teb.thread_id=s->cli && s->cli->pid?s->cli->pid+1:1;
     if(s->cli && (rc=cli_start(s))!=CW_OK)return rc;
     while(m->instructions<s->budget){
         if(m->ip>=CW_THUNK_BASE){count=1;rc=dispatch(s);}
@@ -753,6 +760,9 @@ launchscale(Scale *s,int argc,char **argv)
     int i,inspect=0,rc;
     char *path=NULL,*workdir=NULL,*directory=NULL;
     CliGrant inputs[CliMaxFiles];
+    CliGrant child_inputs[CW_INPUT_FILES];
+    unsigned child_files=0;
+    char *alias=NULL,*program=NULL;
     unsigned files=0;
     uint64_t length;
     s->masks[0]=CW_LEGACY_APIS;
@@ -762,6 +772,15 @@ launchscale(Scale *s,int argc,char **argv)
         if(!strcmp(argv[i],"-cli") && !i){
             s->cli=calloc(1,sizeof *s->cli);
             if(!s->cli)return CW_MEMORY;
+        }
+        else if(s->cli && !strcmp(argv[i],"-child") && i+2<argc && !alias){
+            alias=argv[++i];
+            program=argv[++i];
+        }
+        else if(s->cli && !strcmp(argv[i],"-child-input") && i+2<argc && child_files<CW_INPUT_FILES){
+            child_inputs[child_files].kind=CliSnapshot;
+            child_inputs[child_files].input.name=argv[++i];
+            child_inputs[child_files++].input.source=argv[++i];
         }
         else if(s->cli && !strcmp(argv[i],"-env") && i+2<argc){
             if(!cli_env_add(&s->cli->env,argv[i+1],argv[i+2]))return CW_API;
@@ -824,11 +843,25 @@ launchscale(Scale *s,int argc,char **argv)
     if(rc)return rc;
     rc=admit(s);
     if(rc)return rc;
+    if(child_files && !alias)return CW_API;
+    if(alias && (rc=cli_allow_child(s,alias,program,child_inputs,child_files))!=CW_OK)return rc;
     if(files && (rc=cli_attach_files(s,inputs,files,workdir,directory))!=CW_OK)return rc;
     if(path && files && s->cli->files->target && !strcmp(path,s->cli->files->target))
         return CW_API;
     if(path && (s->swap=scratch(path))<0)return CW_API;
     return execute(s);
+}
+
+static void
+scale_release(Scale *s)
+{
+    cli_destroy(s->cli);
+    ryz_w18_destroy(s->screen);
+    ryz_w17_table_destroy(&s->handles);
+    ryz_w15_destroy(s->pager);
+    if(s->swap>=0)close(s->swap);
+    if(s->fd>=0)close(s->fd);
+    free(s);
 }
 
 int
@@ -851,6 +884,7 @@ cw_scale(int argc,char **argv)
         Cli *c=s->cli;
         CliInputs *fs=c->files;
         cli_env_report(&c->env);
+        cli_child_report(c->children);
         if(fs && fs->count){
             cli_map_report(fs);
 #ifdef CW_PLAN9
@@ -894,13 +928,7 @@ cw_scale(int argc,char **argv)
         if(!rc && m->exit_code)rc=m->exit_code>255?1:(int)m->exit_code;
     }
     if(s->cli)rc=cli_finish_output(s,rc);
-    cli_destroy(s->cli);
-    ryz_w18_destroy(s->screen);
-    ryz_w17_table_destroy(&s->handles);
-    ryz_w15_destroy(s->pager);
-    if(s->swap>=0)close(s->swap);
-    if(s->fd>=0)close(s->fd);
-    free(s);
+    scale_release(s);
 #ifdef CW_PLAN9
     if(guestexit)exits(smprint("guest exit %ud",guestexit));
 #endif
