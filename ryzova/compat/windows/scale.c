@@ -380,29 +380,16 @@ pagein(Scale *s,ryz_w14_section_t *d,uint64_t page)
     return f;
 }
 
-/* Service calls use the same access checks as CPU instructions. Reserve the
- * first two stack pages for read-only W16 TEB/PEB data at guest addresses. */
+/* Service calls use the same access checks as CPU instructions. */
 static int
 transfer(void *ctx,uint64_t at,unsigned char *buf,size_t n,unsigned right)
 {
     Scale *s=ctx;
-    uint64_t rva=at-s->pe.image_base,off=at-s->machine.stack_base;
+    uint64_t rva=at-s->pe.image_base;
     ryz_w14_section_t *d;
     unsigned i;
     if(!n || n>65536 || (right!=CW_R && right!=CW_W && right!=CW_X))return 0;
-    if(off<CW_STACK && n<=CW_STACK-off){
-        if(right==CW_X || (off<2*SPage && right==CW_W))return 0;
-        if(!buf)return 1;
-        if(right==CW_W)memcpy(s->stack+off,buf,n);
-        else{
-            if(off<2*SPage){
-                memcpy(s->stack,&s->win.teb,sizeof s->win.teb);
-                memcpy(s->stack+SPage,&s->win.peb,s->cli?32:sizeof s->win.peb);
-            }
-            memcpy(buf,s->stack+off,n);
-        }
-        return 1;
-    }
+    if(at>=CliStackBase)return cli_stack(s,at,buf,n,right);
     if(rva>=s->pe.size_of_image || n>s->pe.size_of_image-rva)
         return s->cli && cli_transfer(s,at,buf,n,right);
     if(rva<s->pe.size_of_headers && n<=s->pe.size_of_headers-rva && right==CW_R){
@@ -622,7 +609,7 @@ dispatch(Scale *s)
     if(offset>=32U*SSlots || offset%16)return CW_API;
     i=(unsigned)(offset/16)%SSlots;
     if(i>=s->slots || (sp&15)!=8 || sp<m->stack_base+2*SPage ||
-       sp>m->stack_base+CW_STACK-40 || !transfer(s,sp,frame,40,CW_R))return CW_ABI;
+       sp>m->initial_sp || !transfer(s,sp,frame,40,CW_R))return CW_ABI;
     slot=&s->imports[i];
     if(slot->lazy){
         ryz_w14_section_t *d;
@@ -668,14 +655,16 @@ dispatch(Scale *s)
     case CW_GET_LAST_ERROR:result=s->win.teb.last_error;break;
     case CW_SET_LAST_ERROR:s->win.teb.last_error=(uint32_t)args[0];break;
     case CW_TLS_ALLOC:result=ryz_w16_tls_alloc(&s->win);break;
-    case CW_TLS_FREE:result=ryz_w16_tls_free(&s->win,(uint32_t)args[0]);break;
+    case CW_TLS_FREE:
+        result=s->cli?cli_slot_free(s,(uint32_t)args[0],0):ryz_w16_tls_free(&s->win,(uint32_t)args[0]);
+        break;
     case CW_TLS_SET:result=ryz_w16_tls_set(&s->win,(uint32_t)args[0],args[1]);break;
     case CW_TLS_GET:result=ryz_w16_tls_get(&s->win,(uint32_t)args[0]);break;
     case SPipe:case CW_WRITE_FILE:case CW_READ_FILE:case CW_CLOSE_HANDLE:
         rc=filecall(s,id,args,&result);break;
     default:rc=surfacecall(s,id,args,&result);break;
     }
-    if(rc)return rc;
+    if(rc || m->exited)return rc;
     m->r[0]=result;m->r[4]+=8;
     if(ret>=CW_TLS_RETURN)return cw_bootstrap_return(m,ret,sp);
     m->ip=ret;
@@ -704,7 +693,7 @@ execute(Scale *s)
     m->plan.image_bytes=(uint32_t)s->pe.size_of_image;
     m->plan.tls_present=1; /* GS points to the guest TEB, never a host pointer. */
     m->ip=m->plan.base+s->pe.entry_rva;
-    m->stack_base=UINT64_C(0x7fff00000000);
+    m->stack_base=CliStackBase;
     m->initial_sp=m->r[4]=m->stack_base+CW_STACK-40;
     m->flags=2;m->x87_control=0x37f;m->x87_tag=0xffff;m->mxcsr=0x1f80;
     putle(s->stack+CW_STACK-40,UINT64_MAX,8);
@@ -725,7 +714,10 @@ execute(Scale *s)
         }
         m->instructions+=count;
         if(s->cli && s->cli->files && s->cli->files->fault)return s->cli->files->fault;
-        if(rc || m->exited)return rc;
+        if(rc || m->exit_kind)return rc;
+        if(s->cli && (s->cli->pending || (s->cli->current && m->exited)))
+            cli_worker_next(s);
+        if(m->exited)return CW_OK;
     }
     return CW_BUDGET;
 }
@@ -885,6 +877,7 @@ cw_scale(int argc,char **argv)
         CliInputs *fs=c->files;
         cli_env_report(&c->env);
         cli_child_report(c->children);
+        cli_thread_report(c);
         if(fs && fs->count){
             cli_map_report(fs);
 #ifdef CW_PLAN9

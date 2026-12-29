@@ -319,6 +319,46 @@ static int packed_double(Decode *d,unsigned int op,unsigned int reg,Operand o) {
     return CW_OK;
 }
 
+/* Scalar SSE in the paged CLI. Admit normal, finite inputs and zero
+ * under the default MXCSR control mode. Keep the high 96 bits intact. */
+static int scalar_single(Decode *d,unsigned op,unsigned reg,Operand o,unsigned width) {
+    CwMachine *m=d->m;
+    unsigned char *dst=m->xmm[reg],src[4];
+    uint32_t a,b;
+    float x,y,r;
+    int rc;
+    if((m->mxcsr&0xffc0U)!=0x1f80)return CW_OPCODE;
+    if(op==0x2a){
+        uint64_t v=get(d,o,width);
+        if(d->error)return d->error;
+        r=width==8?(float)(int64_t)v:(float)(int32_t)v;
+    }else{
+        rc=xmm_read(d,o,src,4);
+        if(rc)return rc;
+        a=(uint32_t)xmm_low(dst,4)&0x7fffffff;
+        b=(uint32_t)xmm_low(src,4)&0x7fffffff;
+        if(a>=0x7f800000 || b>=0x7f800000 ||
+           (a && a<0x800000) || (b && b<0x800000))return CW_OPCODE;
+        memcpy(&x,dst,4);memcpy(&y,src,4);
+        if(op==0x2e || op==0x2f){
+            m->flags&=~(uint64_t)(OF|SF|ZF|0x10|PF|CF);
+            if(x<y)m->flags|=CF;
+            if(x==y)m->flags|=ZF;
+            return CW_OK;
+        }
+        if(op==0x5e && !b)return CW_OPCODE;
+        if(op==0x58)r=x+y;
+        else if(op==0x59)r=x*y;
+        else if(op==0x5c)r=x-y;
+        else r=x/y;
+    }
+    memcpy(&a,&r,4);
+    a&=0x7fffffff;
+    if(a>=0x7f800000 || (a && a<0x800000))return CW_OPCODE;
+    memcpy(dst,&r,4);
+    return CW_OK;
+}
+
 static int scalar_double(Decode *d,unsigned int op,unsigned int reg,Operand o,unsigned int width) {
     CwMachine *m=d->m;
     unsigned char source[8],*dst=m->xmm[reg];
@@ -735,6 +775,17 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
             m->ip=d.cur;
             return CW_OK;
         }
+        if(cli && ((d.prefix==0xf3 && (second==0x2a || second==0x58 || second==0x59 ||
+                                      second==0x5c || second==0x5e)) ||
+                   (!d.prefix && (second==0x2e || second==0x2f)))){
+            unsigned width=(d.rex&8)?8:4;
+            o=operand(&d,&reg,&group,width);
+            if(d.error)return d.error;
+            d.error=scalar_single(&d,second,reg,o,width);
+            if(d.error)return d.error;
+            m->ip=d.cur;
+            return CW_OK;
+        }
         if(cli && d.prefix==0xf3 && (second==0x10 || second==0x11)){ /* MOVSS */
             unsigned char lane[4];
             o=operand(&d,&reg,&group,4);
@@ -767,7 +818,7 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
                 memcpy(m->xmm[reg]+8,lanes+8,8);
             }
         }
-        else if(cli && !d.prefix && second==0xc6){ /* SHUFPS */
+        else if(cli && (!d.prefix || d.prefix==0x66) && second==0xc6){ /* SHUFPS / SHUFPD */
             unsigned char src[16],out[16];
             unsigned i;
             o=operand(&d,&reg,&group,8);
@@ -775,7 +826,10 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
             if(o.reg<0 && (address(&d,o)&15))return CW_MEMORY;
             d.error=xmm_read(&d,o,src,16);
             if(!d.error){
-                for(i=0;i<4;i++)memcpy(out+4*i,(i<2?m->xmm[reg]:src)+4*((a>>(2*i))&3),4);
+                if(d.prefix){
+                    memcpy(out,m->xmm[reg]+8*(a&1),8);
+                    memcpy(out+8,src+8*((a>>1)&1),8);
+                }else for(i=0;i<4;i++)memcpy(out+4*i,(i<2?m->xmm[reg]:src)+4*((a>>(2*i))&3),4);
                 memcpy(m->xmm[reg],out,16);
             }
         }
@@ -795,10 +849,16 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
         else if(cli && d.prefix==0x66 && second>=0x71 && second<=0x73){
             unsigned i,width=2U<<(second-0x71);
             o=operand(&d,&reg,&group,8);
-            if(o.reg<0 || (group!=2 && group!=6))return CW_OPCODE;
+            if(o.reg<0)return CW_OPCODE;
             a=fetch(&d,1);
             if(d.error)return d.error;
-            for(i=0;i<16;i+=width){
+            if(second==0x73 && (group==3 || group==7)){ /* PSRLDQ / PSLLDQ */
+                unsigned char *p=m->xmm[o.reg];
+                unsigned shift=a>16?16:(unsigned)a;
+                if(shift<16)memmove(p+(group==7?shift:0),p+(group==3?shift:0),16-shift);
+                memset(p+(group==3?16-shift:0),0,shift);
+            }else if(group!=2 && group!=6)return CW_OPCODE;
+            else for(i=0;i<16;i+=width){
                 b=xmm_low(m->xmm[o.reg]+i,width);
                 v=a>=width*8?0:(group==2?b>>a:b<<a);
                 xmm_put(m->xmm[o.reg]+i,width,v);
@@ -1041,16 +1101,18 @@ static int tick(CwMachine *m,int windows_bootstrap,CwPageIO *pages,const unsigne
             for(i=0;i<n;i++)v=(v<<8)|((a>>(8*i))&255);
             put(&d,regop(&d,reg,n),n,v);
         }
-        else if(second==0x66 && d.prefix==0x66){ /* PCMPGTD */
+        else if(d.prefix==0x66 && (second==0x66 || (cli && (second==0x64 || second==0x65)))){
+            /* PCMPGTB/W/D. Flip the sign bit for unsigned lane comparisons. */
             unsigned char source[16];
-            unsigned int i;
+            unsigned int i,width=1U<<(second-0x64);
+            uint64_t sign=UINT64_C(1)<<(8*width-1);
             o=operand(&d,&reg,&group,8);
             if(o.reg<0 && (address(&d,o)&15))return CW_MEMORY;
             d.error=xmm_read(&d,o,source,16);
-            if(!d.error)for(i=0;i<16;i+=4){
-                int32_t left=(int32_t)xmm_low(m->xmm[reg]+i,4);
-                int32_t right=(int32_t)xmm_low(source+i,4);
-                memset(m->xmm[reg]+i,left>right?255:0,4);
+            if(!d.error)for(i=0;i<16;i+=width){
+                a=xmm_low(m->xmm[reg]+i,width)^sign;
+                b=xmm_low(source+i,width)^sign;
+                memset(m->xmm[reg]+i,a>b?255:0,width);
             }
         }
         else if(second==0x72 && d.prefix==0x66){ /* PSLLD xmm, imm8 */

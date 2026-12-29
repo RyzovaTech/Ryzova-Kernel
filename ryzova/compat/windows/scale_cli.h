@@ -12,7 +12,12 @@ struct CliBlock {
 };
 typedef struct CliInputs CliInputs;
 typedef struct CliChildren CliChildren;
+typedef struct CliWorker CliWorker;
+enum { CliWorkers=8 };
 struct Cli {
+    CliWorker *workers[CliWorkers];
+    unsigned started,current,pending,joins;
+    unsigned char tls_template[SPage];
     CliInputs *files;
     CliChildren *children;
     unsigned pid,feed_bytes;
@@ -25,7 +30,7 @@ struct Cli {
     unsigned char output[2][CliOutput];
     int input;
     ryz_w16_env_t fibers;
-    struct {uint64_t at;unsigned depth;} locks[128];
+    struct {uint64_t at;unsigned depth,owner;} locks[128];
     uint16_t command[CW_COMMAND_UNITS],module[260];
     unsigned char narrow[CW_COMMAND_UNITS*3];
     CliEnvironment env;
@@ -93,6 +98,7 @@ cli_start(Scale *s)
     unsigned i;
     for(i=0;i<CliBlocks;i++)s->cli->available[i]=(uint16_t)(CliBlocks-i-1);
     s->cli->unused=CliBlocks;
+    memcpy(s->cli->tls_template,s->cli->tls,SPage);
     for(i=0;s->cli->command[i];i++);
     if(!cw_encode_wide((unsigned char *)s->cli->command,i+1,s->cli->narrow,1))return CW_API;
     /* W16 supplies the PEB prefix. Supply the real x64 ProcessParameters
@@ -177,6 +183,7 @@ cli_destroy(Cli *c)
 {
     unsigned i;
     if(!c)return;
+    for(i=0;i<c->started;i++)free(c->workers[i]);
     cli_release_children(c->children);
     for(i=0;i<CliEnvCopies;i++)free(c->env.copies[i].data);
     cli_release_files(c->files);
@@ -248,7 +255,11 @@ cli_lock(Scale *s,char *f,uint64_t at)
         if(!transfer(s,at,b,sizeof b,CW_W))return CW_MEMORY;
         c->locks[empty].at=at;
     }else if(i==128)return CW_API;
-    else if(f[0]=='E')c->locks[i].depth++;
+    else if(c->locks[i].depth && c->locks[i].owner!=c->current)return CW_API;
+    else if(f[0]=='E'){
+        c->locks[i].owner=c->current;
+        c->locks[i].depth++;
+    }
     else if(f[0]=='L' && c->locks[i].depth)c->locks[i].depth--;
     else if(f[0]=='D' && !c->locks[i].depth)c->locks[i].at=0;
     else return CW_API;
@@ -274,7 +285,7 @@ cli_args(Scale *s,uint64_t *args,unsigned n)
     unsigned char bytes[48];
     unsigned i;
     uint64_t sp=s->machine.r[4];
-    if(n>6 || sp>s->machine.stack_base+CW_STACK-40-8*n ||
+    if(n>6 || sp>s->machine.initial_sp-8*n ||
        !transfer(s,sp+40,bytes,8*n,CW_R))return 0;
     for(i=0;i<n;i++)args[i]=rd_u64(bytes+8*i);
     return 1;
@@ -369,6 +380,7 @@ cli_read(Scale *s,uint64_t at,unsigned *bytes)
 
 #include "scale_inputs.h"
 #include "scale_children.h"
+#include "scale_threads.h"
 
 /* Synchronous NT reads and writes. No events, APC, offsets or keys. */
 static int
@@ -446,6 +458,10 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         }
     }
     if(strcmp(slot->module,"kernel32.dll"))return CW_UNIMPLEMENTED;
+    if(s->cli->started || !strcmp(f,"CreateThread")){
+        int rc=cli_thread_call(s,f,a,result);
+        if(rc!=CW_UNIMPLEMENTED)return rc;
+    }
     if(s->cli->children || !strcmp(f,"CreateProcessW")){
         int rc=cli_child_call(s,f,a,result);
         if(rc!=CW_UNIMPLEMENTED)return rc;
@@ -515,13 +531,14 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
     else if(!strcmp(f,"HeapAlloc") || !strcmp(f,"HeapFree") ||
             !strcmp(f,"HeapReAlloc") || !strcmp(f,"HeapSize"))
         return cli_heap(s,f,a,result);
-    else if(!strcmp(f,"InitializeCriticalSectionEx") || !strcmp(f,"InitializeCriticalSectionAndSpinCount") ||
+    else if(!strcmp(f,"InitializeCriticalSection") || !strcmp(f,"InitializeCriticalSectionEx") ||
+            !strcmp(f,"InitializeCriticalSectionAndSpinCount") ||
             !strcmp(f,"EnterCriticalSection") || !strcmp(f,"LeaveCriticalSection") ||
             !strcmp(f,"DeleteCriticalSection"))return cli_lock(s,f,a[0]);
     else if(!strcmp(f,"FlsAlloc"))*result=ryz_w16_tls_alloc(&s->cli->fibers);
     else if(!strcmp(f,"FlsGetValue"))*result=ryz_w16_tls_get(&s->cli->fibers,(uint32_t)a[0]);
     else if(!strcmp(f,"FlsSetValue"))*result=ryz_w16_tls_set(&s->cli->fibers,(uint32_t)a[0],a[1]);
-    else if(!strcmp(f,"FlsFree"))*result=ryz_w16_tls_free(&s->cli->fibers,(uint32_t)a[0]);
+    else if(!strcmp(f,"FlsFree"))*result=cli_slot_free(s,(uint32_t)a[0],1);
     else if(!strcmp(f,"VirtualProtect")){
         uint64_t page=a[0]-(a[0]%SPage);
         uint32_t prot=(uint32_t)a[2];
@@ -542,6 +559,7 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
     else if(!strcmp(f,"GetCommandLineW"))*result=CliBase+SPage;
     else if(!strcmp(f,"GetCommandLineA"))*result=CliBase+2*SPage;
     else if(strstr(f,"Environment"))return cli_env_call(s,&s->cli->env,f,a,result);
+    else if(!strcmp(f,"AreFileApisANSI"))*result=1;
     else if(!strcmp(f,"GetACP") || !strcmp(f,"GetOEMCP"))*result=65001;
     else if(!strcmp(f,"GetConsoleOutputCP"))*result=0;
     else if(!strcmp(f,"IsValidCodePage"))*result=(uint32_t)a[0]==65001;

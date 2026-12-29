@@ -28,6 +28,10 @@ int __wrap_fsync(int fd)
 ssize_t __wrap_pwrite(int fd,const void *p,size_t n,off_t pos)
 {
     const char *fail=getenv("L21_FAULT");
+    /* V5 publishes its inactive bank in two 64 KiB transfers. */
+    if(fail && n==65536 && ((pos==131072 && !strcmp(fail,"v5head")) ||
+                            (pos==196608 && !strcmp(fail,"v5tail"))))
+        return __real_pwrite(fd,p,512,pos);
     if(fail && (n==32768 || n==65536) && pos<2*(off_t)n && !strcmp(fail,"tear"))
         return __real_pwrite(fd,p,512,pos);
     if(fail && (n==4096 || n==32768) && pos>=65536 && !strcmp(fail,"data"))
