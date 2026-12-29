@@ -87,8 +87,10 @@ stops the workspace. The launcher closes all pipes and reaps the workers.
 
 The parent allows 16,384 requests, 256 MiB of total incoming layer data,
 4,096 presentations and 64 MiB of outgoing WS31 packets. Per-client
-interpreter and graphics budgets still apply. Each client submits a full
-layer per turn. The server uses damage tracking for the outer connection.
+interpreter and graphics budgets still apply. Each client sends its full layer
+once, then just the enclosing changed RGBA rectangle. An unchanged client
+sends only metadata. The parent tracks final RGB damage separately for
+the outer connection. Layer traffic counts pixel bytes before framing.
 Clients cooperate at frame boundaries. This scope excludes a persistent
 login daemon, asynchronous background scheduling, global macOS services,
 GPU composition and unrestricted third-party application support.

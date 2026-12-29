@@ -208,7 +208,8 @@ b32_turn(B32Server *s,unsigned id)
 {
     B32Peer *c=s->peer+id;
     B32Record q;
-    unsigned bytes=4*s->screen.width*s->screen.height;
+    B32Rect b;
+    unsigned w=s->screen.width,h=s->screen.height;
     for(;;){
         if(!b32_io(c->rx,&q,sizeof q,0))return 0;
         if(q.op==B32Exit){
@@ -225,11 +226,17 @@ b32_turn(B32Server *s,unsigned id)
             if(!b32_service(s,id,&q))return 0;
             continue;
         }
-        if(s->closed || q.n!=bytes || q.b!=c->frames+1 || bytes>B32Traffic-s->traffic ||
-           !b32_io(c->rx,c->plane,bytes,0))return 0;
+        if(s->closed || q.b!=c->frames+1 || q.n>B32Traffic-s->traffic ||
+           !b32_io(c->rx,&b,sizeof b,0))return 0;
+        if(b.x>w || b.y>h || b.w>w-b.x || b.h>h-b.y || q.n!=4*b.w*b.h)return 0;
+        if(!q.n && (b.x || b.y || b.w || b.h))return 0;
+        if(!c->frames && (b.w!=w || b.h!=h))return 0;
+        /* No partially received rectangle is displayed. An interrupted
+         * transfer aborts the turn before b32_compose can see it. */
+        if(!b32_rows(c->rx,c->plane,w,&b,0))return 0;
         if(!s->screen.frames && id==1)s->background=q.a|0xff000000U;
         c->cursor=q.a>>24;
-        c->frames++;s->traffic+=bytes;
+        c->frames++;s->traffic+=q.n;
         return 1;
     }
 }

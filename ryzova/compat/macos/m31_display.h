@@ -91,6 +91,7 @@ d31_present(M20Graph *g,int *event)
             if(!a29_build(ca,order[i]->root,&matrix,a29_now(g),1,w,h,0,1))return 0;
     }
     d->left=w;d->top=h;d->right=d->bottom=0;
+    d->px=w;d->py=h;d->pr=d->pb=0;
     for(y=0;y<h;y++){
         memset(ca->row[0],0,w*sizeof(unsigned));
         for(i=0;i<ca->count;i=ca->nodes[i].next)
@@ -100,7 +101,18 @@ d31_present(M20Graph *g,int *event)
             p=d->suspended?0xff201610U:a29_over(ca->row[0][x],d->background);
             if(!d->suspended && d->cursor && !d->hide)
                 p=d31_cursor((int)x-(int)d->x,(int)y-(int)(h-1)+(int)d->y,p);
-            if(d->plane)d->plane[y*w+x]=d->suspended?0:ca->row[0][x];
+            if(d->plane){
+                /* Compare the original alpha, before private backdrop and
+                 * cursor blending. White over white may still hide a peer. */
+                unsigned next=d->suspended?0:ca->row[0][x];
+                if(!d->frames || d->plane[y*w+x]!=next){
+                    d->plane[y*w+x]=next;
+                    if(x<d->px)d->px=x;
+                    if(x>=d->pr)d->pr=x+1;
+                    if(y<d->py)d->py=y;
+                    d->pb=y+1;
+                }
+            }
             if(d->frames && (p&255)==dst[0] && ((p>>8)&255)==dst[1] && ((p>>16)&255)==dst[2])continue;
             dst[0]=p;dst[1]=p>>8;dst[2]=p>>16;
             if(x<d->left)d->left=x;

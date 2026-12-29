@@ -52,12 +52,37 @@ b32_request(B32Record *reply,unsigned op,unsigned a,unsigned b,void *data,unsign
            b32_io(b32_link.rx,out,reply->n,0);
 }
 
+typedef struct B32Rect B32Rect;
+struct B32Rect { unsigned x,y,w,h; };
+
+static int
+b32_rows(int fd,unsigned *pixels,unsigned stride,B32Rect *b,int send)
+{
+    unsigned i;
+    if(!b->w)return 1;
+    pixels+=b->y*stride+b->x;
+    if(stride==b->w)return b32_io(fd,pixels,4*stride*b->h,send);
+    for(i=0;i<b->h;i++)
+        if(!b32_io(fd,pixels+i*stride,4*b->w,send))return 0;
+    return 1;
+}
+
 static int
 b32_frame(Mac31 *d,int *event)
 {
-    B32Record r;
-    if(!b32_request(&r,B32Frame,(d->background&0xffffff)|((d->cursor && !d->hide && !d->suspended)?0x1000000U:0),d->frames,d->plane,4*d->width*d->height,NULL,0))
-        return 0;
+    B32Record q,r;
+    B32Rect b;
+    memset(&b,0,sizeof b);
+    if(d->pr){
+        b.x=d->px;b.y=d->py;
+        b.w=d->pr-d->px;b.h=d->pb-d->py;
+    }
+    q.op=B32Frame;q.a=d->background&0xffffff;
+    if(d->cursor && !d->hide && !d->suspended)q.a|=0x1000000U;
+    q.b=d->frames;q.n=4*b.w*b.h;
+    if(!b32_io(b32_link.tx,&q,sizeof q,1) || !b32_io(b32_link.tx,&b,sizeof b,1) ||
+       !b32_rows(b32_link.tx,d->plane,d->width,&b,1) ||
+       !b32_io(b32_link.rx,&r,sizeof r,0) || r.n || r.op>0x06ffffffU)return 0;
     *event=(int)r.op;
     return 1;
 }

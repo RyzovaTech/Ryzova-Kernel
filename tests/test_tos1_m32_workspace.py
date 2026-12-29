@@ -77,7 +77,7 @@ class Workspace(unittest.TestCase):
         data,s=self.launch(*apps,events=ref.KEYS,size=(192,128))
         self.assertEqual(data,ref.frame(True))
         self.assertEqual([s[k] for k in ('frames','routed','raises','names','sent','received',
-            'revision','writes','reads','layer_bytes','display_bytes')],[4,3,1,1,2,2,3,2,2,786432,79092])
+            'revision','writes','reads','layer_bytes','display_bytes')],[4,3,1,1,2,2,3,2,2,196608,79092])
 
     def test_exact_z_order_and_delta(self):
         apps=[ref.scene(Desk,n).image() for n in (1,2)]
@@ -181,6 +181,20 @@ class Workspace(unittest.TestCase):
         a.call('ryz_ws_hide',3).check(0).call('ryz_ws_activate',7).check(0)
         _,s=self.launch(finish(a),finish(Session()))
         self.assertEqual(s['sent'],0)
+
+    def test_alpha_only_damage_reveals_lower_layer(self):
+        # The top client sees white on its own white backdrop in every
+        # frame. Only the alpha mask changes as the 2 x 2 window hides and returns.
+        a=Session(5,2).window(1,2,(0,0,5,2)).nscolor(2,'blue').step().step()
+        b=Session(5,2,0xffffff).window(1,2,(0,0,2,2)).nscolor(2,'white').step()
+        b.msg(1,'orderOut:',(0,)).step()
+        b.msg(1,'makeKeyAndOrderFront:',(0,))
+        raw,s=self.launch(finish(a,1),finish(b,1),size=(5,2),events=(0x06001001,0x06001001,0))
+        h=b'P6\n5 2\n255\n'
+        blue=bytes.fromhex('0000ff')
+        front=h+(bytes([255])*6+blue*3)*2
+        self.assertEqual(raw,front+h+blue*10+front)
+        self.assertEqual(s['layer_bytes'],2*5*2*4+2*2*2*4)
 
     def test_profile_restrictions(self):
         a=finish(Session())
