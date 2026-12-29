@@ -58,6 +58,9 @@ class Hotplug:
             print("QMP detach", name, flush=True)
             request(qmp, "device_del", id=name)
             frame("change", 0, "detached")
+        self.finish(stdin)
+
+    def finish(self, stdin):
         stdin.write(b"quit\r")
 
 

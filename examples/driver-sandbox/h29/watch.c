@@ -12,6 +12,9 @@
 #define snprint snprintf
 #endif
 #include "h29.h"
+#ifdef H30_RUNTIME
+#include "../h30/h30.h"
+#endif
 
 static H29Frame frames[2];
 
@@ -116,6 +119,9 @@ publish(H29Frame *old, H29Frame *next, int hardware, int status, int reset)
 		if(event[i])
 			events++;
 	}
+#ifdef H30_RUNTIME
+	h30frame(next->count, candidates, reset);
+#endif
 	if(old && !status && !events)
 		return 1;
 	n = snprint(buf, sizeof buf, "H29_BEGIN kind=%s ports=%d\n", kind, next->count);
@@ -123,8 +129,13 @@ publish(H29Frame *old, H29Frame *next, int hardware, int status, int reset)
 		return 0;
 	if(old)
 		for(i = 0; i < old->count; i++)
-			if(locate(next, old->loc+i) < 0 && !portevent("detached", old->loc+i))
-				return 0;
+			if(locate(next, old->loc+i) < 0){
+				if(!portevent("detached", old->loc+i))
+					return 0;
+#ifdef H30_RUNTIME
+				h30port("detached", old, i, next, -1);
+#endif
+			}
 	for(i = 0; i < next->count; i++){
 		if(!event[i])
 			continue;
@@ -132,6 +143,9 @@ publish(H29Frame *old, H29Frame *next, int hardware, int status, int reset)
 		if(!portevent(event[i], p) ||
 		   !h28show(next->dev+i, hardware ? 0 : &next->registry, i+1, next->groups[i], p->hub, p->port))
 			return 0;
+#ifdef H30_RUNTIME
+		h30port(event[i], old, old ? locate(old, p) : -1, next, i);
+#endif
 	}
 	n = snprint(buf, sizeof buf, "H29_END events=%d candidates=%d auto-bind=no\n", events, candidates);
 	return n > 0 && n < (int)sizeof buf && write(1, buf, n) == n;
@@ -146,6 +160,9 @@ refresh(H29Frame **last, char **paused, int hardware, int status)
 
 	next = *last == frames ? frames+1 : frames;
 	error = h29sample(next, hardware);
+#ifdef H30_RUNTIME
+	h30sample(millis(), error);
+#endif
 	if(error){
 		/* Do not infer any removals or replacements across a gap. */
 		*last = 0;
@@ -162,6 +179,24 @@ refresh(H29Frame **last, char **paused, int hardware, int status)
 	return 1;
 }
 
+static int
+othercommand(char *line)
+{
+#ifdef H30_RUNTIME
+	int result;
+
+	if(line){
+		result = h30query(line);
+		if(result >= 0)
+			return result;
+	}
+	return say("H29_DENIED use status, history [hub port], health or quit\n");
+#else
+	(void)line;
+	return say("H29_DENIED use status or quit\n");
+#endif
+}
+
 int
 h29watch(int hardware)
 {
@@ -173,8 +208,17 @@ h29watch(int hardware)
 	last = 0;
 	paused = 0;
 	len = bad = 0;
+#ifdef H30_RUNTIME
+	now = millis();
+	if(now < 0)
+		return 0;
+	h30start(hardware, now);
+#endif
 	if(!say(hardware ? "H29_WATCH mode=hardware auto-bind=no commands=status,quit\n" :
 		"H29_WATCH mode=installed auto-bind=no commands=status,quit\n") ||
+#ifdef H30_RUNTIME
+	   !say("H30_READY commands=history,health filter=history HUB PORT\n") ||
+#endif
 	   !refresh(&last, &paused, hardware, 0))
 		return 0;
 	then = millis();
@@ -205,7 +249,7 @@ h29watch(int hardware)
 				if(!refresh(&last, &paused, hardware, 1))
 					return 0;
 				then = millis();
-			}else if(!say("H29_DENIED use status or quit\n"))
+			}else if(!othercommand(bad ? 0 : line))
 				return 0;
 			len = bad = 0;
 		}
