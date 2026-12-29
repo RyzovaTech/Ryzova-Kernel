@@ -37,7 +37,8 @@ def verify(image, output, work, url, hashes):
     diagnose("empty")
     changed = len(commands)
     commands.append(("! ./h28usb diagnose && echo H28_CHANGE_REFUSED",
-                     ["H28_DENIED incomplete or changing inventory", "H28_CHANGE_REFUSED"]))
+                     ["H28_DENIED incomplete or changing inventory. Check connections and retry.",
+                      "H28_CHANGE_REFUSED"]))
     commands.append(pkgs[11])
     diagnose("other")
     commands.append(pkgs[7])

@@ -10,7 +10,8 @@ from guest_match import q, profiles, guest, inventory, expected
 
 BUILD = "mk -f ../h28/mkfile h28usb"
 HASHES = "sha1sum -2 256 h28usb h7worker h11worker"
-REFUSE = ("! ./h28usb diagnose && echo H28_REFUSED", ["H28_DENIED registry missing, busy or invalid", "H28_REFUSED"])
+REFUSE = ("! ./h28usb diagnose && echo H28_REFUSED",
+          ["H28_DENIED registry missing, busy or invalid. Use diagnose hardware for descriptors only.", "H28_REFUSED"])
 INIT = ("bind -a '#u' /dev && mkdir -p -m 700 '#σc/usb' && nusb/usbd && sleep 3", [])
 ATTACH = ("sleep 3; cat /dev/usb/ctl", [], "h11-attach")
 
