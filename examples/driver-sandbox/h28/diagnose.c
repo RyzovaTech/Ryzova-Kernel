@@ -106,6 +106,15 @@ diagnose(Finding *f, H27Device *dev, H4Registry *packages, int i)
 	explain(f, "module-unavailable", "Check the module file, approved bytes and protocol. Retry after review.");
 }
 
+char*
+h28reason(H27Device *dev, H4Registry *packages, int i)
+{
+	Finding f;
+
+	diagnose(&f, dev, packages, i);
+	return f.reason;
+}
+
 int
 h28show(H27Device *dev, H4Registry *packages, int slot, int group, int hub, int port)
 {

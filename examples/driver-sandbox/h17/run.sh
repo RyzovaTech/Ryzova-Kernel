@@ -16,6 +16,7 @@ containment=
 inspect=
 match=
 diagnose=
+watch=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
@@ -23,14 +24,17 @@ case "${1:-}" in
     --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
     --containment) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1 ;;
     --inspect) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1 ;;
-    --match|--diagnose) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
+    --match|--diagnose|--watch) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
     --isolation) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
     *) exit 2 ;;
 esac
-if [ "${1:-}" = --diagnose ]; then
+if [ "${1:-}" = --watch ]; then
+    watch=1
+    diagnose=1
+elif [ "${1:-}" = --diagnose ]; then
     diagnose=1
 fi
 set -- -Wall -Wextra -Werror -I"$usb" -I"$port" -I../h2 -I../h16 -I. -DH2_TEST -DH3_BROKER \
@@ -81,6 +85,10 @@ fi
 if [ -n "$diagnose" ]; then
     set -- "$@" -DH28_RUNTIME
     plan="$plan ../h28/diagnose.c"
+fi
+if [ -n "$watch" ]; then
+    set -- "$@" -DH29_RUNTIME
+    plan="$plan ../h29/watch.c"
 fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
@@ -149,6 +157,9 @@ if [ -n "$health" ]; then
     fi
     if [ -n "$diagnose" ]; then
         H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h27/tests:../h8 python3 -B ../h28/tests/diagnostics.py
+    fi
+    if [ -n "$watch" ]; then
+        H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h27/tests:../h8 python3 -B ../h29/tests/watch.py
     fi
     H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests:../h24/tests python3 -B "$tests"
     exit

@@ -22,6 +22,10 @@
 #include "../h28/h28.h"
 #endif
 
+#ifdef H29_RUNTIME
+#include "../h29/h29.h"
+#endif
+
 typedef struct Row Row;
 struct Row {
 	int id, hub, port, physical, address;
@@ -140,6 +144,15 @@ snapshot(void)
 		}
 	}
 	return 1;
+}
+
+static int
+stable(void)
+{
+	if(!snapshot())
+		return 0;
+	first = current;
+	return snapshot() && !memcmp(&first, &current, sizeof first);
 }
 
 #ifdef H22_RUNTIME
@@ -270,40 +283,91 @@ enum { H19Match, H19Diagnose, H19Hardware };
 
 /* Keep one validated registry for the whole plan, unless the operator
  * explicitly requests descriptors alone. Publish only after unlock. */
+static char*
+collect(H27Device *dev, H4Registry *packages)
+{
+	Row *r;
+	int i, ok;
+
+	if(packages && !h4lock(packages))
+		return "registry";
+	for(i = 0; i < first.count; i++){
+		r = first.row+i;
+		if(!h27read(packages, r->id, r->hub, r->port, dev+i))
+			break;
+	}
+	ok = i == first.count && snapshot() && !memcmp(&first, &current, sizeof first);
+	if(packages && !h4unlock())
+		return "registry";
+	if(i != first.count)
+		return "descriptors";
+	return ok ? 0 : "inventory";
+}
+
+#ifdef H29_RUNTIME
+char*
+h29sample(H29Frame *frame, int hardware)
+{
+	int i;
+	Row *r;
+	H29Location *p;
+	char *error;
+
+	if(!stable())
+		return "inventory";
+	/* A vanished USB namespace is not evidence of an empty bus. */
+	for(i = 1; i < 128 && !first.roots[i]; i++)
+		;
+	if(i == 128)
+		return "roots";
+	error = collect(frame->dev, hardware ? 0 : &frame->registry);
+	if(error)
+		return error;
+	memcpy(frame->roots, first.roots, sizeof first.roots);
+	frame->count = first.count;
+	group(frame->groups);
+	for(i = 0; i < first.count; i++){
+		r = first.row+i;
+		p = frame->loc+i;
+		p->hub = r->hub;
+		p->port = r->port;
+		p->physical = r->physical;
+		p->address = r->address;
+	}
+	return 0;
+}
+#endif
+
 static int
 recommend(int *ids, int groups, int mode)
 {
 	H4Registry registry, *packages;
 	H27Device dev[H10Ports];
 	Row *r;
-	int i, ok, total, matched, n;
+	char *error;
+	int i, total, matched, n;
 	char buf[128];
 
 	packages = mode == H19Hardware ? 0 : &registry;
-	if(packages && !h4lock(packages)){
+	error = collect(dev, packages);
+	if(error && !strcmp(error, "registry")){
 		if(mode == H19Match)
 			print("H27_DENIED registry missing, busy or invalid\n");
 		else
 			print("H28_DENIED registry missing, busy or invalid. Use diagnose hardware for descriptors only.\n");
 		return 0;
 	}
-	total = matched = 0;
-	for(i = 0; i < first.count; i++){
-		r = first.row+i;
-		if(!h27read(packages, r->id, r->hub, r->port, dev+i))
-			break;
-		total += dev[i].inventory.count;
-		matched += dev[i].matched;
-	}
-	ok = i == first.count && snapshot() && !memcmp(&first, &current, sizeof first);
-	if((packages && !h4unlock()) || !ok){
+	if(error){
 		if(mode == H19Match)
 			print("H27_DENIED incomplete or changing inventory\n");
 		else
 			print("H28_DENIED incomplete or changing inventory. Check connections and retry.\n");
 		return 0;
 	}
+	total = matched = 0;
 	for(i = 0; i < first.count; i++){
+		total += dev[i].inventory.count;
+		matched += dev[i].matched;
 		r = first.row+i;
 #ifdef H28_RUNTIME
 		if(mode != H19Match){
@@ -352,6 +416,15 @@ h3main(int argc, char **argv)
 	char *args[3+3*H10Ports], values[3*H10Ports][8], buf[128];
 	Row *r;
 
+#ifdef H29_RUNTIME
+	if(argc >= 2 && !strcmp(argv[1], "watch")){
+		if((argc != 2 && (argc != 3 || strcmp(argv[2], "hardware"))) || !h8dedicated()){
+			print("H29_DENIED use watch [hardware] in dedicated USB guest\n");
+			return 0;
+		}
+		return h29watch(argc == 3);
+	}
+#endif
 	if(!validcommand(argc, argv) || !h8dedicated()){
 #ifdef H28_RUNTIME
 		print("H19_DENIED use diagnose [hardware], match, inspect, scan or guard in dedicated USB guest\n");
@@ -368,10 +441,7 @@ h3main(int argc, char **argv)
 #endif
 		return 0;
 	}
-	if(!snapshot())
-		goto invalid;
-	first = current;
-	if(!snapshot() || memcmp(&first, &current, sizeof first))
+	if(!stable())
 		goto invalid;
 	groups = group(ids);
 #ifdef H28_RUNTIME

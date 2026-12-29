@@ -52,6 +52,10 @@ timeouts, broker loss and recovery events inside the running guard.
 slot until a fresh review permits new grants.
 [H25 automatic containment](h25/README.md) holds a slot after repeated
 failed data operations or attachment probes until an operator reviews it.
+[H26 inspection](h26/README.md), [H27 matching](h27/README.md) and
+[H28 diagnostics](h28/README.md) explain the current USB inventory.
+[H29 monitoring](h29/README.md) reports port and package changes in
+the foreground without granting access.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It
