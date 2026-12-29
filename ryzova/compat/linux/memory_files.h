@@ -113,12 +113,19 @@ int ryz_memory_fork(RyzLinuxMemory *next,RyzLinuxMemory *old,unsigned char *byte
         copy->peak=copy->live;
         copy->shared=copy->write_copies=copy->read_copies=copy->handoffs=0;
         if(copy->cow_bytes){
+            unsigned int slots=RYZ_DEFAULT_SLOTS;
+            /* Direct memory callers can bypass the jobs arena ledger.
+             * The fourth peer requires the same opt-in and span here. */
+            if(old->world && old->world->large_jobs==RYZ_COW_PROFILE &&
+               old->world->resources && old->world->resources->store_mib==RYZ_STORE_MIB_V5 &&
+               old->size<=RYZ_COW_SPAN/RYZ_COW_SLOTS)
+                slots=RYZ_COW_SLOTS;
             /* All fallible allocations precede publication. Each space
              * reserves its own span, so a split never needs malloc. */
             copy->cow_bytes=bytes;
             copy->peer[old->vm->slot]=old->vm;
-            for(i=0;i<RYZ_COW_SLOTS && copy->peer[i];i++){}
-            if(i==RYZ_COW_SLOTS){
+            for(i=0;i<slots && copy->peer[i];i++){}
+            if(i==slots){
                 free(copy);free(baseline);memset(next,0,sizeof *next);return 0;
             }
             copy->slot=i;
