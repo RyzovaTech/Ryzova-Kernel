@@ -45,6 +45,8 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
             return m30_resume(g,args,result);
         return m25_resume(g,args,result);
     }
+    if(g->posix && g->posix->desktop && pc>=M31Base)
+        return m31_invoke(g,pc,args,result);
     if(g->posix && g->posix->ui && pc>=M30Base)
         return m30_invoke(g,pc,args,result);
     if(g->posix && g->posix->animation && pc>=M29Base)

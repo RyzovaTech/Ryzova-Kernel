@@ -27,17 +27,21 @@ struct U30View {
     M26Value *parent,*layer,*bar,*text,*font;
     uint64_t window,focus,target,action,tag;
     double frame[4],bounds[4],minimum,maximum,value;
+    unsigned space,zoomed;
+    double restore[4];
     unsigned style,mask,resize,explicitSize,dirty,enabled,editable,selectable;
     unsigned alignment,button,state,pressed,cursor,ink,tint,background;
     unsigned wants,visible,mini,release,initialized,number,closed;
     int level;
 };
 struct U30Event {
-    unsigned type,scalar,flags;
+    unsigned type,scalar,flags,key,button;
+    double dx,dy,wheel;
 
     double x,y,time;
 };
 struct Mac30 {
+    struct Mac31 *desktop;
     Mac26 *f;
     Mac29 *ca;
     M26Value *app,*empty,*dict,*queue[M30Queue],*current;

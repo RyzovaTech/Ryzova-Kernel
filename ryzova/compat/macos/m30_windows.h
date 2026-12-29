@@ -141,7 +141,11 @@ u30_show(M20Graph *g,M26Value *o,int key)
         a[0]=v->window;
         if(!a29_window(g,3,a,&r))return 0;
     }
-    ui->ca->window[v->window&255].hidden=ui->hidden;
+    if(ui->desktop){
+        if(!v->space)v->space=ui->desktop->space;
+        if(v->space!=ui->desktop->space)key=0;
+    }
+    ui->ca->window[v->window&255].hidden=ui->hidden || !u31_here(ui,v);
     v->visible=1;v->mini=0;
     if(key && !ui->hidden)u30_key(ui,o);
     return 1;
@@ -213,7 +217,7 @@ u30_window_msg(M20Graph *g,M26Value *o,const char *sel,Mac21Word *a,Mac21Word *r
     else if(!strcmp(sel,"windowNumber"))*r=v->number;
     else if(!strcmp(sel,"styleMask"))*r=v->style;
     else if(!strcmp(sel,"isKeyWindow") || !strcmp(sel,"isMainWindow"))*r=ui->key==o->token;
-    else if(!strcmp(sel,"isVisible"))*r=u30_visible(v) && !ui->hidden;
+    else if(!strcmp(sel,"isVisible"))*r=u30_visible(v) && !ui->hidden && u31_here(ui,v);
     else if(!strcmp(sel,"isMiniaturized"))*r=v->mini;
     else if(!strcmp(sel,"setReleasedWhenClosed:"))v->release=(a[0]&255)!=0;
     else if(!strcmp(sel,"isReleasedWhenClosed"))*r=v->release;

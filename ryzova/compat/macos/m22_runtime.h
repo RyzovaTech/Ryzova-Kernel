@@ -16,12 +16,13 @@ enum {
 #include "m28_types.h"
 #include "m29_types.h"
 #include "m30_types.h"
+#include "m31_types.h"
 typedef struct Mac22Opts Mac22Opts;
 typedef struct Mac22Fd Mac22Fd;
 typedef struct Mac22Pipe Mac22Pipe;
 typedef struct Mac22 Mac22;
 struct Mac22Opts {
-    int enabled, input, argc, vfs, ipc, dispatch, foundation, graphics, text, animation, appkit;
+    int enabled, input, argc, vfs, ipc, dispatch, foundation, graphics, text, animation, appkit, desktop;
     char *program, *image;
     char *alias, *path, **argv;
 };
@@ -50,6 +51,8 @@ struct Mac22 {
     unsigned ca_imports, quartz;
     Mac30 *ui;
     unsigned ui_imports, appkit;
+    Mac31 *desktop;
+    uint64_t ws_imports;
     uint64_t text_imports[2];
     uint64_t graphics_imports[2];
     uint64_t framework_imports[2];
@@ -130,6 +133,7 @@ m22_parse(Mac22Opts *o,int *count,char ***args,int inspect)
         if(o->graphics && i<n && !strcmp(v[i],"--text")){o->text=1;i++;}
         if(o->text && i<n && !strcmp(v[i],"--animation")){o->animation=1;i++;}
         if(o->animation && i<n && !strcmp(v[i],"--appkit")){o->appkit=1;i++;}
+        if(o->appkit && i<n && !strcmp(v[i],"--desktop")){o->desktop=1;i++;}
         if(i<n && !strcmp(v[i],"--child")){
             if(i+3>=n || !*v[i+1] || !*v[i+2] || strlen(v[i+1])>255 ||
                strchr(v[i+1],'/') || !strcmp(v[i+1],".") || !strcmp(v[i+1],".."))return 0;
@@ -204,6 +208,7 @@ m22_errno(M20Graph *g,Mac21Word *result,uint64_t value,unsigned error)
 #include "m28_runtime.h"
 #include "m29_runtime.h"
 #include "m30_runtime.h"
+#include "m31_runtime.h"
 
 /* The first page stores errno, argc, pointers and the two null-terminated
  * vectors. The next three pages store the strings. No host environment
@@ -262,6 +267,7 @@ m22_start(M20Graph *g,PgSegment *heap)
     if(o->text && !m28_start(g)){g->error="text-start";return 0;}
     if(o->animation && !m29_start(g)){g->error="animation-start";return 0;}
     if(o->appkit && !m30_start(g)){g->error="appkit-start";return 0;}
+    if(o->desktop && !m31_start(g)){g->error="desktop-start";return 0;}
     return 1;
 }
 
@@ -319,6 +325,7 @@ m22_finish(Mac22 *p)
 {
     unsigned i;
     for(i=0;i<M22Fds;i++)if(p->fd[i])m22_close(p,i);
+    if(p->desktop)m31_finish(p);
     if(p->ui)m30_finish(p);
     if(p->animation)m29_finish(p);
     if(p->text)m28_finish(p);

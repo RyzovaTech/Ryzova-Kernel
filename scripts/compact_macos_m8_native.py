@@ -27,6 +27,7 @@ import compact_macos_m27_check as m27
 import compact_macos_m28_check as m28
 import compact_macos_m29_check as m29
 import compact_macos_m30_check as m30
+import compact_macos_m31_check as m31
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
@@ -355,7 +356,8 @@ def verify(image, bootstrap, references, output, sqlite=False):
 
     sources = subprocess.check_output(
         ['git', 'ls-files', '-z', 'sys/src/9', 'sys/include', 'amd64/include',
-         'ryzova/compat/macos', 'ryzova/compat/windows'], text=True)
+         'ryzova/compat/macos', 'ryzova/compat/windows',
+         *([] if sqlite else ['sys/src/cmd/ryzgui', 'sys/src/libdraw'])], text=True)
     archive = output/'source.tgz'
     extra_sources = {}
     resource = None
@@ -391,6 +393,10 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 'cd /sys/src/cmd/compact-m8/macos; '
                 'rc m8_build.rc >/tmp/m8-build.log >[2=1] && '
                 + ('@{cd ../windows/hjfs; mk install >> /tmp/m8-build.log >[2=1]} && ' if sqlite else '')
+                + ('' if sqlite else
+                   "@{rfork n && cd /sys/src/libdraw && mk -a 'LIB=/tmp/ws31.a' install && "
+                   'bind /tmp/ws31.a /amd64/lib/libdraw.a && cd /sys/src/cmd/ryzgui && '
+                   'mk install && test -x /bin/ryzgui} >> /tmp/m8-build.log >[2=1] && ')
                 + 'echo M8_NATIVE_OK; cat /tmp/m8-build.log',
                 'cd /sys/src/9/pc64; mk >/tmp/m8-kernel.log >[2=1] && echo M8_KERNEL_OK; tail -n 25 /tmp/m8-kernel.log',
                 '9fs 9fat; cd /sys/src/9/pc64; cp 9pc64 /n/9fat/9pc64 && cmp 9pc64 /n/9fat/9pc64 '
@@ -481,6 +487,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 m28_checks = m28.guest_checks(commands, markers, output, url, references)
                 m29_checks = m29.guest_checks(commands, markers, output, url, references)
                 m30_checks = m30.guest_checks(commands, markers, output, url, references)
+                m31_checks = m31.guest_checks(commands, markers, output, url, references)
                 for key in PROBES:
                     probe_checks(commands, markers, output, url, key, probes[key])
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
@@ -661,6 +668,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt["tos1_m28"] = m28.guest_receipt(run, m28_checks, digest_line)
         receipt["tos1_m29"] = m29.guest_receipt(run, m29_checks, digest_line)
         receipt["tos1_m30"] = m30.guest_receipt(run, m30_checks, digest_line)
+        receipt["tos1_m31"] = m31.guest_receipt(run, m31_checks, digest_line)
         for key, (_, _, label, _) in PROBES.items():
             receipt[label.lower()] = probe_receipt(run, key, probes[key])
         input_digest = hashlib.sha256(INPUT).hexdigest()

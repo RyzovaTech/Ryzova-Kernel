@@ -92,6 +92,7 @@ m30_stret(M20Graph *g,M26Value *o,const char *sel,Mac21Word *a,Mac21Word *r)
         if(!strcmp(sel,"frame"))rect=u30_data(o)->frame;
         if(!strcmp(sel,u30_view(o)?"bounds":"contentLayoutRect"))rect=u30_data(o)->bounds;
     }
+    if(g->page==4096 && d31_screen_rect(g,o,sel,a,r))return g->error?0:Mac21Return;
     if(!rect || !m22_copy(g,a[0],(unsigned char *)rect,4*sizeof *rect,PgW)){
         if(!g->error)g->error="appkit-service";
         return 0;
@@ -110,6 +111,11 @@ u30_event_msg(M20Graph *g,M26Value *o,const char *sel,Mac21Word *r)
     double pt[2];
     if(!strcmp(sel,"type"))*r=e->type;
     else if(!strcmp(sel,"modifierFlags"))*r=e->flags;
+    else if(g->posix->desktop && !strcmp(sel,"keyCode"))*r=e->key;
+    else if(g->posix->desktop && !strcmp(sel,"buttonNumber"))*r=e->button;
+    else if(g->posix->desktop && !strcmp(sel,"deltaX"))return t28_fp(g,e->dx);
+    else if(g->posix->desktop && !strcmp(sel,"deltaY"))return t28_fp(g,e->dy);
+    else if(g->posix->desktop && (!strcmp(sel,"scrollingDeltaY") || !strcmp(sel,"deltaZ")))return t28_fp(g,e->wheel);
     else if(!strcmp(sel,"timestamp"))return t28_fp(g,e->time);
     else if(!strcmp(sel,"locationInWindow")){
         pt[0]=e->x;pt[1]=e->y;
@@ -142,7 +148,7 @@ u30_app_msg(M20Graph *g,const char *sel,Mac21Word *a,Mac21Word *r,int *drain)
                 o=ui->f->obj+i;
                 if(!o->refs || o->kind!=F30Window)continue;
                 v=u30_data(o);
-                if(v->initialized && !v->closed && (!u30_visible(v) || ui->hidden))list[n++]=o;
+                if(v->initialized && !v->closed && (!u30_visible(v) || ui->hidden || !u31_here(ui,v)))list[n++]=o;
             }
         }
         return u30_list(g,list,n,r);
@@ -153,7 +159,7 @@ u30_app_msg(M20Graph *g,const char *sel,Mac21Word *a,Mac21Word *r,int *drain)
             o=ui->f->obj+i;
             if(!o->refs || o->kind!=F30Window)continue;
             v=u30_data(o);
-            if(v->window && u30_visible(v))ui->ca->window[v->window&255].hidden=ui->hidden;
+            if(v->window && u30_visible(v))ui->ca->window[v->window&255].hidden=ui->hidden || !u31_here(ui,v);
         }
         u30_key(ui,u30_order(ui,list)?list[0]:NULL);
     }else if(!strcmp(sel,"postEvent:atStart:"))return u30_post(ui,m26_get(g,a[0]),a[1]&255);
@@ -188,6 +194,10 @@ m30_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
     int ok,drain=0;
     const char *sel;
     if(!g->posix->appkit)return -1;
+    if(g->posix->desktop){
+        int next=m31_objc(g,op,a,r);
+        if(next>=0)return next;
+    }
     if(!strcmp(op,"_objc_getClass") || !strcmp(op,"_objc_lookUpClass")){
         if(m23_string(g,a[0],(char *)ui->f->buf,128))return -1;
         cls=u30_class((char *)ui->f->buf);
@@ -248,6 +258,7 @@ m30_invoke(M20Graph *g,uint64_t pc,Mac21Word *a,Mac21Word *r)
     if(!p->appkit || !(p->ui_imports&(1U<<i)))return 0;
     if(p->calls>=M22CallLimit){g->error="posix-budget";return 0;}
     p->calls++;ui->calls++;*r=0;
+    if(ui->desktop && ui->desktop->suspended){g->error="desktop-suspended";return 0;}
     if(i==0 || i==3){
         if(!ui->running && m22_store(g,p->base+M30Offset,ui->app->token,8)){
             ui->active=ui->launched=ui->running=1;
@@ -255,7 +266,7 @@ m30_invoke(M20Graph *g,uint64_t pc,Mac21Word *a,Mac21Word *r)
         }
     }else if(i==1)ok=u30_update(g) && a29_window(g,6,a,r);
     else if(i==2)ok=u30_input(g,a);
-    else if(i==4){
+    else if(i==4 && !p->desktop){
         if(q27_numbers(g,0,d,2) && d[0]>0 && d[1]>0 && d[0]<=M27Side && d[1]<=M27Side){
             memmove(ui->screen,d,sizeof d);ok=1;
         }

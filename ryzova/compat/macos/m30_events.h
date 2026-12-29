@@ -176,6 +176,14 @@ u30_keyboard(M20Graph *g,M26Value *w,U30Event *e)
     if(!o || u30_window(o)!=w || !u30_data(o)->enabled)return 1;
     v=u30_data(o);
     if(ch==13 || ch==10 || (ch==32 && o->kind==F30Button))return u30_activate(g,o);
+    if(ui->desktop && o->kind==F30Field){
+        if(e->flags&(M31Command|M31Control))return 1;
+        if(ch==0xf700 || ch==0xf701){
+            v->cursor=ch==0xf700?0:v->text->count;
+            v->dirty=1;
+            return 1;
+        }
+    }
     if(o->kind==F30Field)return u30_edit(ui,v,ch);
     if(o->kind==F30Slider && (ch==0xf702 || ch==0xf703)){
         u30_slider(v,v->value+(ch==0xf702?-1:1)*(v->maximum-v->minimum)/20);
@@ -201,6 +209,12 @@ u30_mouse(M20Graph *g,M26Value *w,U30Event *e)
                 return u30_hide(g,w,1,0);
             if((win->style&4) && q27_abs(p[0]-32)<=6 && q27_abs(p[1]-win->bounds[3]-14)<=6)
                 return u30_hide(g,w,0,1);
+            if(ui->desktop && (win->style&8) && q27_abs(p[0]-48)<=6 &&
+               q27_abs(p[1]-win->bounds[3]-14)<=6){
+                Mac21Word zoom[2];
+                zoom[0]=w->token;zoom[1]=win->zoomed==3?0:3;
+                return d31_window(g,0,zoom);
+            }
             ui->capture=w->token;ui->drag=1;
             ui->dx=p[0];ui->dy=p[1];
             return 1;
@@ -250,7 +264,8 @@ u30_send(M20Graph *g,M26Value *event,M26Value *win)
     ui->events++;
     e=(U30Event *)event->bytes;
     u30_replace(ui->f,&ui->current,event);
-    if(ui->hidden)return 1;
+    if(ui->hidden || (ui->desktop && ui->desktop->suspended))return 1;
+    if(e->type==3 || e->type==4 || e->type==7 || e->type==12 || e->type==22)return 1;
     if(e->type==U30Key || e->type==U30KeyUp){
         if(!win)win=u30_find(ui,ui->key);
         return !win || e->type==U30KeyUp || u30_keyboard(g,win,e);

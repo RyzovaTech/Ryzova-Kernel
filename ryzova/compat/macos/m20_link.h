@@ -107,6 +107,10 @@ m20_symbol(M20Graph *g,unsigned provider,const char *name)
 {
     M20File *f;
     unsigned i;
+    if(g->posix && g->posix->options.desktop){
+        uint64_t address=m31_bind(g->posix,provider,name);
+        if(address)return address;
+    }
     if((provider==M30Kit || !provider) && g->posix && g->posix->options.appkit){
         uint64_t address=m30_bind(g->posix,provider,name);
         if(address || provider==M30Kit)return address;
