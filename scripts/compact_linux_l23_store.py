@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Create a fresh v3 test disk or stream an offline snapshot without loading it into RAM."""
 import argparse
+from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
@@ -21,53 +22,67 @@ def seed(path, mib):
     return populate(path, mib, indexed=True)
 
 
-def create(image, database=None):
-    header = bytearray(META)
-    header[:12] = MAGIC
+@dataclass(frozen=True)
+class Layout:
+    magic: bytes
+    meta: int
+    pages: int
+
+    @property
+    def size(self):
+        return 2*(self.meta+PAGE*self.pages*SLOTS)
+
+
+V3 = Layout(MAGIC, META, PAGES)
+
+
+def create(image, database=None, *, layout=V3):
+    header = bytearray(layout.meta)
+    header[:12] = layout.magic
     with image.open('xb') as dest:
-        dest.truncate(SIZE)
+        dest.truncate(layout.size)
         if database is not None:
             with database.open('rb') as source:
                 size = os.fstat(source.fileno()).st_size
-                if not size or size > PAGE*PAGES or size % PAGE:
+                if not size or size > PAGE*layout.pages or size % PAGE:
                     raise ValueError('bad initial size')
                 struct.pack_into('<64sII', header, 64, b'trade.db', size, 0o600)
                 for page in range(size//PAGE):
                     data = source.read(PAGE)
                     if len(data) != PAGE:
                         raise ValueError('short seed')
-                    dest.seek(2*(META+PAGE*page))
+                    dest.seek(2*(layout.meta+PAGE*page))
                     dest.write(data)
                     header[MAP+page//4] |= 1 << (2*(page%4))
             dest.flush()
             os.fsync(dest.fileno())
-        struct.pack_into('<I', header, META-4, zlib.crc32(header[:-4]))
+        struct.pack_into('<I', header, layout.meta-4, zlib.crc32(header[:-4]))
         dest.seek(0)
         dest.write(header)
         dest.flush()
         os.fsync(dest.fileno())
 
 
-def directory(src):
-    if os.fstat(src.fileno()).st_size != SIZE:
+def directory(src, layout=V3):
+    if os.fstat(src.fileno()).st_size != layout.size:
         raise ValueError('wrong volume size')
     banks = []
     for parity in range(2):
-        bank = src.read(META)
-        if len(bank) != META:
+        bank = src.read(layout.meta)
+        if len(bank) != layout.meta:
             raise ValueError('short bank')
         generation, = struct.unpack_from('<I', bank, 12)
-        if (not bank.startswith(MAGIC) or generation % 2 != parity or
+        if (not bank.startswith(layout.magic) or generation % 2 != parity or
                 bank[-4:] != struct.pack('<I', zlib.crc32(bank[:-4]))):
             continue
-        if any(b & (b >> 1) & 0x55 for b in bank[MAP:MAP+PAGES*SLOTS//4]):
+        if any(b & (b >> 1) & 0x55 for b in bank[MAP:MAP+layout.pages*SLOTS//4]):
             continue
         items = {}
         for slot in range(SLOTS):
             raw, size, mode = struct.unpack_from('<64sII', bank, 64+128*slot)
             name = os.fsdecode(raw.split(b'\0')[0])
             if (raw[-1] or name in items or name in ('.', '..') or '/' in name
-                    or size > PAGE*PAGES or mode > 0o777):
+                    or size > PAGE*layout.pages or mode > 0o777):
                 break
             if name:
                 items[name] = slot, size
@@ -78,13 +93,13 @@ def directory(src):
     return max(banks)
 
 
-def chunks(src, bank, slot, size):
+def chunks(src, bank, slot, size, layout=V3):
     for pos in range(0, size, PAGE):
-        page = slot*PAGES+pos//PAGE
+        page = slot*layout.pages+pos//PAGE
         selector = (bank[MAP+page//4] >> (2*(page%4))) & 3
         length = min(PAGE, size-pos)
         if selector:
-            src.seek(2*META+(2*page+selector-1)*PAGE)
+            src.seek(2*layout.meta+(2*page+selector-1)*PAGE)
             data = src.read(length)
             if len(data) != length:
                 raise ValueError('short data read')
@@ -93,10 +108,10 @@ def chunks(src, bank, slot, size):
             yield bytes(length)
 
 
-def inspect(image, database=None):
+def inspect(image, database=None, *, layout=V3):
     """Hash all live files. Only export a clean main DB to a caller-selected new file."""
     with image.open('rb') as src:
-        gen, bank, items = directory(src)
+        gen, bank, items = directory(src, layout)
         if database is not None and set(items) != {'trade.db'}:
             raise ValueError('expected a single checkpointed database')
         info = {}
@@ -104,7 +119,7 @@ def inspect(image, database=None):
             digest = hashlib.sha256()
             dest = database.open('xb') if database is not None else None
             try:
-                for data in chunks(src, bank, slot, size):
+                for data in chunks(src, bank, slot, size, layout):
                     digest.update(data)
                     if dest:
                         dest.write(data)
