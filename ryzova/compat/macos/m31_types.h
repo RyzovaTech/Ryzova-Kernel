@@ -17,7 +17,8 @@ struct Mac31 {
     unsigned char keys[8],*pixels,*packet;
     double x,y;
     uint64_t tick,focus[M31Spaces];
-    M26Value *screen;
+    M26Value *screen,*services[6];
+    unsigned *plane;
     unsigned calls,frames,changed,bytes,packets,skips,switches,events,hid,moves,merged;
     unsigned left,top,right,bottom;
 };
@@ -26,6 +27,7 @@ u31_here(Mac30 *ui,U30View *v)
 {
     return !ui->desktop || !v->space || ui->desktop->space==v->space;
 }
+static int b32_objc(M20Graph *,const char *,Mac21Word *,Mac21Word *);
 static int m31_objc(M20Graph *,const char *,Mac21Word *,Mac21Word *);
 static int d31_screen_rect(M20Graph *,M26Value *,const char *,Mac21Word *,Mac21Word *);
 static int d31_window(M20Graph *,int,Mac21Word *);

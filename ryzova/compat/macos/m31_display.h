@@ -8,7 +8,11 @@ d31_open(Mac30 *ui,Mac21Word *a)
     d->background=0xff000000U | ((a[2]&255)<<16) | (a[2]&0xff00) | ((a[2]>>16)&255);
     d->pixels=malloc(3*d->width*d->height);
     if(!d->pixels)return 0;
-    if(d->connected){
+    if(b32_link.id){
+        if(d->width!=b32_link.w || d->height!=b32_link.h)return 0;
+        d->plane=malloc(d->width*d->height*sizeof(unsigned));
+        if(!d->plane)return 0;
+    }else if(d->connected){
         d->packet=malloc(WsPacket);
         if(!d->packet)return 0;
     }
@@ -96,6 +100,7 @@ d31_present(M20Graph *g,int *event)
             p=d->suspended?0xff201610U:a29_over(ca->row[0][x],d->background);
             if(!d->suspended && d->cursor && !d->hide)
                 p=d31_cursor((int)x-(int)d->x,(int)y-(int)(h-1)+(int)d->y,p);
+            if(d->plane)d->plane[y*w+x]=d->suspended?0:ca->row[0][x];
             if(d->frames && (p&255)==dst[0] && ((p>>8)&255)==dst[1] && ((p>>16)&255)==dst[2])continue;
             dst[0]=p;dst[1]=p>>8;dst[2]=p>>16;
             if(x<d->left)d->left=x;
@@ -107,6 +112,7 @@ d31_present(M20Graph *g,int *event)
     }
     if(!changed){d->left=d->top=0;d->skips++;}
     d->frames++;d->changed+=changed;
+    if(d->plane)return b32_frame(d,event);
     return !d->connected || d31_flush(d,event);
 }
 
