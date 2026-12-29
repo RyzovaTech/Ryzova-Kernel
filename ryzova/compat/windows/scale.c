@@ -342,7 +342,18 @@ admit(Scale *s)
             if(s->iat[i].begin<low)low=s->iat[i].begin;
             if(s->iat[i].end>high)high=s->iat[i].end;
         }
-        if(!s->tables || dir[12]!=low || size[12]!=high-low || used!=size[12])return CW_HEADER;
+        if(!s->tables || dir[12]!=low || used!=high-low || size[12]<used)return CW_HEADER;
+        /* Some MSVC images reserve zero slots up to the import descriptors.
+         * Keep the actual thunk ranges exact. Padding cannot be callable. */
+        if(size[12]!=used){
+            unsigned char pad[8];
+            ryz_w14_section_t *sec=section(s,low,size[12],0x40000000U);
+            if(!s->cli || size[12]-used>SPage || size[12]%8 ||
+               (uint64_t)low+size[12]!=dir[1] || !sec ||
+               (sec->characteristics&0xa0000000U))return CW_HEADER;
+            for(j=used;j<size[12];j+=8)
+                if(!metadata(s,low+j,pad,8) || rd_u64(pad))return CW_HEADER;
+        }
     }
     rc=imports(s,dir[13],size[13],1);
     if(rc)return rc;
@@ -454,20 +465,14 @@ filecall(Scale *s,int id,uint64_t *a,uint64_t *result)
         if(h>UINT64_C(0xffffffff) || ryz_w17_close_handle(&s->handles,(uint32_t)h))return CW_API;
         return CW_OK;
     }
-    if(a[4] || !transfer(s,a[3],NULL,4,CW_W))return CW_API;
+    if((a[4]&7) || !transfer(s,a[3],NULL,4,CW_W))return CW_API;
+    if(id==CW_WRITE_FILE && s->cli && s->cli->files && s->cli->files->outputs &&
+       h!=SStderr && h!=SStdout && !(s->cli->children && cli_channel_token(h)))
+        return cli_disk_io(s,cli_handle(s->cli->files,h,CliDisk),a,a[4],result,1);
+    if(a[4])return CW_API;
     if(id==CW_WRITE_FILE && s->cli && s->cli->children && cli_channel_token(h))
         return cli_channel_io(s,a,result,1);
-    if(id==CW_WRITE_FILE && s->cli && s->cli->files && s->cli->files->outputs &&
-       h!=SStderr && h!=SStdout){
-        CliOpen *file=cli_handle(s->cli->files,h,CliDisk);
-        int rc;
-        if(!file || !file->writable){
-            if(!storecount(s,a[3],0))return CW_MEMORY;
-            return cli_file_error(s,result,0,file?5:6);
-        }
-        rc=cli_file_write(s,file,a[1],n);
-        if(rc)return rc;
-    }else if(id==CW_WRITE_FILE && (h==SStdout || h==SStderr)){
+    if(id==CW_WRITE_FILE && (h==SStdout || h==SStderr)){
         unsigned index=(unsigned)h-SStdout;
         if(s->cli){
             int rc;
@@ -886,6 +891,14 @@ cw_scale(int argc,char **argv)
             fprintf(stderr,"CW_FILES inputs=%u opened=%u reads=%u bytes=%u listed=%u\n",
 #endif
                 fs->count,fs->serial,fs->reads,fs->bytes,fs->listed);
+            if(fs->locks || fs->offset_reads || fs->offset_writes){
+#ifdef CW_PLAN9
+                fprint(2,"CW_RANGES locks=%ud unlocks=%ud reads=%ud writes=%ud\n",
+#else
+                fprintf(stderr,"CW_RANGES locks=%u unlocks=%u reads=%u writes=%u\n",
+#endif
+                    fs->locks,fs->unlocks,fs->offset_reads,fs->offset_writes);
+            }
         }
 #ifdef CW_PLAN9
         fprint(2,"CW_CLI callbacks=%ud heap_peak=%ud stdin=%ud stdout=%ud stderr=%ud\n",
