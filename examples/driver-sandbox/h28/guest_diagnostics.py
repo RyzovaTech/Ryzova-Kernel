@@ -79,7 +79,8 @@ def replay(raw, output, work, setup, normal, label):
     commands.append(("./h28usb match", [expected(mixed, "exact")[-1]]))
     commands.extend([pkgs[16], REFUSE])
     diagnose("hardware")
-    commands.append(pkgs[18])
+    # The exact pointer package stays installed for the subsequent guard.
+    commands.append(("rm h4-registry/.pending && ./h4pkg list", ["installed=3 auto-bind=no"]))
     if mixed:
         commands.append(("mv ../h20/pointer.rzmod ../h20/hidden && echo H28_HIDDEN", ["H28_HIDDEN"]))
         diagnose("missing")
