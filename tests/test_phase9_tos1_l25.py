@@ -61,6 +61,12 @@ class Store(unittest.TestCase):
         else:
             self.assertNotIn(b'COMPACT_VOLUME', p.stderr)
 
+    def test_fourth_cow_slot_and_owner_handoff(self):
+        path = self.root/'slots'
+        sp.run(['cc', *SAN, '-I', CORE, FIX/'tos1_l25_slots.c', CORE/'memory.c',
+                '-o', path], check=True)
+        sp.run([path], check=True, timeout=15)
+
     def test_high_offsets_and_corrupt_selector(self):
         self.job(2, action='crash')
         self.assertEqual(inspect(self.image)[0], 1)

@@ -132,6 +132,7 @@ int ryz_memory_access(RyzLinuxMemory *, uint64_t, uint64_t, unsigned int);
 int64_t ryz_memory_call(void *, const RyzLinuxRegs *);
 void ryz_memory_commit(RyzLinuxMemory *,int);
 void ryz_memory_drop(RyzLinuxMemory *);
+unsigned int ryz_memory_slots(unsigned int,const RyzFsResources *,uint64_t);
 int ryz_memory_fork(RyzLinuxMemory *,RyzLinuxMemory *,unsigned char *);
 int ryz_memory_read(void *, uint64_t, uint64_t);
 int ryz_memory_write(void *, uint64_t, uint64_t);

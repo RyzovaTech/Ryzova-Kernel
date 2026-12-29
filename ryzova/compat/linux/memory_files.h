@@ -99,6 +99,15 @@ void ryz_memory_drop(RyzLinuxMemory *m)
             if(vm->peer[i])vm->peer[i]->peer[vm->slot]=NULL;
     }
 }
+/* Keep arena accounting and direct snapshot admission in sync. Only the
+ * small v5 COW profile can fit four arenas inside the original COW span. */
+unsigned int ryz_memory_slots(unsigned int profile,const RyzFsResources *resources,uint64_t span)
+{
+    if(profile==RYZ_COW_PROFILE && resources && resources->store_mib==RYZ_STORE_MIB_V5 &&
+       span && span<=RYZ_COW_SPAN/RYZ_COW_SLOTS)
+        return RYZ_COW_SLOTS;
+    return RYZ_DEFAULT_SLOTS;
+}
 int ryz_memory_fork(RyzLinuxMemory *next,RyzLinuxMemory *old,unsigned char *bytes)
 {
     unsigned char *baseline=NULL;unsigned int i;
@@ -113,12 +122,15 @@ int ryz_memory_fork(RyzLinuxMemory *next,RyzLinuxMemory *old,unsigned char *byte
         copy->peak=copy->live;
         copy->shared=copy->write_copies=copy->read_copies=copy->handoffs=0;
         if(copy->cow_bytes){
+            unsigned int slots=old->world?
+                ryz_memory_slots(old->world->large_jobs,old->world->resources,old->size):
+                RYZ_DEFAULT_SLOTS;
             /* All fallible allocations precede publication. Each space
              * reserves its own span, so a split never needs malloc. */
             copy->cow_bytes=bytes;
             copy->peer[old->vm->slot]=old->vm;
-            for(i=0;i<RYZ_COW_SLOTS && copy->peer[i];i++){}
-            if(i==RYZ_COW_SLOTS){
+            for(i=0;i<slots && copy->peer[i];i++){}
+            if(i==slots){
                 free(copy);free(baseline);memset(next,0,sizeof *next);return 0;
             }
             copy->slot=i;
