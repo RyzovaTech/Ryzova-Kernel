@@ -481,14 +481,17 @@ static int64_t do_openat(RyzLinuxProcess *p, uint64_t dirfd,
 }
 static int64_t do_pipe(RyzLinuxProcess *p,uint64_t at,uint64_t flags)
 {
-    unsigned char *out;unsigned int i,j,ids[2],fds[2],found=0;
+    unsigned char *out;unsigned int i,j,ids[2],fds[2],found=0,limit=RYZ_DEFAULT_PIPES;
     if(!p->world)return -L_ENOSYS;
     if(flags & ~(uint64_t)(L_O_CLOEXEC|04000U))return -L_EINVAL;
     if(!guest_range(p,at,8,&out) || (p->memory_write && !p->memory_write(p->memory_context,at,8)))return -L_EFAULT;
     for(i=0;i<p->file_limit && found<2;i++)if(!p->fds[i].open)fds[found++]=i;
     if(found<2)return -L_EMFILE;
-    for(i=0;i<RYZ_WORLD_PIPES;i++)if(!p->world->pipes[i].used)break;
-    if(i==RYZ_WORLD_PIPES)return -L_EMFILE;
+    /* V5 allows three request/reply pairs. Keep fd and traffic quotas. */
+    if(p->world->resources && p->world->resources->store_mib==RYZ_STORE_MIB_V5)
+        limit=RYZ_WORLD_PIPES;
+    for(i=0;i<limit;i++)if(!p->world->pipes[i].used)break;
+    if(i==limit)return -L_EMFILE;
     ids[0]=new_description(p);ids[1]=new_description(p);
     if(!ids[0] || !ids[1]){
         if(ids[0])p->world->descriptions[ids[0]-1].used=0;
