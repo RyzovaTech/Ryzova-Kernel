@@ -18,6 +18,9 @@
 #ifdef H27_RUNTIME
 #include "../h27/h27.h"
 #endif
+#ifdef H28_RUNTIME
+#include "../h28/h28.h"
+#endif
 
 typedef struct Row Row;
 struct Row {
@@ -263,44 +266,84 @@ inspect(int *ids, int groups)
 #endif
 
 #ifdef H27_RUNTIME
-/* Keep one validated registry for the whole plan. Release its lock even
- * on a failed sample and before writing to a possibly slow terminal. */
+enum { H19Match, H19Diagnose, H19Hardware };
+
+/* Keep one validated registry for the whole plan, unless the operator
+ * explicitly requests descriptors alone. Publish only after unlock. */
 static int
-recommend(int *ids, int groups)
+recommend(int *ids, int groups, int mode)
 {
-	H4Registry registry;
+	H4Registry registry, *packages;
 	H27Device dev[H10Ports];
 	Row *r;
 	int i, ok, total, matched, n;
-	char buf[112];
+	char buf[128];
 
-	if(!h4lock(&registry)){
-		print("H27_DENIED registry missing, busy or invalid\n");
+	packages = mode == H19Hardware ? 0 : &registry;
+	if(packages && !h4lock(packages)){
+		if(mode == H19Match)
+			print("H27_DENIED registry missing, busy or invalid\n");
+		else
+			print("H28_DENIED registry missing, busy or invalid. Use diagnose hardware for descriptors only.\n");
 		return 0;
 	}
 	total = matched = 0;
 	for(i = 0; i < first.count; i++){
 		r = first.row+i;
-		if(!h27read(&registry, r->id, r->hub, r->port, dev+i))
+		if(!h27read(packages, r->id, r->hub, r->port, dev+i))
 			break;
-		total += dev[i].count;
+		total += dev[i].inventory.count;
 		matched += dev[i].matched;
 	}
 	ok = i == first.count && snapshot() && !memcmp(&first, &current, sizeof first);
-	if(!h4unlock() || !ok){
-		print("H27_DENIED incomplete or changing inventory\n");
+	if((packages && !h4unlock()) || !ok){
+		if(mode == H19Match)
+			print("H27_DENIED incomplete or changing inventory\n");
+		else
+			print("H28_DENIED incomplete or changing inventory. Check connections and retry.\n");
 		return 0;
 	}
 	for(i = 0; i < first.count; i++){
 		r = first.row+i;
+#ifdef H28_RUNTIME
+		if(mode != H19Match){
+			if(!h28show(dev+i, packages, i+1, ids[i], r->hub, r->port))
+				return 0;
+			continue;
+		}
+#endif
 		if(!h27show(dev+i, i+1, ids[i], r->hub, r->port))
 			return 0;
 	}
-	n = snprint(buf, sizeof buf, "H27_END ports=%d groups=%d interfaces=%d candidates=%d auto-bind=no\n",
-		i, groups, total, matched);
+	if(mode == H19Match)
+		n = snprint(buf, sizeof buf, "H27_END ports=%d groups=%d interfaces=%d candidates=%d auto-bind=no\n",
+			i, groups, total, matched);
+	else
+		n = snprint(buf, sizeof buf, "H28_END mode=%s ports=%d groups=%d interfaces=%d candidates=%d auto-bind=no\n",
+			packages ? "installed" : "hardware", i, groups, total, matched);
 	return n > 0 && n < (int)sizeof buf && write(1, buf, n) == n;
 }
 #endif
+
+static int
+validcommand(int argc, char **argv)
+{
+#ifdef H28_RUNTIME
+	if(argc >= 2 && !strcmp(argv[1], "diagnose"))
+		return argc == 2 || (argc == 3 && !strcmp(argv[2], "hardware"));
+#endif
+	if(argc != 2)
+		return 0;
+#ifdef H27_RUNTIME
+	if(!strcmp(argv[1], "match"))
+		return 1;
+#endif
+#ifdef H26_RUNTIME
+	if(!strcmp(argv[1], "inspect"))
+		return 1;
+#endif
+	return !strcmp(argv[1], "scan") || !strcmp(argv[1], "guard");
+}
 
 int
 h3main(int argc, char **argv)
@@ -309,17 +352,18 @@ h3main(int argc, char **argv)
 	char *args[3+3*H10Ports], values[3*H10Ports][8], buf[128];
 	Row *r;
 
+	if(!validcommand(argc, argv) || !h8dedicated()){
+#ifdef H28_RUNTIME
+		print("H19_DENIED use diagnose [hardware], match, inspect, scan or guard in dedicated USB guest\n");
+#else
 #ifdef H27_RUNTIME
-	if(argc != 2 || (strcmp(argv[1], "match") && strcmp(argv[1], "inspect") &&
-	   strcmp(argv[1], "scan") && strcmp(argv[1], "guard")) || !h8dedicated()){
 		print("H19_DENIED use match, inspect, scan or guard in dedicated USB guest\n");
 #else
 #ifdef H26_RUNTIME
-	if(argc != 2 || (strcmp(argv[1], "inspect") && strcmp(argv[1], "scan") && strcmp(argv[1], "guard")) || !h8dedicated()){
 		print("H19_DENIED use inspect, scan or guard in dedicated USB guest\n");
 #else
-	if(argc != 2 || (strcmp(argv[1], "scan") && strcmp(argv[1], "guard")) || !h8dedicated()){
 		print("H19_DENIED use scan or guard in dedicated USB guest\n");
+#endif
 #endif
 #endif
 		return 0;
@@ -330,9 +374,13 @@ h3main(int argc, char **argv)
 	if(!snapshot() || memcmp(&first, &current, sizeof first))
 		goto invalid;
 	groups = group(ids);
+#ifdef H28_RUNTIME
+	if(!strcmp(argv[1], "diagnose"))
+		return recommend(ids, groups, argc == 3 ? H19Hardware : H19Diagnose);
+#endif
 #ifdef H27_RUNTIME
 	if(!strcmp(argv[1], "match"))
-		return recommend(ids, groups);
+		return recommend(ids, groups, H19Match);
 #endif
 #ifdef H26_RUNTIME
 	if(!strcmp(argv[1], "inspect"))

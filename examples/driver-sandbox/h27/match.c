@@ -15,7 +15,7 @@
 int
 h27read(H4Registry *registry, int id, int hub, int port, H27Device *out)
 {
-	H26Device inventory;
+	H26Device *inventory;
 	H11Probe sample;
 	H8Device dev;
 	H8Interface *f;
@@ -24,26 +24,30 @@ h27read(H4Registry *registry, int id, int hub, int port, H27Device *out)
 	H27Choice *choice;
 	int i;
 
-	if(!h26snapshot(id, hub, port, &inventory, &sample))
-		return 0;
 	memset(out, 0, sizeof *out);
-	out->count = inventory.count;
-	if(!strcmp(inventory.candidate, "storage.capacity.v1")){
+	/* A hardware-only diagnosis deliberately skips every package and
+	 * module lookup. Keep the same two observations in either mode. */
+	inventory = &out->inventory;
+	if(!registry)
+		return h26read(id, hub, port, inventory);
+	if(!h26snapshot(id, hub, port, inventory, &sample))
+		return 0;
+	if(!strcmp(inventory->candidate, "storage.capacity.v1")){
 		choice = out->iface;
 		choice->profile = h20capacity()->name;
 		choice->package = "builtin";
 		choice->capability = "read-capacity";
 		choice->reason = "builtin";
 		out->matched = 1;
-		return inventory.count == 1;
+		return inventory->count == 1;
 	}
-	if(strcmp(inventory.candidate, "hid.report.v1")){
-		for(i = 0; i < out->count; i++)
+	if(strcmp(inventory->candidate, "hid.report.v1")){
+		for(i = 0; i < inventory->count; i++)
 			out->iface[i].reason = "no-driver";
 		return 1;
 	}
 	if(!h9parse(&dev, id, sample.device, H6Device, sample.config, sample.length, sample.active) ||
-	   dev.count != inventory.count)
+	   dev.count != inventory->count)
 		return 0;
 	for(i = 0; i < dev.count; i++){
 		choice = out->iface+i;
@@ -79,7 +83,7 @@ h27show(H27Device *dev, int slot, int group, int hub, int port)
 	char buf[224];
 	int i, n;
 
-	for(i = 0; i < dev->count; i++){
+	for(i = 0; i < dev->inventory.count; i++){
 		c = dev->iface+i;
 		if(c->profile)
 			n = snprint(buf, sizeof buf, "H27_MATCH slot=%d group=%d hub=%d port=%d interface=%d "

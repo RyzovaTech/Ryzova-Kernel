@@ -124,8 +124,8 @@ h26read(int id, int hub, int port, H26Device *out)
 	return h26snapshot(id, hub, port, out, 0);
 }
 
-static char*
-family(int code)
+char*
+h26family(int code)
 {
 	switch(code){
 	case 1: return "audio";
@@ -156,7 +156,7 @@ h26show(H26Device *dev, int slot, int group, int hub, int port)
 		f = dev->iface+i;
 		n = snprint(line, sizeof line, "H26_INTERFACE slot=%d interface=%d family=%s class=%d subclass=%d protocol=%d "
 			"in=%d out=%d bulk=%d interrupt=%d iso=%d\n",
-			slot, i, family(f->family), f->family, f->subclass, f->protocol,
+			slot, i, h26family(f->family), f->family, f->subclass, f->protocol,
 			f->in, f->out, f->bulk, f->interrupt, f->iso);
 		if(n <= 0 || n >= (int)sizeof line || write(1, line, n) != n)
 			return 0;

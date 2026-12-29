@@ -15,7 +15,7 @@ import plan
 ONE = [plan.ROOT, plan.MOUSE]
 
 
-class Matching(PortFixture):
+class PackageFixture(PortFixture):
     tag = "H18"
     bus = plan.Planning.bus
     supervise = plan.Planning.supervise
@@ -58,6 +58,8 @@ class Matching(PortFixture):
             self.assertEqual((len(pins), rows+log.count("H27_SKIP "), rows), tuple(map(int, (end[0], end[2], end[3]))))
         return log
 
+
+class Matching(PackageFixture):
     def test_dedicated_and_exact_command(self):
         for args, env in [(("match",), {"H16_ORDINARY": "1"}), (("match", "1"), {}),
                           (("match", "pointer.v1"), {}), (("matchx",), {})]:

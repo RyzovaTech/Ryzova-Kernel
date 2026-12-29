@@ -10,7 +10,8 @@ struct H27Choice {
 	char *profile, *package, *capability, *reason;
 };
 struct H27Device {
-	int count, matched;
+	H26Device inventory;
+	int matched;
 	H27Choice iface[H8Max];
 };
 
