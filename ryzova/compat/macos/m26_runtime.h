@@ -65,6 +65,10 @@ m26_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
     Mac26 *f=g->posix->foundation;
     unsigned cls;
     M26Value *o;
+    if(f->ui){
+        int result=m30_objc(g,op,a,r);
+        if(result>=0)return result;
+    }
     if(f->animation){
         int result=m29_objc(g,op,a,r);
         if(result>=0)return result;
@@ -142,6 +146,7 @@ m26_invoke(M20Graph *g,uint64_t pc,const char *name,Mac21Word *a,Mac21Word *r)
     }else ok=m26_objc(g,name,a,r);
     if(ok<0 && !direct)return -1;
     p->calls++;
+    if(ok==Mac25Invoke)return ok;
     if(ok<=0 && !g->error)g->error="foundation-service";
     return g->error?0:Mac21Return;
 }
