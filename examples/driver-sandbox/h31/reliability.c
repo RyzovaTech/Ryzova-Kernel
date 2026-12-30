@@ -10,6 +10,9 @@
 #define snprint snprintf
 #endif
 #include "h31.h"
+#ifdef H32_RUNTIME
+#include "../h32/h32.h"
+#endif
 
 enum { Removed, Changed, Driver, Nportkinds };
 typedef struct Window Window;
@@ -46,6 +49,9 @@ void
 h31start(void)
 {
 	memset(&monitor, 0, sizeof monitor);
+#ifdef H32_RUNTIME
+	h32start();
+#endif
 }
 
 void
@@ -100,6 +106,9 @@ h31sample(long long now, char *error)
 	Track *t;
 	int i, k;
 
+#ifdef H32_RUNTIME
+	h32sample(now, error);
+#endif
 	if(now < 0 || now < monitor.now){
 		h31boundary();
 		monitor.reason = 0;
@@ -141,6 +150,10 @@ h31port(int hub, int port, char *event, int lost)
 		kind = Driver;
 	else
 		return;
+#ifdef H32_RUNTIME
+	if(kind != Driver)
+		h32break(hub, port, event);
+#endif
 	vacant = 0;
 	for(t = monitor.tracks; t < monitor.tracks+H31Tracks; t++){
 		if(t->hub == hub && t->port == port)
@@ -215,6 +228,10 @@ show(int query, int hub, int port)
 
 	shown = 0;
 	w = &monitor.failure;
+#ifdef H32_RUNTIME
+	if(!query && w->count == H31Threshold && !h32mark(monitor.reason, 0, 0, w->pending))
+		return 0;
+#endif
 	if(query ? w->count == H31Threshold : w->pending){
 		if(!report(w, 0, 0, monitor.reason, query))
 			return 0;
@@ -226,6 +243,10 @@ show(int query, int hub, int port)
 			continue;
 		for(k = 0; k < Nportkinds; k++){
 			w = t->issue+k;
+#ifdef H32_RUNTIME
+			if(!query && w->count == H31Threshold && !h32mark(names[k], t->hub, t->port, w->pending))
+				return 0;
+#endif
 			if(query ? w->count != H31Threshold : !w->pending)
 				continue;
 			if(!report(w, t->hub, t->port, names[k], query))

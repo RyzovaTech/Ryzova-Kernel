@@ -45,24 +45,29 @@ def warnings(block, kind, coords, expected):
 
 
 def verify(image, output, work, url, hashes):
-    kernel, digest, raw, setup = q.bootstrap(image, output, work, url, hashes)
-    normal = q.session(q.overlay(work/"normal.qcow2", kernel), output, "native", [
-        q.IDENTITY, *setup, BUILD,
-        ("! ./h31usb watch && ! ./h31usb watch hardware && echo H31_REFUSED", ["H31_REFUSED"])])
-    if normal[-1].count(b"H29_DENIED") != 2 or b"H31_READY" in normal[-1]:
-        raise ValueError("ordinary boot accepted watch")
-    pkgs = q.h4tests()
     # Only the separate rc producer changes files in the disposable guest.
     pause = ("echo test >h4-registry/.pending; {sleep 5; echo alerts; sleep 1; rm h4-registry/.pending; "
              "sleep 3; echo alerts; echo health; echo quit} | ./h31usb watch")
     modules = ("{sleep 2; for(i in 1 2 3){mv ../h20/pointer.rzmod ../h20/hidden; sleep 2; "
                "mv ../h20/hidden ../h20/pointer.rzmod; sleep 2}; echo alerts 1 2; echo health; "
                "echo quit} | ./h31usb watch")
+    return exercise(image, output, work, url, hashes, BUILD, "h31usb", Alerts, pause, modules)[0]
+
+
+def exercise(image, output, work, url, hashes, build, monitor, storage, pause, modules):
+    """Replay the same H31 capture and admission checks for a later watch target."""
+    kernel, digest, raw, setup = q.bootstrap(image, output, work, url, hashes)
+    normal = q.session(q.overlay(work/"normal.qcow2", kernel), output, "native", [
+        q.IDENTITY, *setup, build,
+        (f"! ./{monitor} watch && ! ./{monitor} watch hardware && echo H31_REFUSED", ["H31_REFUSED"])])
+    if normal[-1].count(b"H29_DENIED") != 2 or b"H31_READY" in normal[-1]:
+        raise ValueError("ordinary boot accepted watch")
+    pkgs = q.h4tests()
     stages = q.session(q.overlay(work/"alerts.qcow2", raw, "raw"), output, "auto3", [
-        INIT, q.IDENTITY, *setup, pkgs[0], pkgs[5], pkgs[7], pkgs[11], BUILD,
-        ("./h31usb watch", STOP, "h29-watch"), (pause, STOP), ATTACH, (modules, STOP),
+        INIT, q.IDENTITY, *setup, pkgs[0], pkgs[5], pkgs[7], pkgs[11], build,
+        (f"./{monitor} watch", STOP, "h29-watch"), (pause, STOP), ATTACH, (modules, STOP),
         ("cat /dev/usb/ctl; ps | grep 'h[1237]'; ./h4pkg list", ["installed=3 auto-bind=no"])
-    ], storage=Alerts(output), timeout=320)
+    ], storage=storage(output), timeout=320)
     built, hot, gap, _, driver, idle = stages[-6:]
     before = warnings(hot, "disconnects", "hub=1 port=1", [1])
     if before.count("H29_PORT event=detached hub=1 port=1") != 3 or not before[-1].startswith("H29_END "):
@@ -76,11 +81,11 @@ def verify(image, output, work, url, hashes):
     if (sum("reason=module-unavailable" in line for line in before) != 3 or
             not before[-1].startswith("H29_END ") or b"compatibility=6 pauses=0" not in driver):
         raise ValueError("module loss or restoration missing")
-    if (re.search(rb"\bh(?:7worker|11worker|31usb)\b", idle) or
+    if (re.search(rb"\bh(?:7worker|11worker|31usb|32usb)\b", idle) or
             any(re.search(rb"^warning:|^.*: suicide:", s, re.M) for s in stages+normal)):
         raise ValueError("guest warning or lingering process")
     result = dict(bootstrap=q.PIN, kernel=digest, source_kernel_tgz=hashes[0], source_h2_tgz=hashes[1])
-    for binary in ("h31usb", "h7worker", "h11worker"):
+    for binary in (monitor, "h7worker", "h11worker"):
         result[binary] = q.file_hash(built, binary)
         if q.file_hash(normal[-2], binary) != result[binary]:
             raise ValueError(("different builds", binary))
@@ -91,7 +96,7 @@ def verify(image, output, work, url, hashes):
         if count < (7 if name == "driver" else 2):
             raise ValueError("insufficient control observations")
         result["control"][name] = inventory.control(path, count)
-    return result
+    return result, hot, gap, driver
 
 
 if __name__ == "__main__":

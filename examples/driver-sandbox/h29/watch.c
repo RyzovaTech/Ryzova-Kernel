@@ -18,6 +18,9 @@
 #ifdef H31_RUNTIME
 #include "../h31/h31.h"
 #endif
+#ifdef H32_RUNTIME
+#include "../h32/h32.h"
+#endif
 
 static H29Frame frames[2];
 
@@ -188,7 +191,11 @@ refresh(H29Frame **last, char **paused, int hardware, int status)
 	if(!observe(last, paused, hardware, status))
 		return 0;
 #ifdef H31_RUNTIME
-	return h31flush();
+	if(!h31flush())
+		return 0;
+#endif
+#ifdef H32_RUNTIME
+	return h32flush(*last);
 #else
 	return 1;
 #endif
@@ -206,7 +213,11 @@ othercommand(char *line)
 			return result;
 	}
 #ifdef H31_RUNTIME
+#ifdef H32_RUNTIME
+	return say("H29_DENIED use status, history [hub port], alerts [hub port], follow [hub port], health or quit\n");
+#else
 	return say("H29_DENIED use status, history [hub port], alerts [hub port], health or quit\n");
+#endif
 #else
 	return say("H29_DENIED use status, history [hub port], health or quit\n");
 #endif
@@ -240,6 +251,9 @@ h29watch(int hardware)
 #endif
 #ifdef H31_RUNTIME
 	   !say("H31_READY commands=alerts [hub port] threshold=3 window_ms=60000\n") ||
+#endif
+#ifdef H32_RUNTIME
+	   !say("H32_READY commands=follow [hub port] steady_ms=5000 max_gap_ms=3000\n") ||
 #endif
 	   !refresh(&last, &paused, hardware, 0))
 		return 0;

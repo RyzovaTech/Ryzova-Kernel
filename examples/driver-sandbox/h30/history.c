@@ -13,6 +13,9 @@
 #ifdef H31_RUNTIME
 #include "../h31/h31.h"
 #endif
+#ifdef H32_RUNTIME
+#include "../h32/h32.h"
+#endif
 
 typedef struct Role Role;
 typedef struct Event Event;
@@ -131,6 +134,9 @@ h30frame(int ports, int candidates, int reset)
 	if(reset){
 #ifdef H31_RUNTIME
 		h31boundary();
+#ifdef H32_RUNTIME
+		h32break(0, 0, "roots");
+#endif
 #endif
 		increment(&j->resets);
 		append("reset", j->paused ? "recovered" : "roots");
@@ -307,6 +313,10 @@ h30query(char *line)
 	int hub, port;
 
 #ifdef H31_RUNTIME
+#ifdef H32_RUNTIME
+	if(!strncmp(line, "follow", 6))
+		return h32query(line);
+#endif
 	if(!strncmp(line, "alerts", 6))
 		return h31query(line);
 #endif
