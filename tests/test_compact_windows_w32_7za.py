@@ -141,6 +141,25 @@ class WindowsArchiveAPIs(unittest.TestCase):
                 expect(c.rip('8b05', 0x2610), date+65536)
         self.check(client(c.emit('31c0'), ('DosDateTimeToFileTime', 'FileTimeToDosDateTime'), bytes(32)))
 
+    def test_private_archive_attributes(self):
+        names = ('CreateFileW', 'CloseHandle', 'SetFileAttributesW',
+                 'GetFileAttributesW', 'GetLastError')
+        c = prologue().lea('rcx', 0x2600).emit('ba00000040 4531c0 4531c9')
+        c.emit('48c744242002000000 48c744242800000000 48c744243000000000').invoke(0)
+        expect(c.emit('4889c1').invoke(1), 1)
+        # A marked Unix permission word is never exposed as Windows flags.
+        for flags, expected in [(0x01808000, 0x80), (0x81a48020, 0x20),
+                                (0x01800000, None), (0xa1ff8000, None),
+                                (0x89ed8000, None), (0x01808400, None)]:
+            c.lea('rcx', 0x2600).emit('ba').emit(struct.pack('<I', flags)).invoke(2)
+            expect(c, int(expected is not None))
+            if expected is None:
+                expect(c.invoke(4), 50)
+            expect(c.lea('rcx', 0x2600).invoke(3), expected or 0x20)
+        self.check(client(c.emit('31c0'), names, 'dst\0'.encode('utf-16le')),
+                   options=('-output-file', 'dst', 'result'))
+        self.assertEqual((self.work/'result').read_bytes(), b'')
+
     def test_legacy_64_bit_seek_and_size(self):
         c = prologue().lea('rcx', 0x2600).emit('ba00000080 41b801000000 4531c9')
         c.emit('48c744242003000000 48c744242800000000 48c744243000000000').invoke(0)

@@ -8,7 +8,7 @@ import re
 from windows_w1_tos1_guest import main, pe, session
 from windows_w21_tos1_guest import quote
 from compact_windows_w32_7za import (APP, ARCHIVES, CASES, DAMAGED, EXE, FILES, PACKAGE,
-                                    digest, options, unpack)
+                                    digest, foreign_zip, options, unpack)
 
 
 def check(image, out, url, runtime):
@@ -18,6 +18,9 @@ def check(image, out, url, runtime):
             ref['executable'] != EXE or ref['archives'] != ARCHIVES or set(ref['cases']) != set(CASES)
             or ref['files'] != {name: digest(data) for name, data in inputs.items()}):
         raise ValueError('unexpected revision, archive, case or input')
+    inputs['other'] = foreign_zip()
+    if digest(inputs['other']) != ref['foreign']:
+        raise ValueError('foreign ZIP fixture')
     inputs['bad'] = bytes.fromhex(ref['damaged'])
     if digest(inputs['bad']) != DAMAGED:
         raise ValueError('corrupt ZIP fixture')
@@ -49,7 +52,7 @@ def check(image, out, url, runtime):
         archives+' probe', 'if(! test -e private) echo CLEAN',
         'echo sync >>/srv/hjfs.cmd; sleep 5', 'echo W32_SAVE']
     read = init+[archives]+commands(after)+[
-        archives, 'sha1sum -2 256 out7z/text out7z/binary outzip/text outzip/binary',
+        archives, 'sha1sum -2 256 out7z/text out7z/binary outzip/text outzip/binary otherout/text otherout/binary',
         'if(! test -e private && ! test -e reject) echo CLEAN',
         'ryz open ./plain.exe && echo RECOVER_OK', 'echo W32_DONE']
     for name, lines in [('save.rc', save), ('read.rc', read)]:
@@ -86,9 +89,9 @@ def check(image, out, url, runtime):
     if (b'CW_SCALE status=ok ' not in a or b'hjfs: sync' not in a or b'Everything is Ok\n' not in a
             or not re.search(rb'CW_CRT callbacks=[1-9]\d* vm_peak=[1-9]\d* vm_live=0 ', a)):
         raise ValueError('direct compression, guest CRT, virtual memory or sync')
-    for kind in ARCHIVES:
+    for folder in ('out7z', 'outzip', 'otherout'):
         for name, sha in ref['files'].items():
-            confirm(b, 'out'+kind+'/'+name, sha)
+            confirm(b, folder+'/'+name, sha)
     if ref['cases']['stream']['out'] != ref['files']['binary']:
         raise ValueError('binary stdout')
     print('TOS1-W32 passed Windows 7za, 7z and ZIP creation, reboot, integrity tests, extraction,',

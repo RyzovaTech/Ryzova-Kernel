@@ -445,7 +445,7 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     }
     if(!strcmp(f,"SetFileAttributesW")){
         uint16_t path[CW_PATH_LIMIT+1];
-        unsigned id;
+        unsigned id,attr=(unsigned)a[1];
         int rc=cli_path(s,a[0],path,NULL);
         CliSource *file;
         if(rc==CW_MEMORY)return rc;
@@ -454,8 +454,16 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         if(id==CliNodes)return cli_file_error(s,result,0,2);
         file=fs->nodes[id].file;
         if(!file || !file->dest || !file->created || file->stream)return cli_file_error(s,result,0,5);
-        if((unsigned)a[1]&~0xa6U)return cli_file_error(s,result,0,50);
-        file->attributes=(unsigned)a[1]&0x26U;
+        /* Archive tools may attach a Unix mode above the 0x8000 marker.
+         * Discard ordinary file permissions, never chmod a destination.
+         * Do not interpret special files or privileged mode bits. */
+        if(attr&0x8000U){
+            unsigned mode=attr>>16;
+            if(!(mode&0777U) || (mode&~0100777U))return cli_file_error(s,result,0,50);
+            attr&=0x7fffU;
+        }
+        if(attr&~0xa6U)return cli_file_error(s,result,0,50);
+        file->attributes=attr&0x26U;
         *result=1;
         return CW_OK;
     }

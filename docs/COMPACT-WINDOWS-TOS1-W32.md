@@ -18,15 +18,16 @@ mkdir demo32
 curl -fsSL --retry 3 https://www.7-zip.org/a/7z2501-extra.7z -o demo32/release.7z
 PYTHONPATH=scripts python3 -B - <<'PY'
 from pathlib import Path
-from compact_windows_w32_7za import unpack, FILES
+from compact_windows_w32_7za import unpack, FILES, foreign_zip
 root = Path('demo32')
 unpack(root/'release.7z', root)
+(root/'other').write_bytes(foreign_zip())
 for alias, content in FILES.values():
     (root/alias).write_bytes(content)
 PY
 ~~~
 
-Transfer 7za.exe, text and binary into a fresh directory on the rebuilt
+Transfer 7za.exe, text, binary and other into a fresh directory on the rebuilt
 pc64 guest. In rc, assign the two inputs their Windows names. Each output
 grant contains the virtual name followed by the destination name. Use new
 destinations for each run.
@@ -51,6 +52,15 @@ cmp text out7z/text && cmp text outzip/text
 cmp binary out7z/binary && cmp binary outzip/binary && cmp binary stream.bin
 ~~~
 
+The file named other is a ZIP written by Python. Its stored entries carry
+Unix permissions. To check extraction from this separate producer, grant
+the same two virtual names in a fresh directory.
+
+~~~sh
+ryz run -scale -cli -b 16777216 -swap private -workdir work -input-file work/book.zip other -output-dir otherout -output-file 'work/සිංහල notes.txt' text -output-file work/data.bin binary -stdio -argv 7za.exe x -mmt=off -bd -y -sccUTF-8 book.zip
+cmp text otherout/text && cmp binary otherout/binary
+~~~
+
 ## Expected results
 
 The two deliberately repetitive files contain 7,936 bytes of UTF-8 text
@@ -64,8 +74,9 @@ the test corpus and the pinned tool and options.
 
 The guest fixture syncs hjfs and restarts QEMU between creation and
 verification. It hashes both archives before and after the restart, checks
-the two application integrity tests and compares all four extracted files
-plus the binary stdout stream against the inputs. A separate case changes
+the two application integrity tests and compares six extracted files
+including the Python ZIP pair and the binary stdout stream against the
+inputs. A separate case changes
 one bit in the second compressed ZIP member. The application reports the
 affected Sinhala filename and exits with code 2. The interpreter discards
 the entire output group, including the first file.
@@ -98,7 +109,9 @@ CW_W32_ARCHIVE=demo32/release.7z CW_W32_REFERENCE=reference.json python3 -B test
   whole-region release. Executable allocations are denied.
 - Each file name must be granted in advance. All path resolution stays in the
   private namespace. Guest file times and supported attributes stay local to
-  that invocation. The launcher publishes only file bytes. The checked
+  that invocation. The runtime discards ordinary Unix permissions carried
+  in the marked attribute word. It rejects special file modes and privileged
+  bits in that word. The launcher publishes only file bytes. The checked
   profile uses 64 KiB input snapshots, a 1 MiB maximum per output file,
   4 MiB total write work and 16,777,216 guest instructions.
 - The workload uses single-threaded compression, small dictionaries and

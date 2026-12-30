@@ -10,7 +10,7 @@ import platform
 import shutil
 import subprocess
 import tempfile
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 URL = 'https://www.7-zip.org/a/7z2501-extra.7z'
 PACKAGE = 'cd3cf38085c2cc6839cf72716dafb3175ae425f4fd34faafc6c0b64d618d307f'
@@ -21,6 +21,7 @@ ARCHIVES = {
     'zip': 'a531c58a3abcea17840d82d0cae17b2de80f6512af3e6a5c0334473b50818088',
 }
 DAMAGED = 'f1955969fcdc09c843f3d03e4e20938d1f1dda6707c81dae5a80449b824eb754'
+FOREIGN = '35f2bb55104dbca06ad925a257cfaf9853ff3360eca5ac9d4fb7b3805a88a0cc'
 TEXT = 'සිංහල notes.txt'
 FILES = {TEXT: ('text', 'Ryzova සිංහල Windows\n'.encode()*256),
          'data.bin': ('binary', bytes(range(256))*16)}
@@ -30,11 +31,33 @@ PACK = {'7z': ['-t7z', '-mx=1', '-md=64k', '-mtm=off'],
 CASES = {'make7': ('a', '7z'), 'makezip': ('a', 'zip'),
          'test7': ('t', '7z'), 'testzip': ('t', 'zip'),
          'unpack7': ('x', '7z'), 'unpackzip': ('x', 'zip'),
-         'stream': ('x', '7z'), 'damaged': ('x', 'zip')}
+         'stream': ('x', '7z'), 'foreign': ('x', 'zip'), 'damaged': ('x', 'zip')}
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def foreign_zip():
+    # Stored entries make the cross-producer fixture independent of zlib.
+    buf = BytesIO()
+    with ZipFile(buf, 'w') as z:
+        for name, (alias, content) in FILES.items():
+            info = ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = (0o600 if alias == 'text' else 0o100644) << 16
+            z.writestr(info, content)
+    if digest(buf.getvalue()) != FOREIGN:
+        raise ValueError('foreign ZIP fixture')
+    return buf.getvalue()
+
+
+def source_file(label, kind):
+    return {'damaged': 'bad', 'foreign': 'other'}.get(label, 'book.'+kind)
+
+
+def result_dir(label, kind):
+    return {'damaged': 'reject', 'foreign': 'otherout'}.get(label, 'out'+kind)
 
 
 def extractor():
@@ -76,9 +99,9 @@ def options(label, direct=False):
             opts += ['-input-file', 'work/'+name, alias]
         opts += ['-output-file', 'work/book.'+kind, 'probe' if direct else 'book.'+kind]
     else:
-        opts += ['-input-file', 'work/book.'+kind, 'bad' if label == 'damaged' else 'book.'+kind]
+        opts += ['-input-file', 'work/book.'+kind, source_file(label, kind)]
         if action == 'x' and label != 'stream':
-            opts += ['-output-dir', 'reject' if label == 'damaged' else 'out'+kind]
+            opts += ['-output-dir', result_dir(label, kind)]
             for name, (alias, _) in FILES.items():
                 opts += ['-output-file', 'work/'+name, alias]
     return opts+([] if direct else ['-stdio'])+['-argv', APP]+arguments(label)
@@ -134,6 +157,7 @@ def verify_case(label, p):
 
 
 def compare(root, native):
+    (root/'other').write_bytes(foreign_zip())
     if native:
         if os.name != 'nt' or platform.machine().lower() != 'amd64':
             raise ValueError('Windows x64 reference required')
@@ -159,7 +183,7 @@ def compare(root, native):
                         raise ctypes.WinError()
                     os.utime(path, (0, 0))
             else:
-                shutil.copyfile(root/('bad' if label == 'damaged' else filename), work/filename)
+                shutil.copyfile(root/source_file(label, kind), work/filename)
             cmd = [root/APP, *arguments(label)]
         else:
             cmd = [root/'scale', *options(label)]
@@ -171,8 +195,8 @@ def compare(root, native):
             data = verify_archive(root/filename, kind)
             if kind == 'zip':
                 (root/'bad').write_bytes(corrupt(data))
-        elif action == 'x' and label.startswith('unpack'):
-            target = work if native else root/('out'+kind)
+        elif action == 'x' and label not in ('stream', 'damaged'):
+            target = work if native else root/result_dir(label, kind)
             expected = {filename} if native else set()
             for name, (alias, content) in FILES.items():
                 member = name if native else alias
@@ -187,12 +211,13 @@ def compare(root, native):
         for alias, data in FILES.values():
             if (root/alias).read_bytes() != data:
                 raise ValueError(alias)
-    for name, sha in {APP: EXE, 'bad': DAMAGED, **{'book.'+k: v for k,v in ARCHIVES.items()}}.items():
+    for name, sha in {APP: EXE, 'bad': DAMAGED, 'other': FOREIGN,
+                      **{'book.'+k: v for k,v in ARCHIVES.items()}}.items():
         if digest((root/name).read_bytes()) != sha:
             raise ValueError(name+' changed')
     return dict(source=os.environ.get('GITHUB_SHA'), executable=EXE, package=PACKAGE,
                 files={alias: digest(data) for alias, data in FILES.values()},
-                archives=ARCHIVES, cases=records, damaged=(root/'bad').read_bytes().hex())
+                archives=ARCHIVES, foreign=FOREIGN, cases=records, damaged=(root/'bad').read_bytes().hex())
 
 
 def main():
