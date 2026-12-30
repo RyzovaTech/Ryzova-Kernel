@@ -18,6 +18,7 @@ match=
 diagnose=
 watch=
 history=
+reliability=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
@@ -25,14 +26,17 @@ case "${1:-}" in
     --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
     --containment) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1 ;;
     --inspect) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1 ;;
-    --match|--diagnose|--watch|--history) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
+    --match|--diagnose|--watch|--history|--reliability) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
     --isolation) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
     *) exit 2 ;;
 esac
-if [ "${1:-}" = --history ]; then
+if [ "${1:-}" = --reliability ]; then
+    reliability=1
+fi
+if [ "${1:-}" = --history ] || [ -n "$reliability" ]; then
     history=1
     watch=1
     diagnose=1
@@ -99,6 +103,10 @@ if [ -n "$history" ]; then
     set -- "$@" -DH30_RUNTIME
     plan="$plan ../h30/history.c"
 fi
+if [ -n "$reliability" ]; then
+    set -- "$@" -DH31_RUNTIME
+    plan="$plan ../h31/reliability.c"
+fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
     -DH8_NATIVE -DH9_NATIVE -DH11_NATIVE -DH2_QEMU -I../../../amd64/include -I../../../sys/include \
@@ -122,8 +130,15 @@ if [ -n "$extra" ] && [ -z "$auto" ]; then
     cmp "$build/expected" "$build/actual"
     echo 'PASS H18 detach notices and fragmented reports'
 fi
+if [ -n "$reliability" ]; then
+    "${CC:-cc}" "$@" ../h31/tests/windows.c -o "$build/windows"
+    "$build/windows" >"$build/windows.log"
+    grep -q '^H31_END query=alerts active=1 issued=1 skipped=1 clock_resets=0 saturated=0 threshold=3 window_ms=60000$' "$build/windows.log"
+    test "$(grep -c '^H31_LIMIT ' "$build/windows.log")" = 1
+    echo 'PASS H31 threshold, expiry, rearm, clock rollback, capacity and saturation'
+fi
 if [ -n "$history" ]; then
-    "${CC:-cc}" "$@" ../h30/tests/counters.c -o "$build/counters"
+    "${CC:-cc}" "$@" -UH31_RUNTIME ../h30/tests/counters.c -o "$build/counters"
     "$build/counters" >"$build/counters.log"
     grep -q '^H30_END query=health shown=2 retained=32 overwritten=2147483647 saturated=1 clock_adjusted=1$' "$build/counters.log"
     echo 'PASS H30 counters, backward clock, long uptime and session reset'
@@ -178,6 +193,9 @@ if [ -n "$health" ]; then
     fi
     if [ -n "$history" ]; then
         H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h27/tests:../h29/tests:../h8 python3 -B ../h30/tests/history.py
+    fi
+    if [ -n "$reliability" ]; then
+        H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h27/tests:../h29/tests:../h30/tests:../h8 python3 -B ../h31/tests/reliability.py
     fi
     H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests:../h24/tests python3 -B "$tests"
     exit

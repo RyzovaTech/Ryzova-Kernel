@@ -15,6 +15,9 @@
 #ifdef H30_RUNTIME
 #include "../h30/h30.h"
 #endif
+#ifdef H31_RUNTIME
+#include "../h31/h31.h"
+#endif
 
 static H29Frame frames[2];
 
@@ -152,7 +155,7 @@ publish(H29Frame *old, H29Frame *next, int hardware, int status, int reset)
 }
 
 static int
-refresh(H29Frame **last, char **paused, int hardware, int status)
+observe(H29Frame **last, char **paused, int hardware, int status)
 {
 	H29Frame *next;
 	char *error, buf[96];
@@ -180,6 +183,18 @@ refresh(H29Frame **last, char **paused, int hardware, int status)
 }
 
 static int
+refresh(H29Frame **last, char **paused, int hardware, int status)
+{
+	if(!observe(last, paused, hardware, status))
+		return 0;
+#ifdef H31_RUNTIME
+	return h31flush();
+#else
+	return 1;
+#endif
+}
+
+static int
 othercommand(char *line)
 {
 #ifdef H30_RUNTIME
@@ -190,7 +205,11 @@ othercommand(char *line)
 		if(result >= 0)
 			return result;
 	}
+#ifdef H31_RUNTIME
+	return say("H29_DENIED use status, history [hub port], alerts [hub port], health or quit\n");
+#else
 	return say("H29_DENIED use status, history [hub port], health or quit\n");
+#endif
 #else
 	(void)line;
 	return say("H29_DENIED use status or quit\n");
@@ -218,6 +237,9 @@ h29watch(int hardware)
 		"H29_WATCH mode=installed auto-bind=no commands=status,quit\n") ||
 #ifdef H30_RUNTIME
 	   !say("H30_READY commands=history,health filter=history HUB PORT\n") ||
+#endif
+#ifdef H31_RUNTIME
+	   !say("H31_READY commands=alerts [hub port] threshold=3 window_ms=60000\n") ||
 #endif
 	   !refresh(&last, &paused, hardware, 0))
 		return 0;
