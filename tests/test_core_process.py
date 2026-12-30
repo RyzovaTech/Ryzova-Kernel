@@ -167,6 +167,16 @@ class ProcessTest(unittest.TestCase):
             self.batch('app','::',flag,*args,status=1)
             self.batch('--adaptive',flag,*args,'::','app',status=1)
 
+    def test_k23_workspace_cannot_run_in_a_job_or_batch(self):
+        (self.d/'desk23').write_bytes(dy.image(b'\xc3'))
+        args = ['--demand','1','--mac-workspace','32','32','desk23','desk23']
+        for flag in ('--gui','--tty','--capture'):
+            self.invoke('core_launch','auto',flag,*args)
+            for op in ('start','hold'):
+                self.invoke('core_process',op,flag,*args,status=1)
+            self.batch('app','::',flag,*args,status=1)
+            self.batch('--adaptive',flag,*args,'::','app',status=1)
+
     def test_k6_width_fallback_and_queue_limit(self):
         args = ['app', '::']*15 + ['app']
         self.assertEqual(self.batch(*args, cpus=0)[0], b'1 1 144 0 0')

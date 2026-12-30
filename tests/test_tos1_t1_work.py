@@ -95,6 +95,7 @@ class WorkspaceShellTests(WorkspaceShellCase):
         body += '\n' + (ROOT / 'tests/tos1_k20_guest.rc').read_text()
         body += '\n' + (ROOT / 'tests/tos1_k21_guest.rc').read_text()
         body += '\n' + (ROOT / 'tests/tos1_k22_guest.rc').read_text()
+        body += '\n' + (ROOT / 'tests/tos1_k23_guest.rc').read_text()
         p = self.shell('fn guestproof {\n' + body + '\n}\necho parsed')
         self.assertEqual((p.stdout, p.stderr), ('parsed\n', ''))
 

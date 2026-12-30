@@ -42,6 +42,8 @@ See [K21](TOS1-K21.md) for private desktops and named Windows child processes.
 
 See [K22](TOS1-K22.md) for interactive desktop launch, terminal input and capture.
 
+See [K23](TOS1-K23.md) for a shared desktop with two to four Mach-O clients and a combined page budget.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

@@ -376,6 +376,70 @@ class LaunchTest(unittest.TestCase):
             self.invoke(self.probe,'auto',mode,'--mac-profile','desktop','desktop22',ok=False)
         self.assertNotIn('-G',self.vector(*profile,'desktop22'))
 
+    def test_k23_workspace_vectors_budgets_and_privacy(self):
+        x86, arm = 'data dir/desk ; $one', '--desk-මල'
+        (self.d/x86).write_bytes(dy.image(b'\xc3'))
+        (self.d/arm).write_bytes(dy.image(dy.words(0xd65f03c0),arm=True))
+        absolute = str(self.d/arm)
+        for names,cpu in [([x86,x86],'amd64'),([arm,absolute],'arm64'),
+                          ([x86,arm,x86],'mixed'),([arm,x86,absolute,x86],'mixed')]:
+            budget = str(64*len(names))
+            profile = ['--mac-workspace','1024','800','--demand','64','--memory',budget,'--']
+            paths = [s if s.startswith('/') else './'+s for s in names]
+            for flag,mode in [('--gui','auto'),('--tty','tty'),('--capture','capture')]:
+                expect = [BIN+'ryzgui',mode,BIN+'compact-macos-m8','-G','--demand','64',
+                          '--workspace','1024','800',*paths]
+                self.assertEqual(self.vector(flag,*profile,*names),expect)
+                self.assertEqual(self.vector(flag,*profile,*names,target='macintosh'),expect)
+                out = self.invoke(self.work,'plan','auto',flag,*profile,*names).stdout.decode()
+                self.assertEqual(out, f'core=1 target=macos format=Mach-O64 cpu={cpu} '
+                    f'mode=mac-workspace display={mode} read=none libs=0 env=0 paged_mib=64 '
+                    f'clients={len(names)} size=1024x800 total_pages_mib={budget} memory_mib={budget} '
+                    'scope=workspace-pages mac_profile=desktop args=0 check=entry\n')
+            self.invoke(self.probe,'auto','--gui',*profile[:6],str(int(budget)-1),'--',*names,ok=False)
+        plain = ['--demand','1','--mac-profile','desktop',x86,'--mac-workspace','1','1',arm]
+        self.assertEqual(self.vector(*plain)[-4:],plain[-4:])
+
+    def test_k23_workspace_admission_and_grants(self):
+        (self.d/'client23').write_bytes(dy.image(b'\xc3'))
+        apps = ['client23']*2
+        profile = ['--mac-workspace','1','1']
+        opts = ['--gui','--demand','1',*profile]
+        self.assertEqual(self.vector(*opts,*apps)[-2:],['./client23']*2)
+        for extra in (profile,['--mac-profile','desktop'],['--read-file','in','data dir/input'],
+                      ['--swap','1'],['--env','X','v'],['--stdin'],['--stream'],['--capture'],
+                      ['--dll','dll'],['--libs','.'],['--win-env','X','v'],['--read-dir','.'],
+                      ['--win-child','tile.exe',self.pe],['--win-cow','x','data dir/input']):
+            for args in ([*extra,*opts],[*opts,*extra]):
+                self.invoke(self.probe,'auto',*args,*apps,ok=False)
+        for bad in (opts[1:],['--gui',*profile],['--gui','--paged','1',*profile],
+                    ['--gui','--demand','65',*profile],['--mac-workspace'],['--mac-workspace','1']):
+            self.invoke(self.probe,'auto',*bad,*apps,ok=False)
+        for w,h in [('0','1'),('1025','1'),('1','801'),('1','-1'),('1',''),('1x','8'),('1','00001')]:
+            self.invoke(self.probe,'auto',*opts[:4],w,h,*apps,ok=False)
+        for n in (0,1,5):
+            self.invoke(self.probe,'auto',*opts,*(['client23']*n),ok=False)
+        for target in ('windows','linux','unknown'):
+            self.invoke(self.probe,target,*opts,*apps,ok=False)
+
+    def test_k23_workspace_checks_every_entry_before_execution(self):
+        raw = dy.image(b'\xc3')
+        (self.d/'ok23').write_bytes(raw)
+        (self.d/'fat23').write_bytes(universal([raw,dy.image(dy.words(0xd65f03c0),arm=True)]))
+        (self.d/'broken23').write_bytes(raw.replace(b'/usr/lib/dyld',b'/usr/lib/badd'))
+        bundle = self.d/'Desk23.app/Contents'
+        (bundle/'MacOS').mkdir(parents=True)
+        (bundle/'Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable':'app'}))
+        (bundle/'MacOS/app').write_bytes(raw)
+        opts = ['--capture','--demand','2','--mac-workspace','192','128']
+        for bad in ('missing','',self.elf,self.pe,self.mac,'fat23','Desk23.app','broken23','x'*1024):
+            for index in range(4):
+                apps = ['ok23']*4
+                apps[index] = bad
+                reason = self.invoke(self.work,'plan','auto',*opts,*apps,ok=False).stderr
+                self.assertEqual(reason,self.invoke(self.work,'launch','auto',*opts,*apps,ok=False).stderr)
+                self.assertNotIn(b'ok23',reason)
+
     def test_memory_accounting_and_virtual_ranges(self):
         self.invoke(self.memory)
 

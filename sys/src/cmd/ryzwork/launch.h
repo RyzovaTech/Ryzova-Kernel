@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* K1-K3. A plan is private to one ryzwork invocation. No command strings. */
-enum { WinEnvLimit = 16 };
+enum { WinEnvLimit = 16, MacClients = 4 };
 
 typedef struct CorePlan CorePlan;
 struct CorePlan {
 	WorkImage image;
 	char path[WorkPath+2];
+	char *width, *height;
+	char peer[MacClients-1][WorkPath+2];
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
 	int input, stream, macprofile, wincow, nenv, childinput;
@@ -20,6 +22,17 @@ struct CorePlan {
 	int argc;
 	char **argv;
 };
+
+/* Keep every relative image path literal, including option-shaped names. */
+static int
+corepath(char *dst, char *src)
+{
+	if(!*src || strlen(src) >= WorkPath)
+		return 0;
+	strcpy(dst, *src == '/' ? "" : "./");
+	strcat(dst, src);
+	return 1;
+}
 
 #include "macprofile.h"
 
@@ -184,6 +197,12 @@ coreparse(CorePlan *p, int argc, char **argv)
 			p->file = argv[++i];
 			if(!corename(p->alias, 0))
 				return "invalid read-only guest basename";
+		}else if(!strcmp(s, "--mac-workspace")){
+			if(p->macprofile || i+2 >= argc)
+				return "expected one --mac-workspace WIDTH HEIGHT without --mac-profile";
+			p->macprofile = maclevel("desktop");
+			p->width = argv[++i];
+			p->height = argv[++i];
 		}else if(!strcmp(s, "--mac-profile")){
 			if(p->macprofile || ++i >= argc || !(p->macprofile = maclevel(argv[i])))
 				return "expected one --mac-profile posix|vfs|ipc|dispatch|foundation|graphics|text|animation|appkit|desktop";
@@ -230,13 +249,10 @@ coreparse(CorePlan *p, int argc, char **argv)
 		}else
 			return "unknown launch option (use -- before the image)";
 	}
-	if(i == argc || !*argv[i] || strlen(argv[i]) >= WorkPath)
+	if(i == argc || !corepath(p->path, argv[i]))
 		return "missing or oversized application path";
 	if(p->swap && !p->image.demand)
 		return "--swap requires --demand";
-	/* Relative paths cannot be mistaken for interpreter options. */
-	strcpy(p->path, *argv[i] == '/' ? "" : "./");
-	strcat(p->path, argv[i]);
 	p->argc = argc-i-1;
 	p->argv = argv+i+1;
 	return 0;
@@ -358,10 +374,12 @@ corecheck(CorePlan *p, char *requested)
 			return "paged display requires --mac-profile desktop without file grants";
 		if(p->file && (strlen(p->file) >= WorkPath || !resourcekind(p->file, 0)))
 			return "invalid read file grant";
-		if(!macarguments(p))
-			return "Mac profile argv exceeds 32 entries or 12288 bytes";
 		if(!macexecutable(w))
 			return "invalid Mac profile executable header or entry";
+		if(p->width)
+			return macworkspace(p);
+		if(!macarguments(p))
+			return "Mac profile argv exceeds 32 entries or 12288 bytes";
 		w->mode = "demand-mac";
 		return corememory(p);
 	}
@@ -510,7 +528,11 @@ corevector(CorePlan *p, char ***result)
 			v[n++] = "--swap";
 			v[n++] = p->swap;
 		}
-		if(p->macprofile){
+		if(p->width){
+			v[n++] = "--workspace";
+			v[n++] = p->width;
+			v[n++] = p->height;
+		}else if(p->macprofile){
 			for(i=0; i<p->macprofile; i++)
 				v[n++] = maclevels[i];
 			if(p->file){
@@ -620,9 +642,9 @@ corevector(CorePlan *p, char ***result)
 		free(v);
 		return "unregistered Compact runtime";
 	}
-	v[n++] = p->macprofile ? p->program : p->path;
+	v[n++] = p->program ? p->program : p->path;
 	for(i=0; i<p->argc; i++)
-		v[n++] = p->argv[i];
+		v[n++] = p->width ? p->peer[i] : p->argv[i];
 	v[n] = 0;
 	*result = v;
 	return 0;
@@ -662,6 +684,13 @@ corelaunch(int argc, char **argv, int preview)
 		return err;
 	if(preview){
 		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
+		if(p.width){
+			workprint("core=1 target=macos format=Mach-O64 cpu=%s mode=mac-workspace display=%s read=none libs=0 env=0 paged_mib=%d clients=%d size=%sx%s total_pages_mib=%d%s%s scope=workspace-pages mac_profile=desktop args=0 check=entry\n",
+				p.image.cpu, p.display, p.page_mib, p.argc+1, p.width, p.height,
+				p.page_mib*(p.argc+1), p.memory ? " memory_mib=" : "", p.memory ? p.memory : "");
+			free(v);
+			return 0;
+		}
 		workprint("core=1 target=%s format=%s cpu=%s mode=%s display=%s read=%s libs=%d env=%d paged_mib=%s%s%s%s%s%s%s%s%s%s%s args=%d check=%s\n",
 			p.image.target, p.image.format, p.image.cpu, p.image.mode,
 			p.display ? p.display : "off", p.dir ? "dir" : p.childinput ? "child" : p.file ? "file" : "none",
