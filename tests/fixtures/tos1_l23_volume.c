@@ -19,7 +19,9 @@ static long call(long n,long a,long b,long c,long d,long e,long f)
 #define C(n,a,b,c) call(SYS_##n,(long)(a),(long)(b),(long)(c),0,0,0)
 #define PATH "/data/large"
 #define MIB 1048576L
-#if defined(L25)
+#if defined(L26)
+#define LIMIT (4608*MIB)
+#elif defined(L25)
 #define LIMIT (2304*MIB)
 #elif defined(L24)
 #define LIMIT (1152*MIB)
@@ -27,7 +29,7 @@ static long call(long n,long a,long b,long c,long d,long e,long f)
 #define LIMIT (576*MIB)
 #endif
 #define PAGE 32768L
-#ifdef L25
+#if defined(L25) || defined(L26)
 /* Read two pages at a time within the existing syscall budget. */
 #define BLOCK (2*PAGE)
 #else
@@ -40,10 +42,16 @@ static long scan(void)
     long fd=C(open,"/data/trade.db",O_RDONLY,0);
     long len,i,j;
     unsigned int value=0;
+#ifdef L26
+    char output[]="pages 000000 sample 00000000\n";
+#else
     char output[]="pages 00000 sample 00000000\n";
+#endif
     CHECK(fd>=3);
     len=C(lseek,fd,0,2);
-#if defined(L25)
+#if defined(L26)
+    CHECK(len==4096*MIB);
+#elif defined(L25)
     CHECK(len==2048*MIB);
 #elif defined(L24)
     CHECK(len==1024*MIB);
@@ -54,7 +62,7 @@ static long scan(void)
     for(i=0;i<len;i+=BLOCK){
         CHECK(C(read,fd,data,BLOCK)==BLOCK);
         for(j=0;j<BLOCK;j+=PAGE){
-#ifdef L25
+#if defined(L25) || defined(L26)
             /* SQLite skips the page containing its pending lock byte. */
             if(i+j==0x40000000L){
                 long k;
@@ -71,8 +79,8 @@ static long scan(void)
         CHECK(C(read,fd,data,PAGE)==PAGE);
     }
     len/=PAGE;
-    for(i=10;i>=6;i--){output[i]='0'+len%10;len/=10;}
-    for(i=26;i>=19;i--){output[i]="0123456789abcdef"[value%16];value/=16;}
+    for(i=sizeof output-19;i>=6;i--){output[i]='0'+len%10;len/=10;}
+    for(i=sizeof output-3;i>=(long)sizeof output-10;i--){output[i]="0123456789abcdef"[value%16];value/=16;}
     CHECK(C(write,1,output,sizeof output-1)==sizeof output-1);
     CHECK(!C(close,fd,0,0));
     return 0;

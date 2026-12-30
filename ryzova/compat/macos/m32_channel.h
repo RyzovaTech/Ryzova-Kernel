@@ -11,6 +11,7 @@
 enum {
     B32Frame=1,B32Exit,B32List,B32Front,B32Raise,B32Hide,B32Name,B32Find,
     B32Send,B32Receive,B32Clear,B32Change,B32Write,B32Read,B32Hidden,
+    S33Resolve,S33Launch,S33Open,S33Next,S33Read,S33Identity,S33Pin,
     B32Max=RYZ_WS_CLIENTS,B32Queue=RYZ_WS_INBOX,B32Bytes=RYZ_WS_PAYLOAD,
     B32Limit=16384,B32Traffic=256*1024*1024,B32Idle=0x06001001
 };
@@ -19,7 +20,7 @@ typedef struct B32Link B32Link;
 struct B32Record { unsigned op,a,b,n; };
 struct B32Link {
     int rx,tx;
-    unsigned id,count,w,h;
+    unsigned id,count,w,h,shell;
 };
 static B32Link b32_link;
 

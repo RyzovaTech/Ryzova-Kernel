@@ -338,14 +338,11 @@ static int wide_environment(CwServices *s) {
     }
     store(s->crt_globals+24,base,8);s->crt_environment_ready=1;return CW_OK;
 }
-static int arguments(CwServices *s,unsigned int mode,int narrow) {
-    const uint16_t *c=s->launch.command_line;unsigned int i=0,argc=0,at=1032,quoted,n,k;uint16_t ch;
-    unsigned char out[4096];uint64_t base=s->command_base+(narrow?12288:8192);
-    unsigned int width=narrow?1:2;
-    uint32_t *ready=narrow?&s->crt_nargv_ready:&s->crt_argv_ready;
-    if(mode>1)return CW_CRT; /* Wildcard expansion needs a separate filesystem contract. */
-    if(*ready)return *ready==mode+1?CW_OK:CW_CRT;
-    memset(out,0,sizeof(out));
+int cw_crt_arguments(const uint16_t *c,uint64_t base,unsigned int mode,int narrow,
+                     unsigned char *out,unsigned int *count) {
+    unsigned int i=0,argc=0,at=1032,quoted,n,k,width=narrow?1:2;
+    uint16_t ch;
+    memset(out,0,4096);
     while(mode && c[i]) {
         while(c[i]==' ' || c[i]=='\t')i++;
         if(!c[i])break;
@@ -359,20 +356,30 @@ static int arguments(CwServices *s,unsigned int mode,int narrow) {
             }else {
                 n=0;while(c[i]=='\\'){n++;i++;}
                 if(c[i]=='"') {
-                    for(k=0;k<n/2;k++){if(at+width>=sizeof(out))return CW_CRT;store(out+at,'\\',width);at+=width;}
+                    for(k=0;k<n/2;k++){if(at+width>=4096)return CW_CRT;store(out+at,'\\',width);at+=width;}
                     if(n&1){ch='"';i++;}
                     else {i++;if(quoted && c[i]=='"'){ch='"';i++;}else {quoted=!quoted;continue;}}
                 }else {
-                    for(k=0;k<n;k++){if(at+width>=sizeof(out))return CW_CRT;store(out+at,'\\',width);at+=width;}
+                    for(k=0;k<n;k++){if(at+width>=4096)return CW_CRT;store(out+at,'\\',width);at+=width;}
                     ch=c[i];if(!ch || (!quoted && (ch==' ' || ch=='\t')))break;i++;
                 }
             }
-            if(at+width>=sizeof(out))return CW_CRT;
+            if(at+width>=4096)return CW_CRT;
             if(narrow && ch>=128)return CW_CRT;
             store(out+at,ch,width);at+=width;
         }
         at+=width;argc++;
     }
+    *count=argc;
+    return CW_OK;
+}
+static int arguments(CwServices *s,unsigned int mode,int narrow) {
+    unsigned int argc;
+    unsigned char out[4096];uint64_t base=s->command_base+(narrow?12288:8192);
+    uint32_t *ready=narrow?&s->crt_nargv_ready:&s->crt_argv_ready;
+    if(mode>1)return CW_CRT; /* Wildcard expansion needs a separate filesystem contract. */
+    if(*ready)return *ready==mode+1?CW_OK:CW_CRT;
+    if(cw_crt_arguments(s->launch.command_line,base,mode,narrow,out,&argc))return CW_CRT;
     memcpy(narrow?s->crt_nargv:s->crt_argv,out,sizeof(out));store(s->crt_globals+8,argc,4);
     store(s->crt_globals+(narrow?32:16),base,8);*ready=mode+1;return CW_OK;
 }

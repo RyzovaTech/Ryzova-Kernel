@@ -58,6 +58,10 @@ failed data operations or attachment probes until an operator reviews it.
 the foreground without granting access.
 [H30 history and health](h30/README.md) keeps the last 32 USB events
 and counts failed checks for one foreground watch session.
+[H31 reliability warnings](h31/README.md) explain repeated removals,
+changing port details, module losses and failed scans.
+[H32 warning follow-up](h32/README.md) shows current observations and
+why earlier warnings ended.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

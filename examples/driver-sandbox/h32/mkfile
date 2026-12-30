@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Extend the H31 planner without changing the guard or the default boot.
+<../h31/mkfile
+H32FLAGS=$H31FLAGS -DH32_RUNTIME
+H32USB=h25main.$O h25manager.$O h25route.$O h25groups.$O h25guard.$O h25health.$O h25policy.$O h20profiles.$O h29plan.$O h26inspect.$O h27match.$O h28diag.$O h32watch.$O h32history.$O h32reliability.$O h32follow.$O h19walk.$O h19key.$O h16framework.$O h20drivers.$O h20broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+H32HEADERS=$H31HEADERS ../h32/h32.h
+
+h32watch.$O: ../h29/watch.c $H32HEADERS
+	$CC $H32FLAGS -o $target ../h29/watch.c
+
+h32history.$O: ../h30/history.c $H32HEADERS
+	$CC $H32FLAGS -o $target ../h30/history.c
+
+h32reliability.$O: ../h31/reliability.c $H32HEADERS
+	$CC $H32FLAGS -o $target ../h31/reliability.c
+
+h32follow.$O: ../h32/follow.c $H32HEADERS
+	$CC $H32FLAGS -o $target ../h32/follow.c
+
+h32usb: h7worker h11worker $H32USB $H5COMMON
+	$LD -o $target $H32USB $H5COMMON
+
+clean32:V:
+	rm -f h32usb h32watch.$O h32history.$O h32reliability.$O h32follow.$O

@@ -219,6 +219,7 @@ int cw_launch_text(const char *text,uint16_t *out,size_t capacity);
 /* Command output must hold CW_COMMAND_UNITS. */
 uint32_t cw_utf8_scalar(const unsigned char *,uint32_t,uint32_t *,int *);
 uint32_t cw_encode_wide(const unsigned char *,uint32_t,unsigned char *,int);
+int cw_crt_arguments(const uint16_t *,uint64_t,unsigned int,int,unsigned char *,unsigned int *);
 int cw_launch_argv(uint16_t *out,int argc,char **argv);
 /* Exact supported import contracts; never load or forward to a host DLL. */
 int cw_api_module_id(const char *);

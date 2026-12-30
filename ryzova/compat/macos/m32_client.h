@@ -4,7 +4,8 @@
 static const char *b32_classes[]={"NSPasteboard","NSWorkspace","NSRunningApplication"};
 static const char *b32_calls[]={
     "_ryz_ws_app_id","_ryz_ws_apps","_ryz_ws_frontmost","_ryz_ws_activate","_ryz_ws_hide",
-    "_ryz_ws_publish","_ryz_ws_lookup","_ryz_ws_send","_ryz_ws_receive"
+    "_ryz_ws_publish","_ryz_ws_lookup","_ryz_ws_send","_ryz_ws_receive",
+    "_ryz_ls_resolve","_ryz_ls_launch","_ryz_ls_open","_ryz_ls_next","_ryz_ls_read","_ryz_ls_pin"
 };
 #define B32Count (sizeof b32_calls/sizeof b32_calls[0])
 #define M32Base (M31Base+4096)
@@ -21,6 +22,7 @@ b32_bind(Mac22 *p,unsigned provider,const char *name)
     }
     if(provider)return 0;
     for(i=0;i<B32Count;i++)if(!strcmp(name,b32_calls[i])){
+        if(i>=9 && !b32_link.shell)return 0;
         p->ws_imports|=UINT64_C(1)<<(48+i);
         return M32Base+16*i;
     }
@@ -59,6 +61,9 @@ b32_simple(unsigned op,unsigned arg,Mac21Word *r)
     return 1;
 }
 
+#ifdef M33_SHELL
+#include "m33_client.h"
+#endif
 static int
 b32_call(M20Graph *g,unsigned i,Mac21Word *a,Mac21Word *r)
 {
@@ -66,6 +71,9 @@ b32_call(M20Graph *g,unsigned i,Mac21Word *a,Mac21Word *r)
     B32Record v;
     unsigned n;
     *r=0;
+#ifdef M33_SHELL
+    if(i>=9 && b32_link.shell)return s33_call(g,i-9,a,r);
+#endif
     switch(i){
     case 0:*r=b32_link.id;return 1;
     case 1:return b32_simple(B32List,0,r);
@@ -159,6 +167,12 @@ b32_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
     if(strcmp(op,"_objc_msgSend"))return -1;
     sel=mac26_selector(&g->io,a[1]);
     if(!sel)return -1;
+#ifdef M33_SHELL
+    if(b32_link.shell){
+        int handled=s33_objc(g,sel,a,r);
+        if(handled>=0)return handled;
+    }
+#endif
     if(a[0]==g->posix->ui->app->token){
         if(!strcmp(sel,"isActive")){
             if(!b32_simple(B32Front,0,r))return 0;

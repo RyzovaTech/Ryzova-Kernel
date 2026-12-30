@@ -14,6 +14,7 @@
 #define RYZ_STORE_MIB_V3 576U
 #define RYZ_STORE_MIB_V4 1152U
 #define RYZ_STORE_MIB_V5 2304U
+#define RYZ_STORE_MIB_V6 4608U
 #define RYZ_FS_APP_ENTRIES 128U
 #define RYZ_FS_CALLS 65536U
 #define RYZ_FS_RESTRICT UINT64_C(0x46534e53)
@@ -22,7 +23,8 @@ enum RyzFsOperation { RYZ_FS_OPEN=1, RYZ_FS_CLOSE, RYZ_FS_STAT, RYZ_FS_READ_OP,
     RYZ_FS_RENAME, RYZ_FS_CHMOD, RYZ_FS_TRUNCATE, RYZ_FS_SYNC };
 typedef struct RyzFsStat { uint64_t inode,size,mtime;unsigned int mode;uint64_t device; } RyzFsStat;
 typedef struct RyzFsCall {
-    unsigned int operation,flags,mode,file_limit,entry_limit;
+    unsigned int operation,flags,mode,entry_limit;
+    uint64_t file_limit;
     const char *path,*other;
     int64_t handle;
     uint64_t offset;

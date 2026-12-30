@@ -8,7 +8,8 @@ b32_child(B32Server *s,unsigned id,int rx,int tx,char *memory,char *image)
     B32Record end;
     int status,fd;
     unsigned i;
-    for(i=1;i<id;i++){
+    for(i=1;i<=s->count;i++){
+        if(i==id || s->peer[i].pid<=0)continue;
         close(s->peer[i].rx);
         close(s->peer[i].tx);
     }
@@ -21,6 +22,12 @@ b32_child(B32Server *s,unsigned id,int rx,int tx,char *memory,char *image)
     if(fd<0 || dup2(fd,0)<0 || dup2(fd,1)<0)_exit(65);
 #endif
     if(fd>2)close(fd);
+#ifdef M33_SHELL
+    if(s->shell){
+        if(s->shell->fd>=0)close(s->shell->fd);
+        b32_link.shell=m33_image=1;
+    }
+#endif
     cw_present=NULL;
     b32_link.rx=rx;b32_link.tx=tx;b32_link.id=id;b32_link.count=s->count;
     b32_link.w=s->screen.width;b32_link.h=s->screen.height;

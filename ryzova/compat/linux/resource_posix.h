@@ -20,7 +20,7 @@ static int host_parent(ResourceHost *h,const char *path,char *leaf)
     for(;;){end=strchr(part,'/');if(!end)break;*end=0;next=openat(fd,part,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);close(fd);if(next<0)return -errno;fd=next;part=end+1;}
     memcpy(leaf,*part?part:".",strlen(*part?part:".")+1);return fd;
 }
-static int host_stat(struct stat *s,RyzFsStat *out,unsigned int limit)
+static int host_stat(struct stat *s,RyzFsStat *out,uint64_t limit)
 {
     if(S_ISLNK(s->st_mode))return -40;
     if(!S_ISREG(s->st_mode) && !S_ISDIR(s->st_mode))return -13;

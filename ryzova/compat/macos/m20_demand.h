@@ -221,9 +221,15 @@ m20_launch(int argc,char **argv,Mac23Task *task)
 }
 
 #include "m32_server.h"
+#ifdef M33_SHELL
+#include "m33_shell.h"
+#endif
 static int
 m20_run(int argc,char **argv)
 {
+#ifdef M33_SHELL
+    if(argc>=2 && !strcmp(argv[1],"--shell"))return s33_run(argc,argv);
+#endif
     if(argc>=2 && !strcmp(argv[1],"--workspace"))return b32_run(argc,argv);
     return m20_launch(argc,argv,NULL);
 }

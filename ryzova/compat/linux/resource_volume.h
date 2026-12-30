@@ -3,7 +3,7 @@
  * Each page has two physical copies. A zero selector represents a hole.
  * Never overwrite a copy referenced by the current stable generation. */
 enum {
-    VOL_META=32768, VOL_META_V4=65536, VOL_META_V5=131072, VOL_MAP=4096, VOL_FILES=4, VOL_MAX_PAGE=32768, VOL_LINES=16
+    VOL_META=32768, VOL_META_V4=65536, VOL_META_V5=131072, VOL_META_V6=262144, VOL_MAP=4096, VOL_FILES=4, VOL_MAX_PAGE=32768, VOL_LINES=16
 };
 typedef struct VolLine {
     unsigned int page,copy;
@@ -14,9 +14,10 @@ typedef struct Volume {
     int fd,raw,lease,dirty,failed,packed;
     VolLine *cache;
     unsigned int hits,evictions;
-    unsigned int meta,limit,page_size,pages,waits,reads,writes;
+    uint64_t limit;
+    unsigned int meta,page_size,pages,waits,reads,writes;
     unsigned int refs[VOL_FILES+1],generation,barriers;
-    unsigned char stable[VOL_META_V5],work[VOL_META_V5],page[VOL_MAX_PAGE];
+    unsigned char stable[VOL_META_V6],work[VOL_META_V6],page[VOL_MAX_PAGE];
 } Volume;
 #include "volume_io.h"
 
@@ -43,11 +44,27 @@ static unsigned char *vol_entry(unsigned char *m,int i)
 {
     return m+64+128*i;
 }
+/* V6 uses two little-endian length words. V1 through V5 have a
+ * single length word immediately followed by mode. */
+static uint64_t vol_length(Volume *v,unsigned char *e)
+{
+    uint64_t hi=v->meta==VOL_META_V6?vol_get(e+68):0;
+    return (hi<<32)|vol_get(e+64);
+}
+static void vol_length_set(Volume *v,unsigned char *e,uint64_t size)
+{
+    vol_put(e+64,(unsigned int)size);
+    if(v->meta==VOL_META_V6)vol_put(e+68,(unsigned int)(size>>32));
+}
+static unsigned char *vol_mode(Volume *v,unsigned char *e)
+{
+    return e+(v->meta==VOL_META_V6?72:68);
+}
 static int vol_name(const char *s)
 {
     return *s && strlen(s)<64 && !strchr(s,'/') && strcmp(s,".") && strcmp(s,"..");
 }
-/* V3 through V5 use two bits per logical page. All slot starts are byte aligned.
+/* V3 through V6 use two bits per logical page. All slot starts are byte aligned.
  * V1 and V2 retain the original one-byte selectors. */
 static unsigned int vol_selector(Volume *v,unsigned char *bank,unsigned int page)
 {
@@ -73,14 +90,15 @@ static int vol_valid(Volume *v,unsigned char *m,unsigned int bank)
 {
     unsigned int i,j;
     unsigned char *e;
-    const char *magic=v->meta==VOL_META_V5?"RYZ-L25-VOL5":
+    const char *magic=v->meta==VOL_META_V6?"RYZ-L26-VOL6":
+        v->meta==VOL_META_V5?"RYZ-L25-VOL5":
         v->meta==VOL_META_V4?"RYZ-L24-VOL4":v->packed?"RYZ-L23-VOL3":
         v->page_size==VOL_MAX_PAGE?"RYZ-L22-VOL2":"RYZ-L21-VOL1";
     if(memcmp(m,magic,12) || (vol_get(m+12)&1)!=bank ||
        vol_get(m+v->meta-4)!=vol_crc(v,m))return 0;
     for(i=0;i<VOL_FILES;i++){
         e=vol_entry(m,i);
-        if(e[63] || vol_get(e+64)>v->limit || vol_get(e+68)>0777)return 0;
+        if(e[63] || vol_length(v,e)>v->limit || vol_get(vol_mode(v,e))>0777)return 0;
         if(!e[0])continue;
         if(!vol_name((char *)e))return 0;
         for(j=0;j<i;j++)if(!strcmp((char *)e,(char *)vol_entry(m,j)))return 0;
@@ -88,7 +106,7 @@ static int vol_valid(Volume *v,unsigned char *m,unsigned int bank)
     for(i=0;i<VOL_FILES*v->pages;i++)if(vol_selector(v,m,i)>2)return 0;
     return 1;
 }
-/* Transfer at most 64 KiB per call. A v5 bank has two chunks, with
+/* Transfer at most 64 KiB per call. A V6 bank has four chunks, with
  * the CRC at the end. Only a complete inactive bank can be published. */
 static int vol_bank(Volume *v,unsigned char *data,unsigned int bank,int writing)
 {
@@ -110,10 +128,11 @@ static Volume *vol_load(ResourceHost *host,int writable,unsigned int mib,unsigne
     if(!v)return NULL;
     memset(v,0,sizeof *v);
     v->host=host;
-    v->meta=mib==RYZ_STORE_MIB_V5?VOL_META_V5:mib==RYZ_STORE_MIB_V4?VOL_META_V4:VOL_META;
+    v->meta=mib==RYZ_STORE_MIB_V6?VOL_META_V6:
+        mib==RYZ_STORE_MIB_V5?VOL_META_V5:mib==RYZ_STORE_MIB_V4?VOL_META_V4:VOL_META;
     v->packed=mib>=RYZ_STORE_MIB_V3;
     v->page_size=mib==16?4096:VOL_MAX_PAGE;
-    v->limit=mib*RYZ_FS_STORE_MAX;
+    v->limit=(uint64_t)mib*RYZ_FS_STORE_MAX;
     v->pages=v->limit/v->page_size;
     if(v->pages>(v->meta-VOL_MAP-4)/VOL_FILES*(v->packed?4:1)){free(v);return NULL;}
     if(cache){
@@ -171,7 +190,7 @@ static void vol_remember(Volume *v,VolLine *line,unsigned int page,unsigned int 
     line->page=page;line->copy=copy;
     memcpy(line->data,v->page,v->page_size);
 }
-static int vol_io(Volume *v,int slot,unsigned int pos,unsigned char *buf,size_t n,int writing)
+static int vol_io(Volume *v,int slot,uint64_t pos,unsigned char *buf,size_t n,int writing)
 {
     unsigned int page,off,len,copy;
     VolLine *line;
@@ -217,15 +236,15 @@ fail:
     v->failed=1;
     return -5;
 }
-static int vol_resize(Volume *v,int i,unsigned int size)
+static int vol_resize(Volume *v,int i,uint64_t size)
 {
     unsigned char *e=vol_entry(v->work,i);
     unsigned int first=(size+v->page_size-1)/v->page_size;
-    if(size<vol_get(e+64)){
-        if(size%v->page_size && vol_io(v,i,size,NULL,first*v->page_size-size,1)<0)return -5;
+    if(size<vol_length(v,e)){
+        if(size%v->page_size && vol_io(v,i,size,NULL,(uint64_t)first*v->page_size-size,1)<0)return -5;
         vol_clear(v,i,first);
     }
-    vol_put(e+64,size);
+    vol_length_set(v,e,size);
     v->dirty=1;
     return 0;
 }
@@ -237,14 +256,15 @@ static int vol_allowed(void *context,unsigned int rights)
 static void vol_stat(Volume *v,int i,RyzFsStat *s)
 {
     s->device=21;s->inode=i+1;s->mtime=v->generation;
-    s->mode=i==VOL_FILES?0040700:0100000|vol_get(vol_entry(v->work,i)+68);
-    s->size=i==VOL_FILES?0:vol_get(vol_entry(v->work,i)+64);
+    s->mode=i==VOL_FILES?0040700:0100000|vol_get(vol_mode(v,vol_entry(v->work,i)));
+    s->size=i==VOL_FILES?0:vol_length(v,vol_entry(v->work,i));
 }
 static int64_t vol_call(void *context,RyzFsCall *c)
 {
     Volume *v=context;
     int i,empty=-1;
-    unsigned int op=c->operation,size;
+    unsigned int op=c->operation;
+    uint64_t size;
     unsigned char *e;
     size_t n=c->size;
     if(c->handle>=0){
@@ -273,7 +293,7 @@ static int64_t vol_call(void *context,RyzFsCall *c)
             e=vol_entry(v->work,i);
             memset(e,0,128);
             memcpy(e,c->path,strlen(c->path));
-            vol_put(e+68,c->mode&0777);
+            vol_put(vol_mode(v,e),c->mode&0777);
             vol_clear(v,i,0);
             v->dirty=1;
         }
@@ -299,23 +319,23 @@ static int64_t vol_call(void *context,RyzFsCall *c)
     }
     if(i==VOL_FILES)return -21;
     e=vol_entry(v->work,i);
-    size=vol_get(e+64);
+    size=vol_length(v,e);
     switch(op){
     case RYZ_FS_UNLINK:*e=0;v->dirty=1;return 0;
-    case RYZ_FS_CHMOD:vol_put(e+68,c->mode&0777);v->dirty=1;return 0;
+    case RYZ_FS_CHMOD:vol_put(vol_mode(v,e),c->mode&0777);v->dirty=1;return 0;
     case RYZ_FS_TRUNCATE:
         if(c->offset>v->limit)return -27;
-        return vol_resize(v,i,(unsigned int)c->offset);
+        return vol_resize(v,i,c->offset);
     case RYZ_FS_READ_OP:
         if(c->offset>=size)return 0;
         if(n>size-c->offset)n=size-(size_t)c->offset;
         break;
     case RYZ_FS_WRITE_OP:
         if(c->offset>v->limit || n>v->limit-c->offset)return -27;
-        if(n && c->offset+n>size)vol_put(e+64,(unsigned int)(c->offset+n));
+        if(n && c->offset+n>size)vol_length_set(v,e,c->offset+n);
         break;
     default:return -95;
     }
-    if(vol_io(v,i,(unsigned int)c->offset,c->bytes,n,op==RYZ_FS_WRITE_OP)<0)return -5;
+    if(vol_io(v,i,c->offset,c->bytes,n,op==RYZ_FS_WRITE_OP)<0)return -5;
     return (int64_t)n;
 }

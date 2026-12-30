@@ -9,13 +9,20 @@ struct B32Blob {
     unsigned char data[B32Bytes];
 };
 struct B32Peer {
-    int pid,rx,tx;
+    int pid,rx,tx,reaped;
     unsigned *plane;
     unsigned head,used,frames,cursor;
     B32Blob fifo[B32Queue];
     char service[64];
 };
+#ifdef M33_SHELL
+#include "m33_types.h"
+#endif
 struct B32Server {
+#ifdef M33_SHELL
+    S33Shell *shell;
+#endif
+    unsigned closing;
     B32Peer peer[B32Max+1];
     B32Blob board[2];
     unsigned count,live,hidden,order[B32Max],front,capture,x,y;
@@ -86,6 +93,10 @@ b32_reply(B32Peer *c,unsigned value,unsigned a,unsigned b,unsigned char *data,un
     return b32_io(c->tx,&v,sizeof v,1) && b32_io(c->tx,data,n,1);
 }
 
+#ifdef M33_SHELL
+#include "m33_catalog.h"
+#include "m33_services.h"
+#endif
 static int
 b32_service(B32Server *s,unsigned id,B32Record *q)
 {
@@ -93,6 +104,9 @@ b32_service(B32Server *s,unsigned id,B32Record *q)
     B32Blob *slot;
     unsigned key=q->a,n=q->n,v=0;
     if(n>B32Bytes || !b32_io(c->rx,s->buf,n,0))return 0;
+#ifdef M33_SHELL
+    if(q->op>=S33Resolve)return s->shell && s33_service(s,id,q);
+#endif
     switch(q->op){
     case B32List:v=s->live;break;
     case B32Hidden:v=s->hidden;break;
@@ -138,6 +152,9 @@ b32_service(B32Server *s,unsigned id,B32Record *q)
     return b32_reply(c,v,0,0,NULL,0);
 }
 
+#ifdef M33_SHELL
+#include "m33_render.h"
+#endif
 /* Clients submit a transparent premultiplied app layer. Keep local AppKit
  * window order inside each layer and compose in workspace stacking order.
  * Reuse the WS31 damage encoder for the one outer display connection. */
@@ -148,15 +165,24 @@ b32_compose(B32Server *s,int *event)
     unsigned x,y,i,id,p,changed=0,w=d->width,h=d->height;
     unsigned char *dst=d->pixels;
     if(d->frames==WsFrames)return 0;
+#ifdef M33_SHELL
+    if(s->shell)s33_paint(s);
+#endif
     d->left=w;d->top=h;d->right=d->bottom=0;
     for(y=0;y<h;y++)for(x=0;x<w;x++,dst+=3){
-        p=s->background;
-        for(i=0;i<s->count;i++){
-            id=s->order[i];
-            if((s->live&~s->hidden)&b32_bit(id))p=a29_over(s->peer[id].plane[y*w+x],p);
+#ifdef M33_SHELL
+        if(s->shell)p=s->shell->canvas[y*w+x];
+        else
+#endif
+        {
+            p=s->background;
+            for(i=0;i<s->count;i++){
+                id=s->order[i];
+                if((s->live&~s->hidden)&b32_bit(id))p=a29_over(s->peer[id].plane[y*w+x],p);
+            }
+            if(s->front && s->peer[s->front].cursor)
+                p=d31_cursor((int)x-(int)s->x,(int)y-(int)s->y,p);
         }
-        if(s->front && s->peer[s->front].cursor)
-            p=d31_cursor((int)x-(int)s->x,(int)y-(int)s->y,p);
         if(d->frames && (p&255)==dst[0] && ((p>>8)&255)==dst[1] && ((p>>16)&255)==dst[2])continue;
         dst[0]=p;dst[1]=p>>8;dst[2]=p>>16;
         if(x<d->left)d->left=x;
@@ -196,7 +222,7 @@ b32_route(B32Server *s,unsigned event)
     if(target)s->routed++;
     for(i=1;i<=s->count;i++){
         if(!(s->live&b32_bit(i)))continue;
-        if(!b32_reply(s->peer+i,(!event || i==target)?event:B32Idle,0,0,NULL,0))return 0;
+        if(!b32_reply(s->peer+i,(s->closing&b32_bit(i))?0:(!event || i==target)?event:B32Idle,0,0,NULL,0))return 0;
     }
     return 1;
 }
