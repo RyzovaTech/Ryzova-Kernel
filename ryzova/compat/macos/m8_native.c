@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+#define M33_SHELL 1
 #include "m20_demand.h"
 #include "m8_start.h"
 #include "m8_stdin.h"

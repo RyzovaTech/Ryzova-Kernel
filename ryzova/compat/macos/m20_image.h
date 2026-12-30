@@ -56,6 +56,12 @@ struct M20Graph {
     const char *error;
 };
 
+#ifdef M33_SHELL
+#include "bundle.h"
+/* Only a shell worker uses the launcher's existing bundle resolver. */
+static int m33_image;
+#endif
+
 static int
 m20_open(M20File *f,char *path)
 {
@@ -65,11 +71,24 @@ m20_open(M20File *f,char *path)
     if(f->fd<0)return 0;
     d=dirfstat(f->fd);
     if(!d)return 0;
+#ifdef M33_SHELL
+    if(m33_image && (d->mode&DMDIR)){
+        mac_bundle_select(path,f->fd,d);
+        free(d);
+        d=dirfstat(f->fd);
+        if(!d)return 0;
+    }
+#endif
     if(!(d->mode&DMDIR) && d->length>=32)f->length=d->length;
     free(d);
 #else
     struct stat st;
+#ifdef M33_SHELL
+    const char *err;
+    f->fd=m33_image?mac_bundle_open(path,&err):open(path,O_RDONLY);
+#else
     f->fd=open(path,O_RDONLY);
+#endif
     if(f->fd<0 || fstat(f->fd,&st))return 0;
     if(S_ISREG(st.st_mode) && st.st_size>=32)f->length=st.st_size;
 #endif
