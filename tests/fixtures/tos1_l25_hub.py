@@ -125,7 +125,7 @@ def worker(path, queue, request, respond):
         db.close()
 
 
-def spawn(path, queue, peers):
+def spawn(path, queue, peers, target=worker):
     request, submit = os.pipe()
     try:
         reply, respond = os.pipe()
@@ -146,7 +146,7 @@ def spawn(path, queue, peers):
             for _, tx, rx in peers:
                 os.close(tx)
                 os.close(rx)
-            worker(path, queue, request, respond)
+            target(path, queue, request, respond)
         except BaseException as exc:
             os.write(2, ('till failed: '+str(exc)+'\n').encode())
             os._exit(1)

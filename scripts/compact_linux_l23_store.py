@@ -27,6 +27,12 @@ class Layout:
     magic: bytes
     meta: int
     pages: int
+    wide: bool = False
+
+    @property
+    def entry(self):
+        # V6 stores an unsigned 64-bit length, followed by the mode.
+        return '<64sQI' if self.wide else '<64sII'
 
     @property
     def size(self):
@@ -46,7 +52,7 @@ def create(image, database=None, *, layout=V3):
                 size = os.fstat(source.fileno()).st_size
                 if not size or size > PAGE*layout.pages or size % PAGE:
                     raise ValueError('bad initial size')
-                struct.pack_into('<64sII', header, 64, b'trade.db', size, 0o600)
+                struct.pack_into(layout.entry, header, 64, b'trade.db', size, 0o600)
                 for page in range(size//PAGE):
                     data = source.read(PAGE)
                     if len(data) != PAGE:
@@ -79,7 +85,7 @@ def directory(src, layout=V3):
             continue
         items = {}
         for slot in range(SLOTS):
-            raw, size, mode = struct.unpack_from('<64sII', bank, 64+128*slot)
+            raw, size, mode = struct.unpack_from(layout.entry, bank, 64+128*slot)
             name = os.fsdecode(raw.split(b'\0')[0])
             if (raw[-1] or name in items or name in ('.', '..') or '/' in name
                     or size > PAGE*layout.pages or mode > 0o777):
