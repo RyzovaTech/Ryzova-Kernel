@@ -154,6 +154,8 @@ cli_change_file(Scale *s,char *name,uint64_t *a,uint64_t *result)
         src->size=0;
         src->created=0;
     }
+    dst->attributes=src->attributes;
+    memcpy(dst->times,src->times,sizeof dst->times);
     dst->created=1;
     *result=1;
     return CW_OK;
