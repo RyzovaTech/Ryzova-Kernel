@@ -19,7 +19,9 @@ static long call(long n,long a,long b,long c,long d,long e,long f)
 #define C(n,a,b,c) call(SYS_##n,(long)(a),(long)(b),(long)(c),0,0,0)
 #define PATH "/data/large"
 #define MIB 1048576L
-#if defined(L27)
+#if defined(L28)
+#define LIMIT (18432*MIB)
+#elif defined(L27)
 #define LIMIT (9216*MIB)
 #elif defined(L26)
 #define LIMIT (4608*MIB)
@@ -31,7 +33,7 @@ static long call(long n,long a,long b,long c,long d,long e,long f)
 #define LIMIT (576*MIB)
 #endif
 #define PAGE 32768L
-#if defined(L25) || defined(L26) || defined(L27)
+#if defined(L25) || defined(L26) || defined(L27) || defined(L28)
 /* Read two pages at a time within the existing syscall budget. */
 #define BLOCK (2*PAGE)
 #else
@@ -44,14 +46,16 @@ static long scan(void)
     long fd=C(open,"/data/trade.db",O_RDONLY,0);
     long len,i,j;
     unsigned int value=0;
-#if defined(L26) || defined(L27)
+#if defined(L26) || defined(L27) || defined(L28)
     char output[]="pages 000000 sample 00000000\n";
 #else
     char output[]="pages 00000 sample 00000000\n";
 #endif
     CHECK(fd>=3);
     len=C(lseek,fd,0,2);
-#if defined(L27)
+#if defined(L28)
+    CHECK(len==16384*MIB);
+#elif defined(L27)
     CHECK(len==8192*MIB);
 #elif defined(L26)
     CHECK(len==4096*MIB);
@@ -66,7 +70,7 @@ static long scan(void)
     for(i=0;i<len;i+=BLOCK){
         CHECK(C(read,fd,data,BLOCK)==BLOCK);
         for(j=0;j<BLOCK;j+=PAGE){
-#if defined(L25) || defined(L26) || defined(L27)
+#if defined(L25) || defined(L26) || defined(L27) || defined(L28)
             /* SQLite skips the page containing its pending lock byte. */
             if(i+j==0x40000000L){
                 long k;

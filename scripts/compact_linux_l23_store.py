@@ -28,6 +28,11 @@ class Layout:
     meta: int
     pages: int
     wide: bool = False
+    contiguous: bool = False
+
+    def offset(self, page, copy):
+        index = page+(copy-1)*SLOTS*self.pages if self.contiguous else 2*page+copy-1
+        return 2*self.meta+index*PAGE
 
     @property
     def entry(self):
@@ -57,7 +62,8 @@ def create(image, database=None, *, layout=V3):
                     data = source.read(PAGE)
                     if len(data) != PAGE:
                         raise ValueError('short seed')
-                    dest.seek(2*(layout.meta+PAGE*page))
+                    if not layout.contiguous or page == 0:
+                        dest.seek(layout.offset(page, 1))
                     dest.write(data)
                     header[MAP+page//4] |= 1 << (2*(page%4))
             dest.flush()
@@ -105,7 +111,9 @@ def chunks(src, bank, slot, size, layout=V3):
         selector = (bank[MAP+page//4] >> (2*(page%4))) & 3
         length = min(PAGE, size-pos)
         if selector:
-            src.seek(2*layout.meta+(2*page+selector-1)*PAGE)
+            offset = layout.offset(page, selector)
+            if src.tell() != offset:
+                src.seek(offset)
             data = src.read(length)
             if len(data) != length:
                 raise ValueError('short data read')

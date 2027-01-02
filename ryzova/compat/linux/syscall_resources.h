@@ -110,7 +110,8 @@ static int64_t resource_call(RyzLinuxProcess *p,unsigned int i,unsigned int righ
      * Only the designated store can use the scan extension. */
     if(w->resource_calls>=RYZ_FS_CALLS){
         unsigned int mib=w->resources->store_mib;
-        unsigned int extra=mib==RYZ_STORE_MIB_V7?RYZ_FS_CALLS+1024U:
+        unsigned int extra=mib==RYZ_STORE_MIB_V8?3U*RYZ_FS_CALLS+1024U:
+                           mib==RYZ_STORE_MIB_V7?RYZ_FS_CALLS+1024U:
                            mib==RYZ_STORE_MIB_V6?1024U:0;
         if(i+1!=w->resources->store || w->resource_calls>=RYZ_FS_CALLS+extra)return -28;
     }
@@ -169,7 +170,7 @@ int ryz_resources_install(RyzLinuxWorld *w)
        r->store_mib<2 || (r->store_mib>8 && r->store_mib!=16 &&
         r->store_mib!=RYZ_STORE_MIB_V2 && r->store_mib!=RYZ_STORE_MIB_V3 &&
        r->store_mib!=RYZ_STORE_MIB_V4 && r->store_mib!=RYZ_STORE_MIB_V5 &&
-        r->store_mib!=RYZ_STORE_MIB_V6 && r->store_mib!=RYZ_STORE_MIB_V7)))return 0;
+        r->store_mib!=RYZ_STORE_MIB_V6 && r->store_mib!=RYZ_STORE_MIB_V7 && r->store_mib!=RYZ_STORE_MIB_V8)))return 0;
     if(!w->root_tree || !r->count || r->count>RYZ_FS_MOUNTS || !r->mounts || r->view_count>16U || (r->view_count && !r->views))return 0;
     mask=(1U<<r->count)-1;
     for(i=0;i<r->count;i++)if(!resource_valid_path(r->mounts[i].path) || !r->mounts[i].call || !(r->mounts[i].rights&1) || (r->mounts[i].rights&~3U))return 0;
