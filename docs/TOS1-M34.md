@@ -112,8 +112,8 @@ open event for that file is pending.
   versions remain on disk.
 - Use a single writer. Hosted POSIX additionally checks regular files,
   rejects final symlinks and multiple links, locks and calls fsync. Native
-  durability depends on the backing file server. The native probe covers
-  two launches in one boot. No machine reboot or power-loss guarantee is
+  durability depends on the backing file server. The main M8 probe covers
+  two launches in one boot. No general power-loss guarantee is
   made. This is a bounded document store, without POSIX directory
   passthrough, APFS support or a system-wide Finder service.
 
@@ -128,3 +128,10 @@ undoes and redoes the edit, then saves a Sinhala and English note. A fresh
 process reopens the saved file without typing. The probe checks the two
 512 × 352 captures and compares the complete volume with an independent
 Python encoding of generations two and three.
+
+The independent document workflow builds the same native runner and pc64
+kernel without upstream Mac artifacts. It puts the volume and preferences on
+the guest disk, requests an HJFS sync and starts a third QEMU process from
+that disk. It checks the persisted inputs before starting the shell without
+input, then verifies the frame and unchanged volume and state. The reboot
+stage has no HTTP fixture server. This is a synchronized disk test.

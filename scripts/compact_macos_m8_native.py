@@ -310,6 +310,56 @@ def native_build_steps(sqlite):
             for marker, cmd in steps]
 
 
+def source_archive(output, sqlite):
+    sources = subprocess.check_output(
+        ['git', 'ls-files', '-z', 'sys/src/9', 'sys/include', 'amd64/include',
+         'ryzova/compat/macos', 'ryzova/compat/windows',
+         *([] if sqlite else ['sys/src/cmd/ryzgui', 'sys/src/libdraw'])], text=True)
+    archive = output/'source.tgz'
+    extra_sources = {}
+    resource = None
+    if sqlite:
+        resource = output/'sqlite-storage.qcow2'
+        subprocess.run(['qemu-img', 'create', '-f', 'qcow2', str(resource), '64M'], check=True)
+        upstream = subprocess.check_output(['git', 'ls-files', 'sys/src/cmd/hjfs'], text=True)
+        overlay = Path('ryzova/compat/windows/hjfs')
+        for name in upstream.splitlines():
+            candidate = overlay/Path(name).name
+            extra_sources['sys/src/cmd/compact-m8/windows/hjfs/'+Path(name).name] = (
+                candidate if candidate.is_file() else Path(name))
+    with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
+        for source in sources.rstrip('\0').split('\0'):
+            target = source.replace('ryzova/compat/', 'sys/src/cmd/compact-m8/', 1)
+            if target not in extra_sources:
+                tar.add(source, arcname=target, recursive=False)
+        for target, source in extra_sources.items():
+            tar.add(source, arcname=target, recursive=False)
+    return sha256(archive), resource
+
+
+def build_guest(image, output, sqlite, setup, url, program, source_sha):
+    steps = native_build_steps(sqlite)
+    required = {i: marker for i, (marker, _) in enumerate(steps, start=3)}
+    required[3+len(steps)] = 'M8_KERNEL_OK'
+    required[4+len(steps)] = 'M8_COPY_OK'
+    build = session(image, [
+        setup,
+        f'hget {url}/source.tgz > /tmp/m8-source.tgz; sha1sum -2 256 /tmp/m8-source.tgz',
+        'cd /; tar xzf /tmp/m8-source.tgz',
+        *(command for _, command in steps),
+        'cd /sys/src/9/pc64; mk >/tmp/m8-kernel.log >[2=1] && echo M8_KERNEL_OK; tail -n 25 /tmp/m8-kernel.log',
+        '9fs 9fat; cd /sys/src/9/pc64; cp 9pc64 /n/9fat/9pc64 && cmp 9pc64 /n/9fat/9pc64 '
+        '&& echo M8_COPY_OK; sha1sum -2 256 9pc64',
+        f'sha1sum -2 256 {program}; echo sync >> /srv/hjfs.cmd; sleep 3',
+    ], output, 'build', 850, required)
+    if digest_line(build, '/tmp/m8-source.tgz') != source_sha:
+        raise ValueError('native source archive differs')
+    kernel_sha = digest_line(build, '9pc64')
+    extract_kernel(image, output, kernel_sha)
+    runner_sha = digest_line(build, program)
+    return kernel_sha, runner_sha
+
+
 def verify(image, bootstrap, references, output, sqlite=False):
     base_sha = bootstrap_provenance(image, bootstrap)
     output.mkdir(parents=True, exist_ok=True)
@@ -374,31 +424,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
             cases_by_arch[arch] = cases
             binaries[arch] = name, digest
 
-    sources = subprocess.check_output(
-        ['git', 'ls-files', '-z', 'sys/src/9', 'sys/include', 'amd64/include',
-         'ryzova/compat/macos', 'ryzova/compat/windows',
-         *([] if sqlite else ['sys/src/cmd/ryzgui', 'sys/src/libdraw'])], text=True)
-    archive = output/'source.tgz'
-    extra_sources = {}
-    resource = None
-    if sqlite:
-        resource = output/'sqlite-storage.qcow2'
-        subprocess.run(['qemu-img', 'create', '-f', 'qcow2', str(resource), '64M'], check=True)
-        upstream = subprocess.check_output(['git', 'ls-files', 'sys/src/cmd/hjfs'], text=True)
-        overlay = Path('ryzova/compat/windows/hjfs')
-        for name in upstream.splitlines():
-            candidate = overlay/Path(name).name
-            extra_sources['sys/src/cmd/compact-m8/windows/hjfs/'+Path(name).name] = (
-                candidate if candidate.is_file() else Path(name))
-    with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
-        for source in sources.rstrip('\0').split('\0'):
-            target = source.replace('ryzova/compat/', 'sys/src/cmd/compact-m8/', 1)
-            if target not in extra_sources:
-                tar.add(source, arcname=target, recursive=False)
-        for target, source in extra_sources.items():
-            tar.add(source, arcname=target, recursive=False)
-    source_sha = sha256(archive)
-
+    source_sha, resource = source_archive(output, sqlite)
     setup = 'ip/ipconfig -d ether /net/ether0; webfs'
     url = 'http://10.0.2.2:8000'
     program = '/amd64/bin/compact-macos-m8'
@@ -406,25 +432,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
     with ThreadingHTTPServer(('127.0.0.1', 8000), handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            steps = native_build_steps(sqlite)
-            required = {i: marker for i, (marker, _) in enumerate(steps, start=3)}
-            required[3+len(steps)] = 'M8_KERNEL_OK'
-            required[4+len(steps)] = 'M8_COPY_OK'
-            build = session(image, [
-                setup,
-                f'hget {url}/source.tgz > /tmp/m8-source.tgz; sha1sum -2 256 /tmp/m8-source.tgz',
-                'cd /; tar xzf /tmp/m8-source.tgz',
-                *(command for _, command in steps),
-                'cd /sys/src/9/pc64; mk >/tmp/m8-kernel.log >[2=1] && echo M8_KERNEL_OK; tail -n 25 /tmp/m8-kernel.log',
-                '9fs 9fat; cd /sys/src/9/pc64; cp 9pc64 /n/9fat/9pc64 && cmp 9pc64 /n/9fat/9pc64 '
-                '&& echo M8_COPY_OK; sha1sum -2 256 9pc64',
-                f'sha1sum -2 256 {program}; echo sync >> /srv/hjfs.cmd; sleep 3',
-            ], output, 'build', 850, required)
-            if digest_line(build, '/tmp/m8-source.tgz') != source_sha:
-                raise ValueError('native source archive differs')
-            kernel_sha = digest_line(build, '9pc64')
-            extract_kernel(image, output, kernel_sha)
-            runner_sha = digest_line(build, program)
+            kernel_sha, runner_sha = build_guest(image, output, sqlite, setup, url, program, source_sha)
             commands = [f"cat '#Z/version'; sha1sum -2 256 {program}", setup]
             if sqlite:
                 # Short serial commands avoid overrunning the emulated console.

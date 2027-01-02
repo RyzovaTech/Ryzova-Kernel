@@ -54,28 +54,28 @@ def expected():
 RASTER='28fef6ccfe5bcc9ed8728618a229ca521f03da9d44a9c622575f9bdf55cf1a2a'
 
 
-def guest_checks(commands,markers,output,url):
+def guest_checks(commands,markers,output,url,store='/tmp'):
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tests'))
     try:
         from test_tos1_m30_appkit import Desk
     finally:
         sys.path.pop(0)
     checks={}
-    for name,data in [('tide34',writer(Desk)),('cat34',CAT),('keys34',KEYS)]:
+    for name,data in [('tide34',writer(Desk)),('cat34',CAT.replace(b'/tmp/',store.encode()+b'/')),('keys34',KEYS)]:
         (output/name).write_bytes(data)
-        path='/tmp/'+name
+        path=store+'/'+name
         commands.append(f'hget {url}/{name} >{path} && sha1sum -2 256 {path}')
         checks[path]=hashlib.sha256(data).hexdigest()
-    commands.append('w34=(/amd64/bin/ryzgui capture $m -G --demand 4 --shell 512 352 /tmp/cat34 /tmp/state34)')
-    for step,keys in [('SAVE','/tmp/keys34'),('REOPEN','/dev/null')]:
+    commands.append(f'w34=(/amd64/bin/ryzgui capture $m -G --demand 4 --shell 512 352 {store}/cat34 {store}/state34)')
+    for step,keys in [('SAVE',store+'/keys34'),('REOPEN','/dev/null')]:
         path='/tmp/'+step.lower()+'34.ppm'
         marker='TOS1_M34_'+step+'_OK'
         markers[len(commands)]=marker
         commands.append(f'if($w34 <{keys} >{path}) echo {marker}')
         commands.append('sha1sum -2 256 '+path)
         checks[path]=RASTER
-    commands.append('sha1sum -2 256 /tmp/book34')
-    checks['/tmp/book34']=hashlib.sha256(expected()).hexdigest()
+    commands.append('sha1sum -2 256 '+store+'/book34')
+    checks[store+'/book34']=hashlib.sha256(expected()).hexdigest()
     return checks
 
 
