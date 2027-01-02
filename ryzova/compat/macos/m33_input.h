@@ -6,6 +6,7 @@ s33_open_item(B32Server *s)
     unsigned id,k;
     if(!d->shown)return;
     k=d->row[d->selection];
+    if(d->tab!=S33Apps && d->file[k].trashed){d->notice="Restore this file first";return;}
     if(d->tab==S33Apps)id=s33_request(s,k,0,NULL);
     else id=s33_request(s,s33_handler(s,k,0),k,d->file[k].name);
     if(!id)d->notice="Cannot open this item";
@@ -39,6 +40,8 @@ s33_tabset(S33Shell *d,unsigned tab)
     d->tab=tab;d->selection=0;d->offset=0;d->query[0]=0;d->finder=1;
 }
 
+#include "m34_actions.h"
+
 static void
 s33_hide(B32Server *s)
 {
@@ -54,6 +57,7 @@ s33_keyboard(B32Server *s,unsigned event)
     unsigned code=event&0xffffff,n=strlen(d->query);
     if(s->capture)return event;
     d->notice=NULL;
+    if(d34_key(s,code))return B32Idle;
     if(code==6)d->finder=!d->finder;
     else if(code==12){d->theme^=1;s33_wallpaper(d);}
     else if(code==23 && s->front)s->closing|=b32_bit(s->front);
@@ -85,6 +89,7 @@ s33_click(B32Server *s,unsigned x,unsigned y,int right)
     S33Shell *d=s->shell;
     unsigned n,id,pos,ids[B32Max+1],u,row;
     d->notice=NULL;
+    if(d34_click(s,x,y))return;
     if(y<32){
         if(x>=d->w-95){d->theme^=1;s33_wallpaper(d);}
         else if(x>=d->w-164 && s->front)s->closing|=b32_bit(s->front);

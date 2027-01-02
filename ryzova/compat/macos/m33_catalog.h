@@ -43,6 +43,9 @@ s33_leaf(const char *name)
     return 1;
 }
 
+static unsigned s33_word(unsigned char *);
+#include "m34_volume.h"
+
 static int
 s33_tokens(const char *s,int list)
 {
@@ -116,7 +119,7 @@ s33_add(S33Shell *d,unsigned folder,const char *name,int fd)
     for(i=1;i<=d->count;i++)if(s33_eq(f->name,d->file[i].name)){close(fd);return 0;}
     bytes=s33_loadfd(fd,f->data,sizeof f->data);
     if(bytes<0)return 0;
-    f->bytes=bytes;f->folder=folder;
+    f->bytes=bytes;f->folder=folder;f->revision=1;
     d->count++;
     return 1;
 }
@@ -179,6 +182,7 @@ s33_line(B32Server *s,char **v,unsigned n)
     S33Shell *d=s->shell;
     S33App *a;
     unsigned i;
+    if(n==4 && !strcmp(v[0],"volume"))return d34_grant(d,v);
     if(n==2 && !strcmp(v[0],"font"))return !d->font && s33_font(d,v[1]);
     if(n==3 && !strcmp(v[0],"file"))return s33_add(d,0,v[1],s33_fd(v[2]));
     if(n==3 && !strcmp(v[0],"folder"))return s33_directory(d,v[1],v[2]);

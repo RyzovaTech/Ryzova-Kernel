@@ -11,7 +11,7 @@ typedef struct S33Shell S33Shell;
 typedef struct S33Glyph S33Glyph;
 struct S33File {
     char name[128];
-    unsigned folder,bytes;
+    unsigned folder,bytes,revision,trashed;
     unsigned char data[B32Bytes];
 };
 struct S33Item { unsigned file; char name[256]; };
@@ -21,11 +21,13 @@ struct S33App {
     S33Item items[S33Slots];
 };
 struct S33Glyph { unsigned advance; unsigned char mask[28][28]; };
+typedef struct D34Volume D34Volume;
 struct S33Shell {
+    D34Volume *volume;
     S33App app[B32Max+1];
     S33File file[S33Files+1];
     unsigned count,folders,signature,pending,raise;
-    char folder[S33Folders][32],query[32];
+    char folder[S33Folders+3][32],query[32];
     unsigned pinned,stars,recent[S33Slots],preferred[S33Files+1];
     unsigned finder,tab,selection,offset,theme,press,drag,dx,dy,fx,fy,fw,fh;
     unsigned w,h,rows,row[S33Files],shown;

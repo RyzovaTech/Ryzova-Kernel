@@ -30,6 +30,7 @@ s33_restore(B32Server *s,unsigned char *p)
         seen|=b32_bit(k);
         k=p[36+i];
         if(k>d->count)return 0;
+        if(k && d->file[k].trashed)return 0;
         if(k && (p[12]&(1U<<i))){
             char *ext=s33_suffix(d->file[k].name);
             a=&d->app[1+i];

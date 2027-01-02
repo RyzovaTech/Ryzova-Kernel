@@ -17,7 +17,7 @@ struct Mac31 {
     unsigned char keys[8],*pixels,*packet;
     double x,y;
     uint64_t tick,focus[M31Spaces];
-    M26Value *screen,*services[6];
+    M26Value *screen,*services[7];
     unsigned *plane,px,py,pr,pb;
     unsigned calls,frames,changed,bytes,packets,skips,switches,events,hid,moves,merged;
     unsigned left,top,right,bottom;

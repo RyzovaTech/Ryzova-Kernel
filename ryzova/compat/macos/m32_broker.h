@@ -28,7 +28,7 @@ struct B32Server {
     unsigned count,live,hidden,order[B32Max],front,capture,x,y;
     unsigned sequence,received,published,revision,reads,writes,raises;
     unsigned requests,traffic,background,closed,routed;
-    unsigned char buf[B32Bytes+1];
+    unsigned char buf[B32Bytes+129];
     Mac31 screen;
 };
 
@@ -96,6 +96,7 @@ b32_reply(B32Peer *c,unsigned value,unsigned a,unsigned b,unsigned char *data,un
 #ifdef M33_SHELL
 #include "m33_catalog.h"
 #include "m33_services.h"
+#include "m34_files.h"
 #endif
 static int
 b32_service(B32Server *s,unsigned id,B32Record *q)
@@ -103,6 +104,13 @@ b32_service(B32Server *s,unsigned id,B32Record *q)
     B32Peer *c=s->peer+id,*dest;
     B32Blob *slot;
     unsigned key=q->a,n=q->n,v=0;
+#ifdef M33_SHELL
+    if(q->op>=D34Read && s->shell){
+        if(n>=sizeof s->buf || !b32_io(c->rx,s->buf,n,0))return 0;
+        s->buf[n]=0;
+        return d34_service(s,id,q);
+    }
+#endif
     if(n>B32Bytes || !b32_io(c->rx,s->buf,n,0))return 0;
 #ifdef M33_SHELL
     if(q->op>=S33Resolve)return s->shell && s33_service(s,id,q);

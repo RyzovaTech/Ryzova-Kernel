@@ -50,7 +50,7 @@ s33_resolve(B32Server *s,const char *name,unsigned *file)
     if(*p){
         if(!p[1])return 0;
         for(i=1;i<=s->count;i++)if(s33_accept(d->app[i].schemes,name,p-name))return i;
-    }else for(i=1;i<=d->count;i++)if(s33_eq(d->file[i].name,name)){
+    }else for(i=1;i<=d->count;i++)if(!d->file[i].trashed && s33_eq(d->file[i].name,name)){
         *file=i;
         return s33_handler(s,i,0);
     }
@@ -83,7 +83,7 @@ s33_request(B32Server *s,unsigned id,unsigned file,const char *target)
         }
     }
     d->notice=NULL;
-    d->finder=0;
+    if(!d->volume || !d->volume->mode)d->finder=0;
     if(s->live&bit){b32_raise(s,id);d->raise=0;}
     else{d->pending|=bit;d->raise=id;}
     return id;
