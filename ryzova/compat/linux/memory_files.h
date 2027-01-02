@@ -99,13 +99,16 @@ void ryz_memory_drop(RyzLinuxMemory *m)
             if(vm->peer[i])vm->peer[i]->peer[vm->slot]=NULL;
     }
 }
-/* Keep arena accounting and direct snapshot admission in sync. Only the
- * small v5 COW profile can fit four arenas inside the original COW span. */
+/* Keep arena accounting and direct snapshot admission in sync. Larger
+ * families must still fit their combined spans in one original COW span. */
 unsigned int ryz_memory_slots(unsigned int profile,const RyzFsResources *resources,uint64_t span)
 {
-    if(profile==RYZ_COW_PROFILE && resources && resources->store_mib==RYZ_STORE_MIB_V5 &&
-       span && span<=RYZ_COW_SPAN/RYZ_COW_SLOTS)
-        return RYZ_COW_SLOTS;
+    if(profile==RYZ_COW_PROFILE && resources && span){
+        if(resources->store_mib==RYZ_STORE_MIB_V5 && span<=RYZ_COW_SPAN/RYZ_V5_SLOTS)
+            return RYZ_V5_SLOTS;
+        if(resources->store_mib==RYZ_STORE_MIB_V6 && span<=RYZ_COW_SPAN/RYZ_COW_SLOTS)
+            return RYZ_COW_SLOTS;
+    }
     return RYZ_DEFAULT_SLOTS;
 }
 int ryz_memory_fork(RyzLinuxMemory *next,RyzLinuxMemory *old,unsigned char *bytes)

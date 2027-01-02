@@ -1,4 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+#ifdef RYZ_PLAN9
+#include <ryzws.h>
+#else
+#include "../../../include/ryzws.h"
+#endif
+
 /* K21. M22-M31 are cumulative, in the order consumed by m22_parse.
  * Profile 0 keeps the original standalone demand loader. */
 static char *maclevels[] = {
@@ -87,6 +93,43 @@ macexecutable(WorkImage *w)
 	ok = fetch(w, 32, cmd, left) && macentry(cmd, left, count, w->bytes, !strcmp(w->cpu, "arm64"));
 	free(cmd);
 	return ok;
+}
+
+/* M32 takes only image paths after the dimensions. Validate the remaining
+ * clients before handing any of them to ryzgui. Each gets its own pager. */
+static char*
+macworkspace(CorePlan *p)
+{
+	WorkImage peer;
+	int i, width, height, ok;
+
+	if(!p->display || p->swap || p->page_mib > 64)
+		return "Mac workspace requires a display and --demand 1-64 without swap";
+	width = ryzmem_mib(p->width);
+	height = ryzmem_mib(p->height);
+	if(!width || width > WsWidth || !height || height > WsHeight)
+		return "invalid Mac workspace size (1-1024 by 1-800)";
+	if(p->argc < 1 || p->argc >= MacClients)
+		return "Mac workspace requires two to four image paths";
+	if(p->memory && p->page_mib*(p->argc+1) > p->memory_mib)
+		return "combined workspace page budgets exceed --memory";
+	for(i=0; i<p->argc; i++){
+		if(!corepath(p->peer[i], p->argv[i]))
+			return "missing or oversized workspace image path";
+		memset(&peer, 0, sizeof peer);
+		peer.demand = 1;
+		if(openimage(&peer, p->peer[i]))
+			return "cannot open workspace image";
+		ok = !inspect(&peer) && !peer.bundle && !peer.base &&
+			!strcmp(peer.target, "macos") && macexecutable(&peer);
+		close(peer.fd);
+		if(!ok)
+			return "expected a thin Mach-O workspace executable with a valid entry";
+		if(strcmp(peer.cpu, p->image.cpu))
+			p->image.cpu = "mixed";
+	}
+	p->image.mode = "mac-workspace";
+	return 0;
 }
 
 /* M22 reserves the first 4096 bytes for vector metadata. Count each

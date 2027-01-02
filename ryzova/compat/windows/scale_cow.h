@@ -31,7 +31,7 @@ cli_private_transfer(CliInputs *fs,CliView *v,uint64_t delta,unsigned char *buf,
 {
     unsigned total;
     if(right==CW_W){
-        if(n>CW_STREAM_LIMIT-fs->charged)return CW_BOUNDS;
+        if(n>fs->write_limit-fs->charged)return CW_BOUNDS;
     }else if(n>CliReadLimit-fs->bytes-fs->view_bytes)return CW_BOUNDS;
     total=(unsigned)n;
     while(n){

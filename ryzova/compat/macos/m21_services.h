@@ -114,7 +114,7 @@ m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
     if(g->posix && g->posix->graphics && (m->ip>=M27Base || g->posix->animation))
         for(i=0;i<6;i++)g->io.vector_args[i]=dm64(m->xmm[i]);
     g->io.fp0=dm64(m->xmm[0]);
-    g->io.fpresult=0;
+    g->io.fpresult=g->io.pairresult=0;
     action=m21_service(g,m->ip,args,&result);
     if(g->io.fpresult)memmove(m->xmm[0],&g->io.fp0,8);
     if(g->io.fpresult==2)memmove(m->xmm[1],g->io.vector_args+1,8);
@@ -140,6 +140,7 @@ m21_intel_service(M20Graph *g,CwMachine *m,PgSpace *s)
     }
     if(action!=Mac21Return)return CW_API;
     m->r[0]=result;
+    if(g->io.pairresult)m->r[2]=g->io.second;
     m->r[4]=sp+8;
     m->ip=ret;
     return CW_OK;

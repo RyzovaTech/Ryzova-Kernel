@@ -1,26 +1,43 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Translate a client's guest spans and Foundation values to copied records. */
 #define M32Type (M30Global+16)
+#define M35Type (M30Global+32)
 static const char *b32_classes[]={"NSPasteboard","NSWorkspace","NSRunningApplication"};
 static const char *b32_calls[]={
     "_ryz_ws_app_id","_ryz_ws_apps","_ryz_ws_frontmost","_ryz_ws_activate","_ryz_ws_hide",
-    "_ryz_ws_publish","_ryz_ws_lookup","_ryz_ws_send","_ryz_ws_receive"
+    "_ryz_ws_publish","_ryz_ws_lookup","_ryz_ws_send","_ryz_ws_receive",
+    "_ryz_ls_resolve","_ryz_ls_launch","_ryz_ls_open","_ryz_ls_next","_ryz_ls_read","_ryz_ls_pin"
 };
 #define B32Count (sizeof b32_calls/sizeof b32_calls[0])
 #define M32Base (M31Base+4096)
+
+#ifdef M33_SHELL
+#include "m34_edit.h"
+#include "m34_document.h"
+#include "m35_file.h"
+#endif
 
 static uint64_t
 b32_bind(Mac22 *p,unsigned provider,const char *name)
 {
     unsigned i;
     if(!b32_link.id || p->task)return 0;
+#ifdef M33_SHELL
+    if(b32_link.shell){
+        if((provider==M30Kit || provider==M26NS) &&
+           !strcmp(name,"_OBJC_CLASS_$_NSFileManager"))return M30ID(F34Manager);
+        if(provider==M30Kit && !strcmp(name,"_OBJC_CLASS_$_NSDocument"))return M30ID(F34Doc);
+    }
+#endif
     if(provider==M30Kit){
         if(!strcmp(name,"_NSPasteboardTypeString"))return M32Type;
+        if(!strcmp(name,"_NSPasteboardTypeRTF"))return M35Type;
         if(!strncmp(name,"_OBJC_CLASS_$_",14))
             for(i=0;i<3;i++)if(!strcmp(name+14,b32_classes[i]))return M30ID(F32Board+i);
     }
     if(provider)return 0;
     for(i=0;i<B32Count;i++)if(!strcmp(name,b32_calls[i])){
+        if(i>=9 && !b32_link.shell)return 0;
         p->ws_imports|=UINT64_C(1)<<(48+i);
         return M32Base+16*i;
     }
@@ -44,10 +61,22 @@ b32_start(M20Graph *g)
         o->constant=1;
         d->services[i]=o;
     }
+#ifdef M33_SHELL
+    if(b32_link.shell){
+        o=m26_new(p->foundation,FObject);
+        if(!o)return 0;
+        o->kind=F34Manager;o->constant=1;
+        d->services[6]=o;
+    }
+#endif
     o=m26_blob(p->foundation,FString,(const unsigned char *)type,sizeof type-1);
     if(!o)return 0;
     o->constant=1;
-    return m22_store(g,p->base+M30Offset+8,o->token,8);
+    if(!m22_store(g,p->base+M30Offset+8,o->token,8))return 0;
+    o=m26_blob(p->foundation,FString,(const unsigned char *)"public.rtf",10);
+    if(!o)return 0;
+    o->constant=1;
+    return m22_store(g,p->base+M30Offset+16,o->token,8);
 }
 
 static int
@@ -59,6 +88,9 @@ b32_simple(unsigned op,unsigned arg,Mac21Word *r)
     return 1;
 }
 
+#ifdef M33_SHELL
+#include "m33_client.h"
+#endif
 static int
 b32_call(M20Graph *g,unsigned i,Mac21Word *a,Mac21Word *r)
 {
@@ -66,6 +98,9 @@ b32_call(M20Graph *g,unsigned i,Mac21Word *a,Mac21Word *r)
     B32Record v;
     unsigned n;
     *r=0;
+#ifdef M33_SHELL
+    if(i>=9 && b32_link.shell)return s33_call(g,i-9,a,r);
+#endif
     switch(i){
     case 0:*r=b32_link.id;return 1;
     case 1:return b32_simple(B32List,0,r);
@@ -127,11 +162,12 @@ b32_board(M20Graph *g,const char *sel,Mac21Word *a,Mac21Word *r)
     *r=0;
     if(!strcmp((char *)type->bytes,"public.utf8-plain-text"))kind=FString;
     else if(!strcmp((char *)type->bytes,"public.data"))kind=FData;
+    else if(!strcmp((char *)type->bytes,"public.rtf"))kind=T35Rich;
     else return 1;
     if(set){
         if((sel[3]=='S')!=(kind==FString))return 1;
         value=u30_find(p->ui,a[0]);
-        if(!m26_as(value,kind) || value->count>B32Bytes)return 0;
+        if(!m26_as(value,kind==T35Rich?FData:kind) || value->count>B32Bytes)return 0;
         if(!b32_request(&v,B32Write,kind,0,value->bytes,value->count,NULL,0))return 0;
         *r=v.op;return 1;
     }
@@ -149,8 +185,20 @@ b32_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
     unsigned i,n,id;
     const char *sel;
     if(!b32_link.id)return -1;
+#ifdef M33_SHELL
+    if(b32_link.shell){
+        int result=d34_objc(g,op,a,r);
+        if(result>=0)return result;
+    }
+#endif
     if(!strcmp(op,"_objc_getClass") || !strcmp(op,"_objc_lookUpClass")){
         if(m23_string(g,a[0],(char *)g->posix->buf,64))return -1;
+#ifdef M33_SHELL
+        if(b32_link.shell){
+            if(!strcmp((char *)g->posix->buf,"NSFileManager")){*r=M30ID(F34Manager);return 1;}
+            if(!strcmp((char *)g->posix->buf,"NSDocument")){*r=M30ID(F34Doc);return 1;}
+        }
+#endif
         for(i=0;i<3;i++)if(!strcmp((char *)g->posix->buf,b32_classes[i])){
             *r=M30ID(F32Board+i);return 1;
         }
@@ -159,6 +207,12 @@ b32_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
     if(strcmp(op,"_objc_msgSend"))return -1;
     sel=mac26_selector(&g->io,a[1]);
     if(!sel)return -1;
+#ifdef M33_SHELL
+    if(b32_link.shell){
+        int handled=s33_objc(g,sel,a,r);
+        if(handled>=0)return handled;
+    }
+#endif
     if(a[0]==g->posix->ui->app->token){
         if(!strcmp(sel,"isActive")){
             if(!b32_simple(B32Front,0,r))return 0;

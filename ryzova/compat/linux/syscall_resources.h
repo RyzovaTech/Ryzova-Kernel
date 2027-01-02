@@ -11,11 +11,11 @@ static const char *resource_relative(RyzLinuxWorld *w,unsigned int i,const char 
 #include "resource_rights.h"
 /* Only the explicitly locked store gets larger writes in large jobs.
  * The optional MiB grant is validated at job setup. */
-static unsigned int resource_limit(RyzLinuxWorld *w,unsigned int i)
+static uint64_t resource_limit(RyzLinuxWorld *w,unsigned int i)
 {
     if(w->large_jobs && w->resources->store==i+1){
         unsigned int mib=w->resources->store_mib;
-        return (mib?mib:1)*RYZ_FS_STORE_MAX;
+        return (uint64_t)(mib?mib:1)*RYZ_FS_STORE_MAX;
     }
     return w->large_jobs && w->resources->mounts[i].rights==RYZ_FS_READ?
         RYZ_FS_LARGE_READ:RYZ_LINUX_FILE_MAX;
@@ -106,7 +106,10 @@ static int64_t resource_call(RyzLinuxProcess *p,unsigned int i,unsigned int righ
 {
     RyzLinuxWorld *w=p->world;const RyzFsMount *m=&w->resources->mounts[i];int error=resource_rights(p,i,rights);
     if(error)return error;
-    if(w->resource_calls>=RYZ_FS_CALLS)return -28;
+    /* A complete V6 scan needs 65536 reads plus control calls. */
+    if(w->resource_calls>=RYZ_FS_CALLS &&
+       (w->resources->store_mib!=RYZ_STORE_MIB_V6 ||
+        i+1!=w->resources->store || w->resource_calls>=RYZ_FS_CALLS+1024U))return -28;
     c->file_limit=resource_limit(w,i);
     c->entry_limit=w->large_jobs>=RYZ_APP_PROFILE && m->rights==RYZ_FS_READ?RYZ_FS_APP_ENTRIES:RYZ_VFS_NODES;
     w->resource_calls++;
@@ -161,7 +164,8 @@ int ryz_resources_install(RyzLinuxWorld *w)
     if(r->store_mib && (!r->store || w->large_jobs!=RYZ_COW_PROFILE ||
        r->store_mib<2 || (r->store_mib>8 && r->store_mib!=16 &&
         r->store_mib!=RYZ_STORE_MIB_V2 && r->store_mib!=RYZ_STORE_MIB_V3 &&
-       r->store_mib!=RYZ_STORE_MIB_V4 && r->store_mib!=RYZ_STORE_MIB_V5)))return 0;
+       r->store_mib!=RYZ_STORE_MIB_V4 && r->store_mib!=RYZ_STORE_MIB_V5 &&
+        r->store_mib!=RYZ_STORE_MIB_V6)))return 0;
     if(!w->root_tree || !r->count || r->count>RYZ_FS_MOUNTS || !r->mounts || r->view_count>16U || (r->view_count && !r->views))return 0;
     mask=(1U<<r->count)-1;
     for(i=0;i<r->count;i++)if(!resource_valid_path(r->mounts[i].path) || !r->mounts[i].call || !(r->mounts[i].rights&1) || (r->mounts[i].rights&~3U))return 0;
@@ -237,7 +241,7 @@ static int64_t resource_stat(RyzLinuxProcess *p,unsigned int i,RyzFsCall *c,uint
 static int64_t resource_io_at(RyzLinuxProcess *p,uint64_t fd,uint64_t address,uint64_t count,int write,uint64_t offset,int positioned)
 {
     RyzLinuxFD *f=&p->fds[fd];RyzFsOpen *o=&p->world->resource_open[f->description-1];RyzFsCall c;int64_t n;unsigned char *data;
-    unsigned int limit=resource_limit(p->world,o->mount);
+    uint64_t limit=resource_limit(p->world,o->mount);
     uint64_t *used=&p->world->resource_bytes,budget=RYZ_FS_TRAFFIC;
     const RyzFsResources *resources=p->world->resources;
     /* Count both directions across all descriptors and children. Keep

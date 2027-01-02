@@ -10,6 +10,12 @@
 #define snprint snprintf
 #endif
 #include "h30.h"
+#ifdef H31_RUNTIME
+#include "../h31/h31.h"
+#endif
+#ifdef H32_RUNTIME
+#include "../h32/h32.h"
+#endif
 
 typedef struct Role Role;
 typedef struct Event Event;
@@ -75,6 +81,9 @@ h30start(int hardware, long long now)
 	memset(&logbook, 0, sizeof logbook);
 	logbook.hardware = hardware;
 	logbook.start = now;
+#ifdef H31_RUNTIME
+	h31start();
+#endif
 }
 
 /* Count every failed poll, including retries suppressed by H29. Record
@@ -85,6 +94,9 @@ h30sample(long long now, char *error)
 	Journal *j;
 
 	j = &logbook;
+#ifdef H31_RUNTIME
+	h31sample(now, error);
+#endif
 	if(now < j->start || now-j->start < j->ms)
 		j->adjusted = 1;
 	else
@@ -120,6 +132,12 @@ h30frame(int ports, int candidates, int reset)
 
 	j = &logbook;
 	if(reset){
+#ifdef H31_RUNTIME
+		h31boundary();
+#ifdef H32_RUNTIME
+		h32break(0, 0, "roots");
+#endif
+#endif
 		increment(&j->resets);
 		append("reset", j->paused ? "recovered" : "roots");
 	}else if(!j->retained)
@@ -156,6 +174,11 @@ h30port(char *name, H29Frame *old, int a, H29Frame *next, int b)
 	H4Package *x, *y;
 	int k;
 	char *why;
+#ifdef H31_RUNTIME
+	int lost;
+
+	lost = 0;
+#endif
 
 	/* A requested status includes unchanged ports. Keep them out of
 	 * history unless they establish a new baseline. */
@@ -196,7 +219,15 @@ h30port(char *name, H29Frame *old, int a, H29Frame *next, int b)
 		/* Report a changed approval even for a same-name upgrade.
 		 * Never store or print the token. */
 		e->selected[k] = (!x != !y) || (x && y && strcmp(x->token, y->token));
+#ifdef H31_RUNTIME
+		if(e->after[k].reason && !strcmp(e->after[k].reason, "module-unavailable") &&
+		   e->before[k].reason && strcmp(e->before[k].reason, "module-unavailable"))
+			lost = 1;
+#endif
 	}
+#ifdef H31_RUNTIME
+	h31port(e->hub, e->port, name, lost);
+#endif
 }
 
 static int
@@ -281,6 +312,14 @@ h30query(char *line)
 	char *p;
 	int hub, port;
 
+#ifdef H31_RUNTIME
+#ifdef H32_RUNTIME
+	if(!strncmp(line, "follow", 6))
+		return h32query(line);
+#endif
+	if(!strncmp(line, "alerts", 6))
+		return h31query(line);
+#endif
 	if(!strcmp(line, "health"))
 		return health();
 	if(!strcmp(line, "history"))

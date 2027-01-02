@@ -245,8 +245,20 @@ imports(Scale *s,uint32_t va,uint32_t bytes,int delay)
             if((!delay && memcmp(iat,thunk,8)) || (!hint && rd_u64(iat)))return CW_HEADER;
             if(!hint)break;
             if(s->slots==SSlots)return CW_BOUNDS;
-            if(hint>0x7ffffffdU || !metadata(s,hint,thunk,2) ||
-               !symbol(s,hint+2,name,0))return CW_UNSUPPORTED;
+            if(s->cli && !delay && !strcmp(module,"oleaut32.dll") &&
+               (hint>>16)==(UINT64_C(1)<<47)){
+                switch((unsigned)(hint&65535)){
+                case 2:strcpy(name,"SysAllocString");break;
+                case 4:strcpy(name,"SysAllocStringLen");break;
+                case 6:strcpy(name,"SysFreeString");break;
+                case 7:strcpy(name,"SysStringLen");break;
+                case 9:strcpy(name,"VariantClear");break;
+                case 10:strcpy(name,"VariantCopy");break;
+                default:return CW_UNSUPPORTED;
+                }
+            }else if(hint>0x7ffffffdU || !metadata(s,hint,thunk,2) ||
+                     !symbol(s,hint+2,name,0))return CW_UNSUPPORTED;
+            if(s->cli && !strcmp(module,"msvcrt.dll"))s->cli->crt.enabled=1;
             id=binding(s,module,name);
             if(id<0 && s->cli)id=SCli;
             if(id<0)return CW_API;
@@ -365,6 +377,10 @@ admit(Scale *s)
 static uint64_t
 calltoken(Scale *s,unsigned i)
 {
+    if(s->cli && !s->imports[i].lazy){
+        uint64_t data=cli_crt_data(&s->imports[i]);
+        if(data)return data;
+    }
     return CW_THUNK_BASE+16U*(i+(s->imports[i].lazy?SSlots:0));
 }
 
@@ -611,6 +627,7 @@ dispatch(Scale *s)
     unsigned i;
     ScaleSlot *slot;
     int id,rc=CW_OK;
+    if(s->cli && m->ip==CW_CRT_RETURN)return cli_crt_next(s,1);
     if(offset>=32U*SSlots || offset%16)return CW_API;
     i=(unsigned)(offset/16)%SSlots;
     if(i>=s->slots || (sp&15)!=8 || sp<m->stack_base+2*SPage ||
@@ -637,7 +654,9 @@ dispatch(Scale *s)
     }
     switch(id){
     case SCli:
+        if(cli_crt_data(slot))return CW_API;
         rc=cli_call(s,slot,args,&result);
+        if(rc==CW_CRT_PENDING)return CW_OK;
         if(rc==CW_UNIMPLEMENTED){
 #ifdef CW_PLAN9
             fprint(2,"CW_CLI unsupported %s!%s\n",slot->module,slot->name);
@@ -715,13 +734,23 @@ execute(Scale *s)
         if(m->ip>=CW_THUNK_BASE){count=1;rc=dispatch(s);}
         else{
             count=s->budget-m->instructions;
+            if(s->cli && s->cli->mt && count>CliQuantum-s->cli->ticks)
+                count=CliQuantum-s->cli->ticks;
             rc=cw_cpu_batch(m,&io,&count);
         }
         m->instructions+=count;
         if(s->cli && s->cli->files && s->cli->files->fault)return s->cli->files->fault;
         if(rc || m->exit_kind)return rc;
-        if(s->cli && (s->cli->pending || (s->cli->current && m->exited)))
-            cli_worker_next(s);
+        if(s->cli){
+            Cli *c=s->cli;
+            c->tasks[c->current].steps+=count;
+            if(c->mt)c->ticks+=count;
+            if(c->pending || (c->current && m->exited) ||
+               c->tasks[c->current].wait || (c->ticks>=CliQuantum && !m->exited)){
+                rc=cli_schedule(s);
+                if(rc)return rc;
+            }
+        }
         if(m->exited)return CW_OK;
     }
     return CW_BUDGET;
@@ -770,6 +799,8 @@ launchscale(Scale *s,int argc,char **argv)
             s->cli=calloc(1,sizeof *s->cli);
             if(!s->cli)return CW_MEMORY;
         }
+        else if(s->cli && !strcmp(argv[i],"-mt") && !s->cli->mt)s->cli->mt=1;
+        else if(s->cli && !strcmp(argv[i],"-large") && !s->cli->large)s->cli->large=1;
         else if(s->cli && !strcmp(argv[i],"-child") && i+2<argc && !alias){
             alias=argv[++i];
             program=argv[++i];
@@ -811,9 +842,11 @@ launchscale(Scale *s,int argc,char **argv)
         }else if(!strcmp(argv[i],"-A") && i+1<argc){
             if(!number(argv[++i],&s->masks[1]))return CW_API;
         }else if(!strcmp(argv[i],"-b") && i+1<argc){
-            if(!number(argv[++i],&s->budget) || !s->budget || s->budget>(s->cli?CW_TRACE_MAX_STEPS:CW_MAX_STEPS))return CW_BUDGET;
+            if(!number(argv[++i],&s->budget) || !s->budget || s->budget>1073741824U)return CW_BUDGET;
         }else return CW_API;
     }
+    if(s->budget>(s->cli && s->cli->large?1073741824U:s->cli?CW_TRACE_MAX_STEPS:CW_MAX_STEPS))
+        return CW_BUDGET;
     if(s->cli){
         char *name,*tail,*args[128];
         int k;
@@ -899,6 +932,14 @@ cw_scale(int argc,char **argv)
 #endif
                     fs->locks,fs->unlocks,fs->offset_reads,fs->offset_writes);
             }
+        }
+        if(c->crt.enabled || c->vm_work){
+#ifdef CW_PLAN9
+            fprint(2,"CW_CRT callbacks=%ud vm_peak=%ud vm_live=%ud vm_work=%ud\n",
+#else
+            fprintf(stderr,"CW_CRT callbacks=%u vm_peak=%u vm_live=%u vm_work=%u\n",
+#endif
+                c->crt.callbacks,c->vm_peak,c->vm_live,c->vm_work);
         }
 #ifdef CW_PLAN9
         fprint(2,"CW_CLI callbacks=%ud heap_peak=%ud stdin=%ud stdout=%ud stderr=%ud\n",

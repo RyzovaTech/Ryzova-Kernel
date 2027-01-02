@@ -9,19 +9,28 @@ struct B32Blob {
     unsigned char data[B32Bytes];
 };
 struct B32Peer {
-    int pid,rx,tx;
+    int pid,rx,tx,reaped;
     unsigned *plane;
-    unsigned head,used,frames,cursor;
+    unsigned head,used,frames,cursor,edited,document;
     B32Blob fifo[B32Queue];
     char service[64];
 };
+#ifdef M33_SHELL
+#include "m33_types.h"
+#endif
 struct B32Server {
+#ifdef M33_SHELL
+    S33Shell *shell;
+#endif
+    unsigned closing;
     B32Peer peer[B32Max+1];
-    B32Blob board[2];
+    B32Blob board[3];
+    T35Text decoded;
+    T35Output plain;
     unsigned count,live,hidden,order[B32Max],front,capture,x,y;
     unsigned sequence,received,published,revision,reads,writes,raises;
     unsigned requests,traffic,background,closed,routed;
-    unsigned char buf[B32Bytes+1];
+    unsigned char buf[B32Bytes+129];
     Mac31 screen;
 };
 
@@ -86,13 +95,28 @@ b32_reply(B32Peer *c,unsigned value,unsigned a,unsigned b,unsigned char *data,un
     return b32_io(c->tx,&v,sizeof v,1) && b32_io(c->tx,data,n,1);
 }
 
+#ifdef M33_SHELL
+#include "m33_catalog.h"
+#include "m33_services.h"
+#include "m34_files.h"
+#endif
 static int
 b32_service(B32Server *s,unsigned id,B32Record *q)
 {
     B32Peer *c=s->peer+id,*dest;
     B32Blob *slot;
     unsigned key=q->a,n=q->n,v=0;
+#ifdef M33_SHELL
+    if(q->op>=D34Read && s->shell){
+        if(n>=sizeof s->buf || !b32_io(c->rx,s->buf,n,0))return 0;
+        s->buf[n]=0;
+        return d34_service(s,id,q);
+    }
+#endif
     if(n>B32Bytes || !b32_io(c->rx,s->buf,n,0))return 0;
+#ifdef M33_SHELL
+    if(q->op>=S33Resolve)return s->shell && s33_service(s,id,q);
+#endif
     switch(q->op){
     case B32List:v=s->live;break;
     case B32Hidden:v=s->hidden;break;
@@ -123,13 +147,22 @@ b32_service(B32Server *s,unsigned id,B32Record *q)
         v=++s->revision;break;
     case B32Change:v=s->revision;break;
     case B32Write:case B32Read:
-        if(key!=FString && key!=FData)return 0;
-        slot=&s->board[key==FData];
+        if(key==T35Best && q->op==B32Read)key=s->board[2].h.op?T35Rich:FString;
+        if(key!=FString && key!=FData && key!=T35Rich)return 0;
+        slot=&s->board[key==T35Rich?2:key==FData];
         if(q->op==B32Read){
             if(!slot->h.op)break;
             s->reads++;
-            return b32_reply(c,1,0,0,slot->data,slot->h.n);
+            return b32_reply(c,1,key,0,slot->data,slot->h.n);
         }
+        if(key==T35Rich){
+            /* Publish both representations in a single broker turn. */
+            if(!t35_decode(&s->decoded,s->buf,n) ||
+               !t35_encode(&s->plain,&s->decoded,0,s->decoded.n,0))break;
+            memset(s->board,0,sizeof s->board);
+            s->board[0].h.op=id;s->board[0].h.n=s->plain.n;
+            memmove(s->board[0].data,s->plain.bytes,s->plain.n);
+        }else if(key==FString)s->board[2].h.op=0;
         memmove(slot->data,s->buf,n);
         slot->h.op=id;slot->h.n=n;
         s->revision++;s->writes++;v=1;break;
@@ -138,6 +171,9 @@ b32_service(B32Server *s,unsigned id,B32Record *q)
     return b32_reply(c,v,0,0,NULL,0);
 }
 
+#ifdef M33_SHELL
+#include "m33_render.h"
+#endif
 /* Clients submit a transparent premultiplied app layer. Keep local AppKit
  * window order inside each layer and compose in workspace stacking order.
  * Reuse the WS31 damage encoder for the one outer display connection. */
@@ -148,15 +184,24 @@ b32_compose(B32Server *s,int *event)
     unsigned x,y,i,id,p,changed=0,w=d->width,h=d->height;
     unsigned char *dst=d->pixels;
     if(d->frames==WsFrames)return 0;
+#ifdef M33_SHELL
+    if(s->shell)s33_paint(s);
+#endif
     d->left=w;d->top=h;d->right=d->bottom=0;
     for(y=0;y<h;y++)for(x=0;x<w;x++,dst+=3){
-        p=s->background;
-        for(i=0;i<s->count;i++){
-            id=s->order[i];
-            if((s->live&~s->hidden)&b32_bit(id))p=a29_over(s->peer[id].plane[y*w+x],p);
+#ifdef M33_SHELL
+        if(s->shell)p=s->shell->canvas[y*w+x];
+        else
+#endif
+        {
+            p=s->background;
+            for(i=0;i<s->count;i++){
+                id=s->order[i];
+                if((s->live&~s->hidden)&b32_bit(id))p=a29_over(s->peer[id].plane[y*w+x],p);
+            }
+            if(s->front && s->peer[s->front].cursor)
+                p=d31_cursor((int)x-(int)s->x,(int)y-(int)s->y,p);
         }
-        if(s->front && s->peer[s->front].cursor)
-            p=d31_cursor((int)x-(int)s->x,(int)y-(int)s->y,p);
         if(d->frames && (p&255)==dst[0] && ((p>>8)&255)==dst[1] && ((p>>16)&255)==dst[2])continue;
         dst[0]=p;dst[1]=p>>8;dst[2]=p>>16;
         if(x<d->left)d->left=x;
@@ -196,7 +241,7 @@ b32_route(B32Server *s,unsigned event)
     if(target)s->routed++;
     for(i=1;i<=s->count;i++){
         if(!(s->live&b32_bit(i)))continue;
-        if(!b32_reply(s->peer+i,(!event || i==target)?event:B32Idle,0,0,NULL,0))return 0;
+        if(!b32_reply(s->peer+i,(s->closing&b32_bit(i))?0:(!event || i==target)?event:B32Idle,0,0,NULL,0))return 0;
     }
     return 1;
 }
@@ -235,7 +280,8 @@ b32_turn(B32Server *s,unsigned id)
          * transfer aborts the turn before b32_compose can see it. */
         if(!b32_rows(c->rx,c->plane,w,&b,0))return 0;
         if(!s->screen.frames && id==1)s->background=q.a|0xff000000U;
-        c->cursor=q.a>>24;
+        c->cursor=(q.a>>24)&1;
+        c->edited=(q.a>>25)&1;c->document=q.a>>26;
         c->frames++;s->traffic+=q.n;
         return 1;
     }

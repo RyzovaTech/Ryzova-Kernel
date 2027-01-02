@@ -2,28 +2,54 @@
 /* AMD64 terminal services. Guest handles and pointer values
  * never designate a host address, path, library or process. */
 #define CliBase UINT64_C(0x700000000000)
+#define CliVmBase UINT64_C(0x708000000000)
+enum { CliVmSlots=16, CliVmLimit=16*1024*1024 };
 #define CliHeap UINT64_C(0x710000000000)
 #include "scale_env.h"
 enum { CliLimit=4*1024*1024,CliBlocks=8192,CliOutput=128*1024,CliHeapID=0x31000,CliKernel=0x34000 };
 typedef struct CliBlock CliBlock;
 struct CliBlock {
     unsigned char *data;
-    unsigned length;
+    unsigned length,kind;
 };
 typedef struct CliInputs CliInputs;
 typedef struct CliChildren CliChildren;
 typedef struct CliWorker CliWorker;
-enum { CliWorkers=8 };
+enum { CliWorkers=8, CliSignals=64, CliQuantum=32768 };
+typedef struct CliTask CliTask;
+struct CliTask {
+    CwMachine saved;
+    ryz_w16_teb_t teb,fiber;
+    uint64_t wait;
+    unsigned suspended,steps;
+};
+typedef struct CliSignal CliSignal;
+struct CliSignal {
+    unsigned kind,count,limit;
+};
+#define CliCrtBase (CliVmBase-65536)
+enum { CliCrtSize=24576,CliCrtIO=64,CliCrtArg=512,CliCrtEnv=5120,CliExitSlots=128 };
+typedef struct CliCrt CliCrt;
+struct CliCrt {
+    unsigned char data[CliCrtSize];
+    uint64_t next,end,sp,ret,onexit[CliExitSlots];
+    unsigned enabled,active,exiting,code,registered,argc,work,callbacks;
+};
 struct Cli {
+    CliCrt crt;
     CliWorker *workers[CliWorkers];
     unsigned started,current,pending,joins;
+    unsigned mt,large,ticks,switches,blocks_waited,wakes,signals,events,semaphores;
+    CliTask tasks[CliWorkers+1];
+    CliSignal objects[CliSignals];
     unsigned char tls_template[SPage];
     CliInputs *files;
     CliChildren *children;
     unsigned pid,feed_bytes;
     unsigned char *feed;
     uint64_t redirected[2];
-    CliBlock blocks[CliBlocks];
+    CliBlock blocks[CliBlocks],regions[CliVmSlots];
+    unsigned vm_live,vm_peak,vm_work;
     unsigned committed,peak,random_bytes,received,cost;
     uint16_t available[CliBlocks];
     unsigned unused;
@@ -36,7 +62,7 @@ struct Cli {
     CliEnvironment env;
     uint64_t index,protected_page,filter,handler;
     uint64_t control[8];
-    unsigned controls,ignore_ctrl_c;
+    unsigned controls,ignore_ctrl_c,oem;
     unsigned char tls[SPage];
     unsigned char src[8192],dst[16384];
 };
@@ -156,7 +182,15 @@ cli_transfer(Scale *s,uint64_t at,unsigned char *buf,size_t n,unsigned right)
     if(right==CW_X)return 0;
     if(at>=CliViewBase && at<CliViewEnd)
         return cli_view_transfer(s->cli->files,at,buf,n,right);
-    if(at>=CliHeap){
+    if(s->cli->crt.enabled && at>=CliCrtBase && at<CliCrtBase+CliCrtSize){
+        p=s->cli->crt.data;len=CliCrtSize;
+        off=at-CliCrtBase;
+    }else if(at>=CliVmBase && at<CliVmBase+CliVmSlots*CliVmLimit){
+        unsigned id=(unsigned)((at-CliVmBase)/CliVmLimit);
+        off=(at-CliVmBase)%CliVmLimit;
+        p=s->cli->regions[id].data;
+        len=s->cli->regions[id].length;
+    }else if(at>=CliHeap){
         uint64_t id=(at-CliHeap)/CliLimit;
         if(id>=CliBlocks)return 0;
         off=(at-CliHeap)%CliLimit;
@@ -190,11 +224,12 @@ cli_destroy(Cli *c)
     for(i=0;i<CliEnvCopies;i++)free(c->env.copies[i].data);
     cli_release_files(c->files);
     for(i=0;i<CliBlocks;i++)free(c->blocks[i].data);
+    for(i=0;i<CliVmSlots;i++)free(c->regions[i].data);
     free(c);
 }
 
 static int
-cli_heap(Scale *s,char *name,uint64_t *a,uint64_t *result)
+cli_allocate(Scale *s,char *name,uint64_t *a,uint64_t *result,unsigned kind)
 {
     unsigned i;
     uint64_t n=a[3];
@@ -212,7 +247,7 @@ cli_heap(Scale *s,char *name,uint64_t *a,uint64_t *result)
         if(delta%CliLimit || delta/CliLimit>=CliBlocks)return CW_API;
         i=(uint32_t)(delta/CliLimit);
         b=&c->blocks[i];
-        if(!b->data)return CW_API;
+        if(!b->data || b->kind!=kind)return CW_API;
         if(!strcmp(name,"HeapFree")){
             free(b->data);
             c->committed-=b->length;
@@ -235,10 +270,19 @@ cli_heap(Scale *s,char *name,uint64_t *a,uint64_t *result)
     c->committed=c->committed-b->length+(unsigned)n;
     if(!b->length)c->unused--;
     if(c->committed>c->peak)c->peak=c->committed;
-    b->data=p;b->length=(unsigned)n;
+    b->data=p;b->length=(unsigned)n;b->kind=kind;
     *result=CliHeap+(uint64_t)i*CliLimit;
     return CW_OK;
 }
+
+static int
+cli_heap(Scale *s,char *name,uint64_t *a,uint64_t *result)
+{
+    return cli_allocate(s,name,a,result,0);
+}
+
+static int cli_block(Cli *,uint64_t);
+static unsigned cli_wake(Cli *,uint64_t,int);
 
 static int
 cli_lock(Scale *s,char *f,uint64_t at)
@@ -257,12 +301,23 @@ cli_lock(Scale *s,char *f,uint64_t at)
         if(!transfer(s,at,b,sizeof b,CW_W))return CW_MEMORY;
         c->locks[empty].at=at;
     }else if(i==128)return CW_API;
-    else if(c->locks[i].depth && c->locks[i].owner!=c->current)return CW_API;
+    else if(c->locks[i].depth && c->locks[i].owner!=c->current){
+        if(c->mt && f[0]=='E')return cli_block(c,at);
+        return CW_API;
+    }
     else if(f[0]=='E'){
         c->locks[i].owner=c->current;
         c->locks[i].depth++;
     }
-    else if(f[0]=='L' && c->locks[i].depth)c->locks[i].depth--;
+    else if(f[0]=='L' && c->locks[i].depth){
+        if(--c->locks[i].depth==0 && c->mt){
+            unsigned next=cli_wake(c,at,0);
+            if(next){
+                c->locks[i].depth=1;
+                c->locks[i].owner=next-1;
+            }
+        }
+    }
     else if(f[0]=='D' && !c->locks[i].depth)c->locks[i].at=0;
     else return CW_API;
     return CW_OK;
@@ -321,8 +376,13 @@ cli_convert(Scale *s,uint64_t *a,uint64_t *result,int wide)
     unsigned char *src=s->cli->src,*dst=s->cli->dst;
     unsigned units=(uint32_t)a[3],width=wide?2:1,needed=0,i,used,cp;
     if(!cli_args(s,x,wide?4:2))return CW_ABI;
-    if((a[0] && a[0]!=65001) || (a[1]&~(uint64_t)(wide?128:(a[0]?8:9))) || !units ||
-       (wide && (x[2] || x[3])))return CW_API;
+    if((a[0]>1 && a[0]!=65001) || (a[1]&~(uint64_t)(wide?128:(a[0]?8:9))) || !units ||
+       (wide && a[0]!=1 && (x[2] || x[3])))return CW_API;
+    if(wide && a[0]==1){
+        /* The virtual OEM code page encodes every scalar as UTF-8. */
+        if(x[2] && !transfer(s,x[2],NULL,1,CW_R))return CW_MEMORY;
+        if(x[3] && !storecount(s,x[3],0))return CW_MEMORY;
+    }
     if(units==UINT32_MAX){
         for(units=1;units<=4096;units++){
             unsigned char *p=src+(units-1)*width;
@@ -449,10 +509,9 @@ cli_io(Scale *s,uint64_t *a,uint64_t *result,int writing)
 /* FILETIME starts on Monday, 1601-01-01. Reduce to a Gregorian cycle
  * before walking at most 399 years. The virtual timezone is UTC. */
 static int
-cli_calendar(Scale *s,uint64_t input,uint64_t output,uint64_t *result)
+cli_calendar(Scale *s,uint64_t input,unsigned char *b,uint64_t *result)
 {
     static const unsigned lengths[]={31,28,31,30,31,30,31,31,30,31,30,31};
-    unsigned char b[16];
     uint64_t ticks;
     unsigned ms,days,year,month,leap,n;
     if(!transfer(s,input,b,8,CW_R))return CW_MEMORY;
@@ -480,8 +539,11 @@ cli_calendar(Scale *s,uint64_t input,uint64_t output,uint64_t *result)
     putle(b+10,(ms/60000)%60,2);
     putle(b+12,(ms/1000)%60,2);
     putle(b+14,ms%1000,2);
-    return transfer(s,output,b,16,CW_W)?CW_OK:CW_MEMORY;
+    return CW_OK;
 }
+
+#include "scale_msvcrt.h"
+#include "scale_automation.h"
 
 static int
 cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
@@ -522,7 +584,39 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
             *result=38;return CW_OK;
         }
     }
+    if(!strcmp(slot->module,"advapi32.dll")){
+        if(!strcmp(f,"OpenProcessToken"))return cli_file_error(s,result,0,5);
+        if(!strcmp(f,"RegOpenKeyExW")){*result=2;return CW_OK;}
+    }
+    if(!strcmp(slot->module,"oleaut32.dll"))return cli_automation(s,f,a,result);
+    if(!strcmp(slot->module,"user32.dll") && !strcmp(f,"CharPrevExA")){
+        unsigned cp=(uint16_t)a[0],used,n=0;
+        uint64_t p=a[2];
+        if((cp>1 && cp!=65001) || (unsigned)a[3] || p<a[1])return CW_API;
+        if(p==a[1]){*result=p;return CW_OK;}
+        do{
+            if(!transfer(s,--p,b+3-n,1,CW_R))return CW_MEMORY;
+            n++;
+        }while(p>a[1] && n<4 && (b[4-n]&0xc0)==0x80);
+        if(cw_utf8_scalar(b+4-n,n,&used,NULL)==UINT32_MAX || used!=n)return CW_API;
+        *result=p;
+        return CW_OK;
+    }
+    if(!strcmp(slot->module,"user32.dll") && !strcmp(f,"CharUpperW")){
+        unsigned ch=(unsigned)a[0];
+        /* Single UTF-16 code unit form. Pointers require an in-place conversion. */
+        if(a[0]>65535)return CW_API;
+        if((ch>='a' && ch<='z') || (ch>=0xe0 && ch<=0xfe && ch!=0xf7))ch-=32;
+        else if(ch==0xff)ch=0x178;
+        *result=ch;
+        return CW_OK;
+    }
+    if(!strcmp(slot->module,"msvcrt.dll"))return cli_msvcrt(s,f,a,result);
     if(strcmp(slot->module,"kernel32.dll"))return CW_UNIMPLEMENTED;
+    if(s->cli->mt){
+        int rc=cli_signal_call(s,f,a,result);
+        if(rc!=CW_UNIMPLEMENTED)return rc;
+    }
     if(s->cli->started || !strcmp(f,"CreateThread")){
         int rc=cli_thread_call(s,f,a,result);
         if(rc!=CW_UNIMPLEMENTED)return rc;
@@ -552,8 +646,16 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         if(!transfer(s,a[0],b,8,CW_W))return CW_MEMORY;
     }
     /* Deterministic process clock for the bounded interpreter. */
-    else if(!strcmp(f,"GetTickCount64"))*result=s->machine.instructions/1000;
-    else if(!strcmp(f,"FileTimeToSystemTime"))return cli_calendar(s,a[0],a[1],result);
+    else if(!strcmp(f,"GetTickCount64") || !strcmp(f,"GetTickCount"))*result=s->machine.instructions/1000;
+    else if(!strcmp(f,"FileTimeToSystemTime") || !strcmp(f,"FileTimeToDosDateTime")){
+        int rc=cli_calendar(s,a[0],b,result);
+        if(rc || !*result)return rc;
+        if(!strcmp(f,"FileTimeToSystemTime"))return transfer(s,a[1],b,16,CW_W)?CW_OK:CW_MEMORY;
+        if(rd_u16(b)<1980 || rd_u16(b)>2107)return cli_file_error(s,result,0,87);
+        putle(b,((rd_u16(b)-1980)<<9)|(rd_u16(b+2)<<5)|rd_u16(b+6),2);
+        putle(b+2,(rd_u16(b+8)<<11)|(rd_u16(b+10)<<5)|(rd_u16(b+12)/2),2);
+        if(!transfer(s,a[1],b,2,CW_W) || !transfer(s,a[2],b+2,2,CW_W))return CW_MEMORY;
+    }
     else if(!strcmp(f,"GetTimeZoneInformation")){
         unsigned char zone[172];
         memset(zone,0,sizeof zone);
@@ -565,6 +667,12 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
     else if(!strcmp(f,"SystemTimeToTzSpecificLocalTime")){
         if(a[0])return cli_file_error(s,result,0,50);
         if(!transfer(s,a[1],b,16,CW_R) || !transfer(s,a[2],b,16,CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"GetVersion"))*result=s->win.peb.os_major_version;
+    else if(!strcmp(f,"GetProcessAffinityMask")){
+        if(a[0]!=UINT64_MAX)return cli_file_error(s,result,0,6);
+        putle(b,s->cli->mt?3:1,8);
+        if(!transfer(s,a[1],b,8,CW_W) || !transfer(s,a[2],b,8,CW_W))return CW_MEMORY;
     }
     else if(!strcmp(f,"GetCurrentThreadId"))*result=s->win.teb.thread_id;
     else if(!strcmp(f,"GetCurrentProcessId"))*result=s->win.teb.process_id;
@@ -582,7 +690,7 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         }
         if(!transfer(s,a[0],b,n,CW_W))return CW_MEMORY;
     }
-    else if(!strcmp(f,"LoadLibraryExW") || !strcmp(f,"LoadLibraryA") ||
+    else if(!strcmp(f,"LoadLibraryW") || !strcmp(f,"LoadLibraryExW") || !strcmp(f,"LoadLibraryA") ||
             !strcmp(f,"GetModuleHandleA") || !strcmp(f,"GetModuleHandleW")){
         int wide=f[strlen(f)-1]=='W';
         if(!a[0] && f[0]=='G')*result=s->pe.image_base;
@@ -659,7 +767,9 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
     else if(!strcmp(f,"GetCommandLineW"))*result=CliBase+SPage;
     else if(!strcmp(f,"GetCommandLineA"))*result=CliBase+2*SPage;
     else if(strstr(f,"Environment"))return cli_env_call(s,&s->cli->env,f,a,result);
-    else if(!strcmp(f,"AreFileApisANSI"))*result=1;
+    else if(!strcmp(f,"AreFileApisANSI"))*result=!s->cli->oem;
+    else if(!strcmp(f,"SetFileApisToOEM"))s->cli->oem=1;
+    else if(!strcmp(f,"SetFileApisToANSI"))s->cli->oem=0;
     else if(!strcmp(f,"GetACP") || !strcmp(f,"GetOEMCP"))*result=65001;
     else if(!strcmp(f,"GetConsoleOutputCP"))*result=0;
     else if(!strcmp(f,"IsValidCodePage"))*result=(uint32_t)a[0]==65001;
@@ -717,11 +827,77 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         if(!cli_string(s,a[0],name,sizeof name,1))return CW_MEMORY;
         *result=UINT64_C(0xffffffff);s->win.teb.last_error=2;
     }
+    else if(!strcmp(f,"VirtualAlloc")){
+        Cli *c=s->cli;
+        unsigned i,len;
+        if(!(s->masks[0]&(1U<<CW_VIRTUAL_ALLOC)))return CW_API;
+        if(a[0] || !a[1] || ((unsigned)a[2]!=0x1000 && (unsigned)a[2]!=0x3000) ||
+           (unsigned)a[3]!=4)return cli_file_error(s,result,0,87);
+        if(a[1]>CliVmLimit-c->vm_live)return cli_file_error(s,result,0,8);
+        len=((unsigned)a[1]+SPage-1)&~(SPage-1U);
+        if(len>4*CliVmLimit-c->vm_work)return CW_BOUNDS;
+        for(i=0;i<CliVmSlots;i++)if(!c->regions[i].data)break;
+        if(i==CliVmSlots)return cli_file_error(s,result,0,8);
+        c->regions[i].data=calloc(1,len);
+        if(!c->regions[i].data)return cli_file_error(s,result,0,8);
+        c->regions[i].length=len;
+        c->vm_live+=len;c->vm_work+=len;
+        if(c->vm_peak<c->vm_live)c->vm_peak=c->vm_live;
+        *result=CliVmBase+i*CliVmLimit;
+    }
+    else if(!strcmp(f,"VirtualFree")){
+        uint64_t off=a[0]-CliVmBase;
+        CliBlock *r;
+        if(!(s->masks[0]&(1U<<CW_VIRTUAL_FREE)))return CW_API;
+        if(off%CliVmLimit || off/CliVmLimit>=CliVmSlots || a[1] || (unsigned)a[2]!=0x8000)
+            return cli_file_error(s,result,0,87);
+        r=&s->cli->regions[(unsigned)(off/CliVmLimit)];
+        if(!r->data)return cli_file_error(s,result,0,487);
+        s->cli->vm_live-=r->length;
+        free(r->data);memset(r,0,sizeof *r);
+    }
+    else if(!strcmp(f,"GlobalMemoryStatusEx")){
+        unsigned i;
+        if(!transfer(s,a[0],b,4,CW_R))return CW_MEMORY;
+        if(rd_u32(b)!=64)return cli_file_error(s,result,0,87);
+        putle(b+4,100*(s->cli->committed+s->cli->vm_live)/(CliLimit+CliVmLimit),4);
+        for(i=8;i<56;i+=16){
+            putle(b+i,CliLimit+CliVmLimit,8);
+            putle(b+i+8,CliLimit+CliVmLimit-s->cli->committed-s->cli->vm_live,8);
+        }
+        putle(b+56,0,8);
+        if(!transfer(s,a[0],b,64,CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"GetLargePageMinimum"))*result=0;
+    else if(!strcmp(f,"FileTimeToLocalFileTime") || !strcmp(f,"LocalFileTimeToFileTime")){
+        if(!transfer(s,a[0],b,8,CW_R) || !transfer(s,a[1],b,8,CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"CompareFileTime")){
+        uint64_t left,right;
+        if(!transfer(s,a[0],b,8,CW_R) || !transfer(s,a[1],b+8,8,CW_R))return CW_MEMORY;
+        left=rd_u64(b);right=rd_u64(b+8);
+        *result=left<right?UINT32_MAX:left>right;
+    }
+    else if(!strcmp(f,"DosDateTimeToFileTime")){
+        static const unsigned months[]={31,28,31,30,31,30,31,31,30,31,30,31};
+        unsigned date=(uint16_t)a[0],timeword=(uint16_t)a[1];
+        unsigned year=1980+(date>>9),month=(date>>5)&15,day=date&31;
+        unsigned hour=timeword>>11,minute=(timeword>>5)&63,second=2*(timeword&31);
+        unsigned i,days=0,leap=year%4==0 && year!=2100;
+        uint64_t seconds;
+        if(!month || month>12 || !day || day>months[month-1]+(month==2 && leap) ||
+           hour>=24 || minute>=60 || second>=60)return cli_file_error(s,result,0,87);
+        for(i=1970;i<year;i++)days+=365+(i%4==0 && i!=2100);
+        for(i=1;i<month;i++)days+=months[i-1]+(i==2 && leap);
+        seconds=(uint64_t)(days+day-1)*86400+hour*3600+minute*60+second;
+        putle(b,UINT64_C(116444736000000000)+seconds*10000000,8);
+        if(!transfer(s,a[2],b,8,CW_W))return CW_MEMORY;
+    }
     else if(!strcmp(f,"GetSystemInfo")){
         memset(b,0,48);b[0]=9;
         putle(b+4,SPage,4);putle(b+8,65536,8);
         putle(b+16,UINT64_C(0x7ffffffeffff),8);
-        putle(b+24,1,8);putle(b+32,1,4);putle(b+36,8664,4);
+        putle(b+24,s->cli->mt?3:1,8);putle(b+32,s->cli->mt?2:1,4);putle(b+36,8664,4);
         putle(b+40,65536,4);putle(b+44,6,2);
         if(!transfer(s,a[0],b,48,CW_W))return CW_MEMORY;
     }

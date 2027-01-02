@@ -21,7 +21,8 @@ struct CliSource {
     unsigned char *copy;
     /* Only output grants own copy. Moving bytes never transfers rights. */
     const char *dest;
-    unsigned node,created,stream,mappable,cow;
+    unsigned node,created,stream,mappable,cow,attributes,capacity;
+    uint64_t times[3];
 #ifdef CW_PLAN9
     unsigned version;
 #else
@@ -79,7 +80,7 @@ struct CliInputs {
     CliCursor cursors[CW_FILE_HANDLES];
     unsigned count,used,serial,reads,bytes,listed;
     unsigned workspace,cwd;
-    unsigned outputs,grouped,writes,written,charged;
+    unsigned outputs,grouped,writes,written,charged,file_limit,write_limit,reserved;
     const char *target;
 };
 
@@ -118,6 +119,8 @@ cli_attach_files(Scale *s,CliGrant *inputs,unsigned count,const char *workdir,co
     fs=calloc(1,sizeof *fs);
     if(!fs)return CW_MEMORY;
     s->cli->files=fs;
+    fs->file_limit=s->cli->large?32U*1024*1024:CliResultLimit;
+    fs->write_limit=s->cli->large?64U*1024*1024:CW_STREAM_LIMIT;
     for(i=0;i<count;i++)fs->sources[i].fd=-1;
     fs->count=count;
     if(directory && !cli_destination(directory))return CW_API;
@@ -283,7 +286,15 @@ cli_file_read(Scale *s,uint64_t token,uint64_t at,unsigned *bytes)
 static unsigned
 cli_attrs(CliNode *node)
 {
-    return node->file?0x80:0x10;
+    if(!node->file)return 0x10;
+    return node->file->attributes?node->file->attributes:0x80;
+}
+
+static uint64_t
+cli_timestamp(CliNode *node,unsigned index)
+{
+    if(node->file && index<3 && node->file->times[index])return node->file->times[index];
+    return UINT64_C(116444736000000000);
 }
 
 /* Synthetic timestamps and serials avoid exposing host metadata. */
@@ -292,7 +303,7 @@ cli_info(CliNode *node,unsigned char *b,int byhandle)
 {
     unsigned i;
     putle(b,cli_attrs(node),4);
-    for(i=4;i<28;i+=8)putle(b+i,UINT64_C(116444736000000000),8);
+    for(i=4;i<28;i+=8)putle(b+i,cli_timestamp(node,(i-4)/8),8);
     if(byhandle)putle(b+28,1,4);
     if(node->file){
         putle(b+(byhandle?32:28),node->file->size>>32,4);
@@ -390,6 +401,10 @@ cli_file_open(Scale *s,char *f,uint64_t *a,uint64_t *result,unsigned id,unsigned
         if(output){
             if(mode==2 || mode==4)s->win.teb.last_error=file->created?183:0;
             if(mode==2 || mode==5)file->size=0;
+            if(!file->created){
+                memset(file->times,0,sizeof file->times);
+                file->attributes=0;
+            }
             file->created=1;
         }
         h->share=share;
@@ -415,6 +430,54 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     if(fs->grouped && (!strcmp(f,"CopyFileW") || !strcmp(f,"MoveFileW") ||
        !strcmp(f,"MoveFileExW") || !strcmp(f,"DeleteFileW")))
         return cli_change_file(s,f,a,result);
+    /* Metadata stays private to the grant. Never apply it to the host. */
+    if(!strcmp(f,"SetFileTime")){
+        unsigned i;
+        h=cli_handle(fs,a[0],CliDisk);
+        if(!h)return cli_file_error(s,result,0,6);
+        if(!h->writable || !fs->nodes[h->node].file)return cli_file_error(s,result,0,5);
+        for(i=0;i<3;i++)
+            if(a[i+1] && !transfer(s,a[i+1],b+8*i,8,CW_R))return CW_MEMORY;
+        for(i=0;i<3;i++){
+            uint64_t t=rd_u64(b+8*i);
+            if(t && t!=UINT64_MAX)fs->nodes[h->node].file->times[i]=t;
+        }
+        *result=1;
+        return CW_OK;
+    }
+    if(!strcmp(f,"SetFileAttributesW")){
+        uint16_t path[CW_PATH_LIMIT+1];
+        unsigned id,attr=(unsigned)a[1];
+        int rc=cli_path(s,a[0],path,NULL);
+        CliSource *file;
+        if(rc==CW_MEMORY)return rc;
+        if(rc)return cli_file_error(s,result,0,123);
+        id=cli_lookup(fs,path);
+        if(id==CliNodes)return cli_file_error(s,result,0,2);
+        file=fs->nodes[id].file;
+        if(!file || !file->dest || !file->created || file->stream)return cli_file_error(s,result,0,5);
+        /* Archive tools may attach a Unix mode above the 0x8000 marker.
+         * Discard ordinary file permissions, never chmod a destination.
+         * Do not interpret special files or privileged mode bits. */
+        if(attr&0x8000U){
+            unsigned mode=attr>>16;
+            if(!(mode&0777U) || (mode&~0100777U))return cli_file_error(s,result,0,50);
+            attr&=0x7fffU;
+        }
+        if(attr&~0xa6U)return cli_file_error(s,result,0,50);
+        file->attributes=attr&0x26U;
+        *result=1;
+        return CW_OK;
+    }
+    if(!strcmp(f,"CreateDirectoryW")){
+        uint16_t path[CW_PATH_LIMIT+1];
+        unsigned id;
+        int rc=cli_path(s,a[0],path,NULL);
+        if(rc==CW_MEMORY)return rc;
+        if(rc || a[1])return cli_file_error(s,result,0,5);
+        id=cli_lookup(fs,path);
+        return cli_file_error(s,result,0,id<CliNodes && cli_visible(fs->nodes[id].file)?183:5);
+    }
     if(!strcmp(f,"FormatMessageW")){
         uint64_t x[3];
         const char *msg=NULL;
@@ -511,6 +574,8 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     if(a[0]>=SStdin && a[0]<=SStderr)return CW_UNIMPLEMENTED;
     h=cli_handle(fs,a[0],CliDisk);
     if(!h){
+        if(!strcmp(f,"GetFileSize") || !strcmp(f,"SetFilePointer"))
+            return cli_file_error(s,result,UINT32_MAX,6);
         if(!strcmp(f,"CloseHandle") || !strcmp(f,"ReadFile") || !strcmp(f,"GetFileSizeEx") ||
            !strcmp(f,"SetFilePointerEx"))return cli_file_error(s,result,0,6);
         return CW_UNIMPLEMENTED;
@@ -545,16 +610,39 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         uint64_t extra;
         if(!cli_args(s,&extra,1))return CW_ABI;
         return cli_disk_io(s,h,a,extra,result,0);
+    }else if(!strcmp(f,"GetFileSize")){
+        if(!node->file)return cli_file_error(s,result,UINT32_MAX,5);
+        if(a[1] && !storecount(s,a[1],(unsigned)(size>>32)))return CW_MEMORY;
+        *result=(uint32_t)size;
+        s->win.teb.last_error=0;
+        return CW_OK;
     }else if(!strcmp(f,"GetFileSizeEx")){
         putle(b,size,8);n=8;
-    }else if(!strcmp(f,"SetFilePointerEx")){
-        uint64_t pos;
+    }else if(!strcmp(f,"SetFilePointer") || !strcmp(f,"SetFilePointerEx")){
+        int legacy=!strcmp(f,"SetFilePointer");
+        unsigned bad=legacy?UINT32_MAX:0;
+        uint64_t pos,distance=a[1];
         if(!(s->masks[0]&(1U<<CW_SET_FILE_POINTER)))return CW_API;
-        if((!h->readable && !h->writable) || !node->file)return cli_file_error(s,result,0,5);
-        if((unsigned)a[3]>2)return cli_file_error(s,result,0,87);
+        if((!h->readable && !h->writable) || !node->file)return cli_file_error(s,result,bad,5);
+        if((unsigned)a[3]>2)return cli_file_error(s,result,bad,87);
+        if(legacy){
+            distance=(uint64_t)(int64_t)(int32_t)a[1];
+            if(a[2]){
+                if(!transfer(s,a[2],b,4,CW_R))return CW_MEMORY;
+                distance=((uint64_t)rd_u32(b)<<32)|(uint32_t)a[1];
+            }
+        }
         pos=(unsigned)a[3]==0?0:(unsigned)a[3]==1?h->cursor->position:size;
-        pos+=a[1];
-        if(pos>>63)return cli_file_error(s,result,0,131);
+        pos+=distance;
+        if(pos>>63)return cli_file_error(s,result,bad,131);
+        if(legacy){
+            if(!a[2] && pos>UINT32_MAX)return cli_file_error(s,result,bad,87);
+            if(a[2] && !storecount(s,a[2],(unsigned)(pos>>32)))return CW_MEMORY;
+            h->cursor->position=pos;
+            *result=(uint32_t)pos;
+            s->win.teb.last_error=0;
+            return CW_OK;
+        }
         h->cursor->position=pos;
         if(!a[2])return CW_OK;
         putle(b,pos,8);n=8;out=a[2];
@@ -564,7 +652,7 @@ cli_file_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
         unsigned i;
         switch((unsigned)a[1]){
         case 0:
-            for(i=0;i<32;i+=8)putle(b+i,UINT64_C(116444736000000000),8);
+            for(i=0;i<32;i+=8)putle(b+i,cli_timestamp(node,i/8),8);
             putle(b+32,cli_attrs(node),4);n=40;break;
         case 1:
             putle(b,(size+4095U)&~UINT64_C(4095),8);putle(b+8,size,8);

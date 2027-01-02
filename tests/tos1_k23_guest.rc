@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Core must preflight all clients before the renderer consumes any input.
+pair23=(--demand 2 --mac-workspace 192 128)
+if(ryz plan $pair23 send23 recv23) exit k23display
+if(ryz plan --gui $pair23 send23) exit k23count
+if(ryz plan --capture $pair23 --swap 1 send23 recv23) exit k23swap
+if(ryz plan --tty $pair23 --memory 3 send23 recv23) exit k23budget
+if(ryz plan --gui $pair23 --read-file key keys23 send23 recv23) exit k23grant
+if(ryz open --capture $pair23 send23 recv23 write24.exe <keys23 >deny23 >[2]deny23.log) exit k23peer
+! test -s deny23 && grep -s 'thin Mach-O workspace executable' deny23.log && echo K23_REFUSAL_OK || exit k23admission
+
+ryz plan --gui --memory 4 $pair23 send23 recv23 >plan23 || exit k23preview
+grep -s 'mode=mac-workspace display=auto read=none .*clients=2 size=192x128 total_pages_mib=4 memory_mib=4 scope=workspace-pages' plan23 || exit k23pages
+if(grep -s 'send23|recv23' plan23) exit k23privacy
+ryz plan --tty --demand 2 --mac-workspace 160 120 intel23 arm23 >plan23 || exit k23mixed
+grep -s 'cpu=mixed mode=mac-workspace display=tty' plan23 && echo K23_PLAN_OK || exit k23cpu
+
+# The first step requires a click. Early close must leave the output empty.
+if(ryz open --capture $pair23 send23 recv23 </dev/null >bad23.ppm >[2]bad23.log) exit k23early
+! test -s bad23.ppm && echo K23_CLOSED_OK || exit k23partial
+ryz open --capture --memory 4 $pair23 send23 recv23 <keys23 >desk23.ppm >[2]desk23.log || { cat desk23.log; exit k23pair }
+grep -s '^W10_CAPTURE frames=4 size=192x128$' desk23.log && cmp pair23.ppm desk23.ppm && echo K23_IPC_OK || exit k23focus
+
+# A single key lets the AMD64 reader check the ARM64 sender's message.
+echo -n x >key23
+ryz open --capture --demand 2 --mac-workspace 160 120 intel23 arm23 <key23 >both23.ppm >[2]both23.log || { cat both23.log; exit k23exchange }
+grep -s '^W10_CAPTURE frames=2 size=160x120$' both23.log && cmp mixed23.ppm both23.ppm && echo K23_MIXED_OK || exit k23frame
+ryz open --capture --memory 8 --demand 2 --mac-workspace 32 32 tile231 tile232 tile233 tile234 </dev/null >four23.ppm >[2]four23.log || { cat four23.log; exit k23four }
+grep -s '^W10_CAPTURE frames=1 size=32x32$' four23.log && cmp tiles23.ppm four23.ppm && echo K23_FOUR_OK || exit k23tiles

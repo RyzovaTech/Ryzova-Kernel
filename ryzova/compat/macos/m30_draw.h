@@ -14,6 +14,8 @@ u30_shape(M20Graph *g,Q27Context *c,unsigned color,int oval,double x,double y,do
     return q27_render(g,c,path,QFill,NULL);
 }
 
+#include "m35_layout.h"
+
 static int
 u30_label(M20Graph *g,M26Value *o,Q27Value *bitmap,int focused)
 {
@@ -27,6 +29,7 @@ u30_label(M20Graph *g,M26Value *o,Q27Value *bitmap,int focused)
     T28Font fallback,*font;
     const unsigned char *p;
     int ch;
+    if(o->kind==F35Text)return t35_paint(g,(T35View *)v,bitmap,focused);
     if(o->kind==F30Slider){
         if(w<18)return 1;
         x=(w-16)*(v->value-v->minimum)/(v->maximum-v->minimum);

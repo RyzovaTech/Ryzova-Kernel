@@ -29,6 +29,8 @@ import compact_macos_m29_check as m29
 import compact_macos_m30_check as m30
 import compact_macos_m31_check as m31
 import compact_macos_m32_check as m32
+import compact_macos_m33_check as m33
+import compact_macos_m34_check as m34
 from compact_c1_jq_contract import INPUT, INPUT_NAME, QUERY
 from compact_c2_file_contract import CANARY, CANARY_NAME, CANARY_SHA256, CREATED_NAME, MUTATION_OPERATIONS, PARENT_ESCAPE
 from compact_c2_macos_fixture import fixture as mutation_fixture
@@ -308,6 +310,56 @@ def native_build_steps(sqlite):
             for marker, cmd in steps]
 
 
+def source_archive(output, sqlite):
+    sources = subprocess.check_output(
+        ['git', 'ls-files', '-z', 'sys/src/9', 'sys/include', 'amd64/include',
+         'ryzova/compat/macos', 'ryzova/compat/windows',
+         *([] if sqlite else ['sys/src/cmd/ryzgui', 'sys/src/libdraw'])], text=True)
+    archive = output/'source.tgz'
+    extra_sources = {}
+    resource = None
+    if sqlite:
+        resource = output/'sqlite-storage.qcow2'
+        subprocess.run(['qemu-img', 'create', '-f', 'qcow2', str(resource), '64M'], check=True)
+        upstream = subprocess.check_output(['git', 'ls-files', 'sys/src/cmd/hjfs'], text=True)
+        overlay = Path('ryzova/compat/windows/hjfs')
+        for name in upstream.splitlines():
+            candidate = overlay/Path(name).name
+            extra_sources['sys/src/cmd/compact-m8/windows/hjfs/'+Path(name).name] = (
+                candidate if candidate.is_file() else Path(name))
+    with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
+        for source in sources.rstrip('\0').split('\0'):
+            target = source.replace('ryzova/compat/', 'sys/src/cmd/compact-m8/', 1)
+            if target not in extra_sources:
+                tar.add(source, arcname=target, recursive=False)
+        for target, source in extra_sources.items():
+            tar.add(source, arcname=target, recursive=False)
+    return sha256(archive), resource
+
+
+def build_guest(image, output, sqlite, setup, url, program, source_sha):
+    steps = native_build_steps(sqlite)
+    required = {i: marker for i, (marker, _) in enumerate(steps, start=3)}
+    required[3+len(steps)] = 'M8_KERNEL_OK'
+    required[4+len(steps)] = 'M8_COPY_OK'
+    build = session(image, [
+        setup,
+        f'hget {url}/source.tgz > /tmp/m8-source.tgz; sha1sum -2 256 /tmp/m8-source.tgz',
+        'cd /; tar xzf /tmp/m8-source.tgz',
+        *(command for _, command in steps),
+        'cd /sys/src/9/pc64; mk >/tmp/m8-kernel.log >[2=1] && echo M8_KERNEL_OK; tail -n 25 /tmp/m8-kernel.log',
+        '9fs 9fat; cd /sys/src/9/pc64; cp 9pc64 /n/9fat/9pc64 && cmp 9pc64 /n/9fat/9pc64 '
+        '&& echo M8_COPY_OK; sha1sum -2 256 9pc64',
+        f'sha1sum -2 256 {program}; echo sync >> /srv/hjfs.cmd; sleep 3',
+    ], output, 'build', 850, required)
+    if digest_line(build, '/tmp/m8-source.tgz') != source_sha:
+        raise ValueError('native source archive differs')
+    kernel_sha = digest_line(build, '9pc64')
+    extract_kernel(image, output, kernel_sha)
+    runner_sha = digest_line(build, program)
+    return kernel_sha, runner_sha
+
+
 def verify(image, bootstrap, references, output, sqlite=False):
     base_sha = bootstrap_provenance(image, bootstrap)
     output.mkdir(parents=True, exist_ok=True)
@@ -372,31 +424,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
             cases_by_arch[arch] = cases
             binaries[arch] = name, digest
 
-    sources = subprocess.check_output(
-        ['git', 'ls-files', '-z', 'sys/src/9', 'sys/include', 'amd64/include',
-         'ryzova/compat/macos', 'ryzova/compat/windows',
-         *([] if sqlite else ['sys/src/cmd/ryzgui', 'sys/src/libdraw'])], text=True)
-    archive = output/'source.tgz'
-    extra_sources = {}
-    resource = None
-    if sqlite:
-        resource = output/'sqlite-storage.qcow2'
-        subprocess.run(['qemu-img', 'create', '-f', 'qcow2', str(resource), '64M'], check=True)
-        upstream = subprocess.check_output(['git', 'ls-files', 'sys/src/cmd/hjfs'], text=True)
-        overlay = Path('ryzova/compat/windows/hjfs')
-        for name in upstream.splitlines():
-            candidate = overlay/Path(name).name
-            extra_sources['sys/src/cmd/compact-m8/windows/hjfs/'+Path(name).name] = (
-                candidate if candidate.is_file() else Path(name))
-    with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
-        for source in sources.rstrip('\0').split('\0'):
-            target = source.replace('ryzova/compat/', 'sys/src/cmd/compact-m8/', 1)
-            if target not in extra_sources:
-                tar.add(source, arcname=target, recursive=False)
-        for target, source in extra_sources.items():
-            tar.add(source, arcname=target, recursive=False)
-    source_sha = sha256(archive)
-
+    source_sha, resource = source_archive(output, sqlite)
     setup = 'ip/ipconfig -d ether /net/ether0; webfs'
     url = 'http://10.0.2.2:8000'
     program = '/amd64/bin/compact-macos-m8'
@@ -404,25 +432,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
     with ThreadingHTTPServer(('127.0.0.1', 8000), handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            steps = native_build_steps(sqlite)
-            required = {i: marker for i, (marker, _) in enumerate(steps, start=3)}
-            required[3+len(steps)] = 'M8_KERNEL_OK'
-            required[4+len(steps)] = 'M8_COPY_OK'
-            build = session(image, [
-                setup,
-                f'hget {url}/source.tgz > /tmp/m8-source.tgz; sha1sum -2 256 /tmp/m8-source.tgz',
-                'cd /; tar xzf /tmp/m8-source.tgz',
-                *(command for _, command in steps),
-                'cd /sys/src/9/pc64; mk >/tmp/m8-kernel.log >[2=1] && echo M8_KERNEL_OK; tail -n 25 /tmp/m8-kernel.log',
-                '9fs 9fat; cd /sys/src/9/pc64; cp 9pc64 /n/9fat/9pc64 && cmp 9pc64 /n/9fat/9pc64 '
-                '&& echo M8_COPY_OK; sha1sum -2 256 9pc64',
-                f'sha1sum -2 256 {program}; echo sync >> /srv/hjfs.cmd; sleep 3',
-            ], output, 'build', 850, required)
-            if digest_line(build, '/tmp/m8-source.tgz') != source_sha:
-                raise ValueError('native source archive differs')
-            kernel_sha = digest_line(build, '9pc64')
-            extract_kernel(image, output, kernel_sha)
-            runner_sha = digest_line(build, program)
+            kernel_sha, runner_sha = build_guest(image, output, sqlite, setup, url, program, source_sha)
             commands = [f"cat '#Z/version'; sha1sum -2 256 {program}", setup]
             if sqlite:
                 # Short serial commands avoid overrunning the emulated console.
@@ -504,6 +514,8 @@ def verify(image, bootstrap, references, output, sqlite=False):
                 m30_checks = m30.guest_checks(commands, markers, output, url, references)
                 m31_checks = m31.guest_checks(commands, markers, output, url, references)
                 m32_checks = m32.guest_checks(commands, markers, output, url)
+                m33_checks = m33.guest_checks(commands, markers, output, url)
+                m34_checks = m34.guest_checks(commands, markers, output, url)
                 for key in PROBES:
                     probe_checks(commands, markers, output, url, key, probes[key])
                 commands.append(f'if(! test -e /tmp/c2m/{CREATED_NAME}) echo M8_C2_CREATED_ABSENT')
@@ -587,7 +599,7 @@ def verify(image, bootstrap, references, output, sqlite=False):
                     # M23 adds two downloads and two launches per CPU,
                     # one of which also starts a second interpreter.
                     vfs_seconds = 15 * len(binaries)
-                    # Include the M24-M32 probes and both display launches in
+                    # Include the M24-M33 probes and desktop restarts in
                     # the overall boot allowance. Keep the per-probe limits.
                     desktop_seconds = 60 * len(binaries)
                     run = session(image, commands, output, 'fresh',
@@ -690,6 +702,8 @@ def verify(image, bootstrap, references, output, sqlite=False):
         receipt["tos1_m30"] = m30.guest_receipt(run, m30_checks, digest_line)
         receipt["tos1_m31"] = m31.guest_receipt(run, m31_checks, digest_line)
         receipt["tos1_m32"] = m32.guest_receipt(run, m32_checks, digest_line)
+        receipt["tos1_m33"] = m33.guest_receipt(run, m33_checks, digest_line)
+        receipt["tos1_m34"] = m34.guest_receipt(run, m34_checks, digest_line)
         for key, (_, _, label, _) in PROBES.items():
             receipt[label.lower()] = probe_receipt(run, key, probes[key])
         input_digest = hashlib.sha256(INPUT).hexdigest()

@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Compact Windows TOS1-W32 Windows 7za compression and extraction on pc64
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/compact-windows-tos1-w32.yml'
+      - 'ryzova/compat/windows/**'
+      - 'sys/src/cmd/ryzwork/**'
+      - 'rc/lib/ryz-env'
+      - 'sys/include/ryz*.h'
+      - 'scripts/compact_windows_w13_vscode.py'
+      - 'scripts/compact_windows_w20_rg.py'
+      - 'scripts/compact_windows_w21_files.py'
+      - 'scripts/compact_windows_w2.py'
+      - 'scripts/compact_windows_w3.py'
+      - 'scripts/compact_windows_w4.py'
+      - 'scripts/compact_windows_w5.py'
+      - 'scripts/compact_windows_w6_native.py'
+      - 'scripts/compact_windows_w14_dll.py'
+      - 'scripts/compact_windows_w15_link.py'
+      - 'scripts/compact_windows_w32_7za.py'
+      - 'tests/test_compact_windows_w32_7za.py'
+      - 'tests/fixtures/windows_w21_tos1_guest.py'
+      - 'tests/fixtures/windows_w1_tos1_guest.py'
+      - 'tests/fixtures/windows_w32_tos1_guest.py'
+      - 'tests/test_compact_windows_w20_cli.py'
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: windows-2022
+    outputs:
+      receipt: ${{ steps.native.outputs.receipt }}
+    timeout-minutes: 15
+    steps:
+      # Other tracked paths include DOS device names. Scope the Git setting
+      # to this sparse checkout on the ephemeral Windows runner.
+      - uses: actions/checkout@v4
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.protectNTFS
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/compact_windows_w32_7za.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Record 7za archives, extraction and errors on native Windows x64
+        id: native
+        shell: bash
+        run: |
+          url=$(python -c "from scripts.compact_windows_w32_7za import URL; print(URL)" | tr -d '\r')
+          curl -fsSL --retry 3 --max-time 400 "$url" -o release.zip
+          python scripts/compact_windows_w32_7za.py --archive release.zip --windows > reference.json
+          cat reference.json
+          # Keep the small JSON receipt in this run, independent of artifact storage.
+          python -c "import json; print('receipt=' + json.dumps(json.load(open('reference.json'))))" >> "$GITHUB_OUTPUT"
+
+  interpreter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    needs: reference
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the native receipt belongs to this revision
+        env:
+          RECEIPT: ${{ needs.reference.outputs.receipt }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, pathlib
+          receipt = json.loads(os.environ['RECEIPT'])
+          if receipt['source'] != os.environ['GITHUB_SHA']:
+              raise SystemExit('Windows reference revision mismatch')
+          pathlib.Path('reference.json').write_text(json.dumps(receipt))
+          PYTHON
+      - name: Check x64 CRT, memory, file and Automation APIs under sanitizers
+        run: |
+          cat > "$RUNNER_TEMP/checked-cc" <<'SH'
+          #!/bin/sh
+          exec cc -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/checked-cc"
+          echo "CC=$RUNNER_TEMP/checked-cc" >> "$GITHUB_ENV"
+          echo "ASAN_OPTIONS=detect_leaks=1" >> "$GITHUB_ENV"
+          CC="$RUNNER_TEMP/checked-cc" ASAN_OPTIONS=detect_leaks=1 python3 -B -m unittest discover -s tests -p test_compact_windows_w32_7za.py -v
+      - name: Compare both archives, streams, extracted bytes and exits with Windows
+        run: |
+          curl -fsSL --retry 3 --max-time 400 https://www.7-zip.org/a/7z2501-linux-x64.tar.xz -o extractor.tar.xz
+          echo '4ca3b7c6f2f67866b92622818b58233dc70367be2f36b498eb0bdeaaa44b53f4  extractor.tar.xz' | sha256sum -c -
+          tar xJf extractor.tar.xz -C "$RUNNER_TEMP" 7zz
+          export CW_W32_EXTRACTOR="$RUNNER_TEMP/7zz"
+          echo "CW_W32_EXTRACTOR=$CW_W32_EXTRACTOR" >> "$GITHUB_ENV"
+          url=$(python3 -c "from scripts.compact_windows_w32_7za import URL; print(URL)")
+          curl -fsSL --retry 3 --max-time 400 "$url" -o release.zip
+          python3 -B scripts/compact_windows_w32_7za.py --archive release.zip --reference reference.json > hosted.json
+          cat hosted.json
+      - name: Install guest build tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends qemu-system-x86 qemu-utils mtools
+      - uses: actions/cache/restore@v4
+        with:
+          path: 9front.qcow2.gz
+          key: ryzova-9front-11952-amd64-qcow2-gz-3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c
+      - name: Rebuild pc64, compress, reboot, test, extract and reject a damaged archive
+        run: |
+          if ! test -f 9front.qcow2.gz; then
+            curl -fsSL --retry 3 --max-time 600 https://build.9front.org/release/9front-11952.amd64.qcow2.gz -o 9front.qcow2.gz
+          fi
+          echo '3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c  9front.qcow2.gz' | sha256sum -c -
+          gzip -dc 9front.qcow2.gz > 9front.qcow2
+          CW_W32_REFERENCE=reference.json CW_W32_ARCHIVE=release.zip python3 -B tests/fixtures/windows_w32_tos1_guest.py 9front.qcow2.gz 9front.qcow2 "$RUNNER_TEMP/w32"
+      - name: Preserve pc64 serial evidence in the run log
+        if: always()
+        run: |
+          shopt -s nullglob
+          for file in "$RUNNER_TEMP/w32"/*.log; do
+            echo "::group::${file##*/}"
+            sed 's/^/pc64 | /' "$file"
+            echo "::endgroup::"
+          done

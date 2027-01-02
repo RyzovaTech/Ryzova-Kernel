@@ -27,7 +27,7 @@ static int host_path(ResourceHost *h,const char *relative,char *out)
     if(n+k+2>1024)return 0;
     memcpy(out,h->root,n);if(k){out[n++]='/';memcpy(out+n,relative,k+1);}else out[n]=0;return 1;
 }
-static int host_stat(Dir *d,RyzFsStat *s,unsigned int limit)
+static int host_stat(Dir *d,RyzFsStat *s,uint64_t limit)
 {
     if(!(d->mode&DMDIR) && (d->length<0 || d->length>limit))return -27;
     s->device=((uint64_t)d->type<<32)|d->dev;s->inode=d->qid.path;s->size=(d->mode&DMDIR)?0:(uint64_t)d->length;s->mtime=d->mtime;s->mode=(d->mode&DMDIR?0040000:0100000)|(d->mode&0777);return 0;

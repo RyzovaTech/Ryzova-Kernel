@@ -215,6 +215,10 @@ u30_message(M20Graph *g,M26Value *o,const char *sel,Mac21Word *a,Mac21Word *r)
     M26Value *p;
     unsigned color;
     double x;
+    if(o->kind==F35Text){
+        int result=t35_message(g,(T35View *)v,sel,a,r);
+        if(result>=0)return result;
+    }
     if(!strcmp(sel,"display") || !strcmp(sel,"displayIfNeeded")){
         if(!strcmp(sel,"display"))v->dirty=1;
         return u30_display(g,o);

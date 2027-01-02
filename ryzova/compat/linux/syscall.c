@@ -487,9 +487,12 @@ static int64_t do_pipe(RyzLinuxProcess *p,uint64_t at,uint64_t flags)
     if(!guest_range(p,at,8,&out) || (p->memory_write && !p->memory_write(p->memory_context,at,8)))return -L_EFAULT;
     for(i=0;i<p->file_limit && found<2;i++)if(!p->fds[i].open)fds[found++]=i;
     if(found<2)return -L_EMFILE;
-    /* V5 allows three request/reply pairs. Keep fd and traffic quotas. */
-    if(p->world->resources && p->world->resources->store_mib==RYZ_STORE_MIB_V5)
-        limit=RYZ_WORLD_PIPES;
+    /* Two groups of four V6 workers share seven request/reply pairs.
+     * The descriptor and traffic limits for each process stay unchanged. */
+    if(p->world->resources){
+        if(p->world->resources->store_mib==RYZ_STORE_MIB_V5)limit=RYZ_V5_PIPES;
+        if(p->world->resources->store_mib==RYZ_STORE_MIB_V6)limit=RYZ_WORLD_PIPES;
+    }
     for(i=0;i<limit;i++)if(!p->world->pipes[i].used)break;
     if(i==limit)return -L_EMFILE;
     ids[0]=new_description(p);ids[1]=new_description(p);

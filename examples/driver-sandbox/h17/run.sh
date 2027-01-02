@@ -18,6 +18,9 @@ match=
 diagnose=
 watch=
 history=
+reliability=
+follow=
+guide=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
@@ -25,14 +28,23 @@ case "${1:-}" in
     --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
     --containment) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1 ;;
     --inspect) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1 ;;
-    --match|--diagnose|--watch|--history) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
+    --match|--diagnose|--watch|--history|--reliability|--follow|--guide) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
     --isolation) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
     *) exit 2 ;;
 esac
-if [ "${1:-}" = --history ]; then
+if [ "${1:-}" = --guide ]; then
+    guide=1
+fi
+if [ "${1:-}" = --follow ] || [ -n "$guide" ]; then
+    follow=1
+fi
+if [ "${1:-}" = --reliability ] || [ -n "$follow" ]; then
+    reliability=1
+fi
+if [ "${1:-}" = --history ] || [ -n "$reliability" ]; then
     history=1
     watch=1
     diagnose=1
@@ -99,6 +111,18 @@ if [ -n "$history" ]; then
     set -- "$@" -DH30_RUNTIME
     plan="$plan ../h30/history.c"
 fi
+if [ -n "$reliability" ]; then
+    set -- "$@" -DH31_RUNTIME
+    plan="$plan ../h31/reliability.c"
+fi
+if [ -n "$follow" ]; then
+    set -- "$@" -DH32_RUNTIME
+    plan="$plan ../h32/follow.c"
+fi
+if [ -n "$guide" ]; then
+    set -- "$@" -DH33_RUNTIME
+    plan="$plan ../h33/guide.c"
+fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
     -DH8_NATIVE -DH9_NATIVE -DH11_NATIVE -DH2_QEMU -I../../../amd64/include -I../../../sys/include \
@@ -122,8 +146,21 @@ if [ -n "$extra" ] && [ -z "$auto" ]; then
     cmp "$build/expected" "$build/actual"
     echo 'PASS H18 detach notices and fragmented reports'
 fi
+if [ -n "$follow" ]; then
+    "${CC:-cc}" "$@" ../h32/tests/timing.c ../h31/reliability.c -o "$build/timing"
+    "$build/timing" >"$build/timing.log"
+    grep -q '^H32_END query=follow active=0 closed=16 retained=16 overwritten=16 saturated=0$' "$build/timing.log"
+    echo 'PASS H32 stability, gap, same-poll rearm, backward clock and bounded closure history'
+fi
+if [ -n "$reliability" ]; then
+    "${CC:-cc}" "$@" -UH32_RUNTIME ../h31/tests/windows.c -o "$build/windows"
+    "$build/windows" >"$build/windows.log"
+    grep -q '^H31_END query=alerts active=1 issued=1 skipped=1 clock_resets=0 saturated=0 threshold=3 window_ms=60000$' "$build/windows.log"
+    test "$(grep -c '^H31_LIMIT ' "$build/windows.log")" = 1
+    echo 'PASS H31 threshold, expiry, rearm, clock rollback, capacity and saturation'
+fi
 if [ -n "$history" ]; then
-    "${CC:-cc}" "$@" ../h30/tests/counters.c -o "$build/counters"
+    "${CC:-cc}" "$@" -UH31_RUNTIME ../h30/tests/counters.c -o "$build/counters"
     "$build/counters" >"$build/counters.log"
     grep -q '^H30_END query=health shown=2 retained=32 overwritten=2147483647 saturated=1 clock_adjusted=1$' "$build/counters.log"
     echo 'PASS H30 counters, backward clock, long uptime and session reset'
@@ -178,6 +215,15 @@ if [ -n "$health" ]; then
     fi
     if [ -n "$history" ]; then
         H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h27/tests:../h29/tests:../h8 python3 -B ../h30/tests/history.py
+    fi
+    if [ -n "$reliability" ]; then
+        H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h27/tests:../h29/tests:../h30/tests:../h8 python3 -B ../h31/tests/reliability.py
+    fi
+    if [ -n "$follow" ]; then
+        H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h27/tests:../h29/tests:../h31/tests:../h8 python3 -B ../h32/tests/follow.py
+    fi
+    if [ -n "$guide" ]; then
+        H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests:../h24/tests:../h26/tests:../h27/tests:../h29/tests:../h31/tests:../h8 python3 -B ../h33/tests/guide.py
     fi
     H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests:../h24/tests python3 -B "$tests"
     exit
