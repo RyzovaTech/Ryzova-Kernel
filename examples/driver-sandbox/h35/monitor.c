@@ -97,6 +97,7 @@ publish(H35Frame *old, H35Frame *next, char *kind, int status)
 	int i, n, busy, events;
 	H35Port *p;
 
+	memset(names, 0, sizeof names);
 	busy = events = 0;
 	if(old)
 		for(i = 0; i < old->count; i++)
