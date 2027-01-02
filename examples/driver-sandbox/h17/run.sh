@@ -21,6 +21,7 @@ history=
 reliability=
 follow=
 guide=
+survey=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
@@ -28,14 +29,17 @@ case "${1:-}" in
     --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
     --containment) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1 ;;
     --inspect) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1 ;;
-    --match|--diagnose|--watch|--history|--reliability|--follow|--guide) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
+    --match|--diagnose|--watch|--history|--reliability|--follow|--guide|--survey) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
     --isolation) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
     *) exit 2 ;;
 esac
-if [ "${1:-}" = --guide ]; then
+if [ "${1:-}" = --survey ]; then
+    survey=1
+fi
+if [ "${1:-}" = --guide ] || [ -n "$survey" ]; then
     guide=1
 fi
 if [ "${1:-}" = --follow ] || [ -n "$guide" ]; then
@@ -122,6 +126,10 @@ fi
 if [ -n "$guide" ]; then
     set -- "$@" -DH33_RUNTIME
     plan="$plan ../h33/guide.c"
+fi
+if [ -n "$survey" ]; then
+    set -- "$@" -DH34_RUNTIME
+    plan="$plan ../h34/survey.c"
 fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
@@ -221,6 +229,9 @@ if [ -n "$health" ]; then
     fi
     if [ -n "$follow" ]; then
         H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h27/tests:../h29/tests:../h31/tests:../h8 python3 -B ../h32/tests/follow.py
+    fi
+    if [ -n "$survey" ]; then
+        H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h8 python3 -B ../h34/tests/survey.py
     fi
     if [ -n "$guide" ]; then
         H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h20/tests:../h21/tests:../h22/tests:../h23/tests:../h24/tests:../h26/tests:../h27/tests:../h29/tests:../h31/tests:../h8 python3 -B ../h33/tests/guide.py
