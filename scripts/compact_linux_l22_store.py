@@ -37,7 +37,7 @@ def seed(path, mib):
     return populate(path, mib, indexed=False)
 
 
-def populate(path, mib, *, indexed):
+def populate(path, mib, *, indexed, rollup=False):
     """Shared receipt generator. L23 adds a covering customer index."""
     target = mib*1048576//PAGE
     with path.open('xb'):
@@ -66,6 +66,11 @@ def populate(path, mib, *, indexed):
         db.executemany('INSERT INTO stock VALUES(?,?,?)',
                        ((i, 10000, 100+i) for i in range(1, SKUS+1)))
         db.executemany('INSERT INTO accounts VALUES(?,0)', ((i,) for i in range(1, 513)))
+        if rollup:
+            # Reserve one leaf before sizing. L27 freezes the settled archive
+            # and stores a per-client summary in the same SQLite snapshot.
+            sql('CREATE TABLE settled(client INTEGER PRIMARY KEY, invoices INTEGER, '
+                'units INTEGER, cents INTEGER)')
         db.commit()
         i = 0
         while True:
@@ -80,6 +85,14 @@ def populate(path, mib, *, indexed):
             db.executemany('INSERT INTO archive VALUES(?,?,?,?,?,?)',
                            (historical(n) for n in range(i+1, i+1+count)))
             i += count
+            db.commit()
+        if rollup:
+            sql('INSERT INTO settled SELECT client,count(*),sum(qty),sum(total) '
+                'FROM archive INDEXED BY customer_history GROUP BY client')
+            for table in ('archive', 'settled'):
+                for action in ('INSERT', 'UPDATE', 'DELETE'):
+                    sql(f'CREATE TRIGGER freeze_{table}_{action} BEFORE {action} ON {table} '
+                        "BEGIN SELECT RAISE(ABORT,'immutable history'); END")
             db.commit()
         if missing or sql('PRAGMA freelist_count').fetchone() != (0,):
             raise RuntimeError('unexpected archive layout')

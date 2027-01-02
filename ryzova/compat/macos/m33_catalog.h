@@ -102,7 +102,7 @@ s33_fd(char *path)
 }
 
 static int
-s33_add(S33Shell *d,unsigned folder,const char *name,int fd)
+s33_grant(S33Shell *d,unsigned folder,const char *name,int fd,int picture)
 {
     unsigned i,n=0;
     int bytes;
@@ -117,11 +117,25 @@ s33_add(S33Shell *d,unsigned folder,const char *name,int fd)
     }
     if(!s33_copy(f->name+n,sizeof f->name-n,name)){close(fd);return 0;}
     for(i=1;i<=d->count;i++)if(s33_eq(f->name,d->file[i].name)){close(fd);return 0;}
-    bytes=s33_loadfd(fd,f->data,sizeof f->data);
-    if(bytes<0)return 0;
-    f->bytes=bytes;f->folder=folder;f->revision=1;
+    if(picture){
+        if(d->pictures>=4 || !(f->picture=malloc(I36Limit))){close(fd);return 0;}
+        bytes=s33_loadfd(fd,f->picture,I36Limit);
+        if(bytes<=0){free(f->picture);f->picture=NULL;return 0;}
+        f->pictureBytes=bytes;d->pictures++;
+    }else{
+        bytes=s33_loadfd(fd,f->data,sizeof f->data);
+        if(bytes<0)return 0;
+        f->bytes=bytes;
+    }
+    f->folder=folder;f->revision=1;
     d->count++;
     return 1;
+}
+
+static int
+s33_add(S33Shell *d,unsigned folder,const char *name,int fd)
+{
+    return s33_grant(d,folder,name,fd,0);
 }
 
 static int
@@ -184,6 +198,7 @@ s33_line(B32Server *s,char **v,unsigned n)
     unsigned i;
     if(n==4 && !strcmp(v[0],"volume"))return d34_grant(d,v);
     if(n==2 && !strcmp(v[0],"font"))return !d->font && s33_font(d,v[1]);
+    if(n==3 && !strcmp(v[0],"picture"))return s33_grant(d,0,v[1],s33_fd(v[2]),1);
     if(n==3 && !strcmp(v[0],"file"))return s33_add(d,0,v[1],s33_fd(v[2]));
     if(n==3 && !strcmp(v[0],"folder"))return s33_directory(d,v[1],v[2]);
     if(n!=6 || strcmp(v[0],"app") || s->count>=B32Max)return 0;

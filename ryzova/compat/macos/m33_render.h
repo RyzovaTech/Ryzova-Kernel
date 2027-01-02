@@ -131,7 +131,7 @@ s33_finder(B32Server *s)
         s33_box(d,u+23,t+15,7,2,1,0xffffff,220);
         s33_text(d,u+46,t+15,w-left-(w>=570?260:190),name,ink,0);
         s33_text(d,r-(w>=570?204:136),t+15,92,kind,0x566287,0);
-        if(!isapp && w>=570)s33_text(d,r-107,t+15,58,s33_size(d->file[k].bytes,buf),0x667499,0);
+        if(!isapp && w>=570)s33_text(d,r-107,t+15,58,s33_size(d->file[k].picture?d->file[k].pictureBytes:d->file[k].bytes,buf),0x667499,0);
         if((isapp?d->pinned:d->stars)&b32_bit(k))
             s33_box(d,r-33,t+10,10,10,5,isapp?accent:0xef9f2d,255);
     }

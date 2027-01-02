@@ -64,6 +64,10 @@ changing port details, module losses and failed scans.
 why earlier warnings ended.
 [H33 port guidance and holds](h33/README.md) locate current findings and
 let an operator stop new guard commands to one hub and port.
+[H34 USB survey](h34/README.md) lists up to 32 occupied direct ports and
+can inspect one idle port without probing its neighbors.
+[H35 live survey](h35/README.md) follows attachment, removal and busy
+state changes on up to 32 ports using kernel control files only.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

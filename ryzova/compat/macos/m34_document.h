@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* A file selector sends one logical path and a bounded optional body.
  * No guest token or native pointer crosses the workspace pipes. */
-enum { F34Manager=F32Running+1,F34Doc };
+enum { F34Manager=F36Dest+1,F34Doc };
 static int
 d34_request(B32Record *v,unsigned op,const char *path,const unsigned char *body,
             unsigned bytes,unsigned char *out)

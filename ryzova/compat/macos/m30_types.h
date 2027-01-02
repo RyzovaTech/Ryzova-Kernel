@@ -12,7 +12,7 @@ enum {
 };
 static const char *m30_classes[]={
     "NSApplication","NSWindow","NSView","NSButton","NSTextField","NSSlider",
-    "NSColor","NSEvent","NSFont","NSTextView"
+    "NSColor","NSEvent","NSFont","NSTextView","NSImage","NSImageView"
 };
 static const char *m30_api[]={
     "_NSApplicationMain","_ryz_ui_present","_ryz_ui_post","_ryz_ui_pump",
@@ -33,6 +33,13 @@ struct U30View {
     unsigned alignment,button,state,pressed,cursor,ink,tint,background;
     unsigned wants,visible,mini,release,initialized,number,closed;
     int level;
+};
+typedef struct I36View I36View;
+struct I36View {
+    U30View view;
+    M26Value *image;
+    unsigned turns,scale,exportFormat;
+    double zoom,panx,pany,dragx,dragy;
 };
 struct U30Event {
     unsigned type,scalar,flags,key,button;

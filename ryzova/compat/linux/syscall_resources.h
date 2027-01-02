@@ -106,10 +106,15 @@ static int64_t resource_call(RyzLinuxProcess *p,unsigned int i,unsigned int righ
 {
     RyzLinuxWorld *w=p->world;const RyzFsMount *m=&w->resources->mounts[i];int error=resource_rights(p,i,rights);
     if(error)return error;
-    /* A complete V6 scan needs 65536 reads plus control calls. */
-    if(w->resource_calls>=RYZ_FS_CALLS &&
-       (w->resources->store_mib!=RYZ_STORE_MIB_V6 ||
-        i+1!=w->resources->store || w->resource_calls>=RYZ_FS_CALLS+1024U))return -28;
+    /* One full scan at 64 KiB per read plus bounded control calls.
+     * Only the designated store can use the scan extension. */
+    if(w->resource_calls>=RYZ_FS_CALLS){
+        unsigned int mib=w->resources->store_mib;
+        unsigned int extra=mib==RYZ_STORE_MIB_V8?3U*RYZ_FS_CALLS+1024U:
+                           mib==RYZ_STORE_MIB_V7?RYZ_FS_CALLS+1024U:
+                           mib==RYZ_STORE_MIB_V6?1024U:0;
+        if(i+1!=w->resources->store || w->resource_calls>=RYZ_FS_CALLS+extra)return -28;
+    }
     c->file_limit=resource_limit(w,i);
     c->entry_limit=w->large_jobs>=RYZ_APP_PROFILE && m->rights==RYZ_FS_READ?RYZ_FS_APP_ENTRIES:RYZ_VFS_NODES;
     w->resource_calls++;
@@ -165,7 +170,7 @@ int ryz_resources_install(RyzLinuxWorld *w)
        r->store_mib<2 || (r->store_mib>8 && r->store_mib!=16 &&
         r->store_mib!=RYZ_STORE_MIB_V2 && r->store_mib!=RYZ_STORE_MIB_V3 &&
        r->store_mib!=RYZ_STORE_MIB_V4 && r->store_mib!=RYZ_STORE_MIB_V5 &&
-        r->store_mib!=RYZ_STORE_MIB_V6)))return 0;
+        r->store_mib!=RYZ_STORE_MIB_V6 && r->store_mib!=RYZ_STORE_MIB_V7 && r->store_mib!=RYZ_STORE_MIB_V8)))return 0;
     if(!w->root_tree || !r->count || r->count>RYZ_FS_MOUNTS || !r->mounts || r->view_count>16U || (r->view_count && !r->views))return 0;
     mask=(1U<<r->count)-1;
     for(i=0;i<r->count;i++)if(!resource_valid_path(r->mounts[i].path) || !r->mounts[i].call || !(r->mounts[i].rights&1) || (r->mounts[i].rights&~3U))return 0;

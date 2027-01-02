@@ -86,6 +86,11 @@ cli_thread_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     CliWorker *w;
     int wait;
     if(!strcmp(f,"CreateThread"))return cli_create_thread(s,a,result);
+    if(c->current && !strcmp(f,"FreeLibraryAndExitThread")){
+        /* The main image is pinned for the lifetime of the process. */
+        if(a[0]!=s->pe.image_base)return CW_API;
+        a[0]=a[1];f="ExitThread";
+    }
     if(c->current && !strcmp(f,"ExitThread")){
         if(c->workers[c->current-1]->phase!=s->machine.plan.tls_count+1)return CW_API;
         s->machine.exited=1;s->machine.exit_code=(uint32_t)a[0];
@@ -202,8 +207,8 @@ cli_signal_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     uint64_t index=a[0]-CliSignalBase;
     CliSignal *o;
     unsigned i,n;
-    int sem=!strcmp(f,"CreateSemaphoreW");
-    if(sem || !strcmp(f,"CreateEventW")){
+    int sem=!strcmp(f,"CreateSemaphoreW") || !strcmp(f,"CreateSemaphoreA");
+    if(sem || !strcmp(f,"CreateEventW") || !strcmp(f,"CreateEventA")){
         if(a[0] || a[3] || (sem && (!(unsigned)a[2] || (unsigned)a[2]>0x7fffffff ||
            (unsigned)a[1]>(unsigned)a[2])))return cli_file_error(s,result,0,87);
         if(c->signals==CliSignals)return cli_file_error(s,result,0,8);

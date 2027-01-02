@@ -26,6 +26,19 @@
 #include "../h29/h29.h"
 #endif
 
+#ifdef H34_RUNTIME
+#include "../h34/h34.h"
+enum { MaxRows = H15MaxUsb };
+static int surveying;
+#else
+enum { MaxRows = H10Ports };
+#endif
+
+#ifdef H35_RUNTIME
+#include "../h35/h35.h"
+typedef H35Port Row;
+typedef H35Frame Inventory;
+#else
 typedef struct Row Row;
 struct Row {
 	int id, hub, port, physical, address;
@@ -37,8 +50,9 @@ typedef struct Inventory Inventory;
 struct Inventory {
 	int count;
 	int roots[128];
-	Row row[H10Ports];
+	Row row[MaxRows];
 };
+#endif
 
 static Inventory first, current;
 #ifdef H22_RUNTIME
@@ -101,7 +115,12 @@ h15record(int bus, int id, char *line)
 #ifdef H22_RUNTIME
 	/* Sibling brokers can pin their devices only after startup. */
 	r.busy = busy;
+#ifdef H34_RUNTIME
+	/* Only the survey accepts busy ports and a larger inventory. */
+	if(current.count >= MaxRows || (!surveying && ((busy && !rechecking) || current.count >= H10Ports)))
+#else
 	if((busy && !rechecking) || current.count == H10Ports)
+#endif
 #else
 	if(busy || current.count == H10Ports)
 #endif
@@ -222,7 +241,7 @@ separate(int left, int right)
 static int
 group(int *ids)
 {
-	int i, j, k, from, to, n, label[H10Ports];
+	int i, j, k, from, to, n, label[MaxRows];
 
 	memset(label, 0, sizeof label);
 	for(i = 0; i < current.count; i++){
@@ -245,6 +264,72 @@ group(int *ids)
 	}
 	return n;
 }
+
+#ifdef H34_RUNTIME
+static int
+surveyready(void)
+{
+	int i;
+
+	if(!stable())
+		return 0;
+	for(i = 1; i < 128; i++)
+		if(first.roots[i])
+			return 1;
+	return 0;
+}
+
+#ifdef H35_RUNTIME
+/* Use the survey bounds and validation, with no endpoint opens. */
+int
+h35sample(H35Frame *out)
+{
+	int ok;
+
+	surveying = 1;
+	ok = surveyready() && snapshot() && !memcmp(&first, &current, sizeof first);
+	surveying = 0;
+	if(ok)
+		*out = first;
+	return ok;
+}
+#endif
+
+/* Keep the full plan for grouping even if only one port is queried.
+ * A failed descriptor pair has local scope. A changed walk invalidates
+ * every staged observation. Never pass this plan to a supervisor. */
+int
+h34sample(H34Result *out, int details, int hub, int port)
+{
+	int i, ids[MaxRows], ok;
+	H34Port *p;
+	Row *r;
+
+	memset(out, 0, sizeof *out);
+	surveying = 1;
+	ok = 0;
+	if(!surveyready())
+		goto done;
+	group(ids);
+	out->total = first.count;
+	for(i = 0; i < first.count; i++){
+		r = first.row+i;
+		if(hub && (r->hub != hub || r->port != port))
+			continue;
+		p = out->rows+out->shown++;
+		p->hub = r->hub;
+		p->port = r->port;
+		p->group = ids[i];
+		p->busy = r->busy;
+		if(details && !p->busy)
+			p->readok = h26read(r->id, r->hub, r->port, &p->device);
+	}
+	ok = snapshot() && !memcmp(&first, &current, sizeof first);
+done:
+	surveying = 0;
+	return ok;
+}
+#endif
 
 #ifdef H26_RUNTIME
 /* Stage all rows. An unreadable descriptor or a changed port plan
@@ -416,6 +501,14 @@ h3main(int argc, char **argv)
 	char *args[3+3*H10Ports], values[3*H10Ports][8], buf[128];
 	Row *r;
 
+#ifdef H35_RUNTIME
+	if(argc == 3 && !strcmp(argv[1], "survey") && !strcmp(argv[2], "watch") && h8dedicated())
+		return h35watch();
+#endif
+#ifdef H34_RUNTIME
+	if(argc >= 2 && !strcmp(argv[1], "survey"))
+		return h34survey(argc, argv);
+#endif
 #ifdef H29_RUNTIME
 	if(argc >= 2 && !strcmp(argv[1], "watch")){
 		if((argc != 2 && (argc != 3 || strcmp(argv[2], "hardware"))) || !h8dedicated()){

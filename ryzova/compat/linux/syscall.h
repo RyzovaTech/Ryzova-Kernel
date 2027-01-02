@@ -13,7 +13,9 @@
 #define RYZ_COW_SPAN (1024U*1024U*1024U)
 #define RYZ_DEFAULT_SLOTS 3U
 #define RYZ_V5_SLOTS 4U
-#define RYZ_COW_SLOTS 8U
+#define RYZ_V6_SLOTS 8U
+#define RYZ_V7_SLOTS 16U
+#define RYZ_COW_SLOTS 32U
 #define RYZ_PROFILE_SPAN(p) ((p)==RYZ_COW_PROFILE?RYZ_COW_SPAN:((p)==RYZ_FORK_PROFILE?RYZ_FORK_SPAN:RYZ_VM_SPAN))
 #define RYZ_FORK_SPAN (512U*1024U*1024U)
 #define RYZ_VM_SPAN (256U*1024U*1024U)
@@ -43,10 +45,14 @@ typedef struct RyzLinuxFD {
     size_t offset;
 } RyzLinuxFD;
 #include "resource_fs.h"
-#define RYZ_WORLD_DESCRIPTIONS 64U
+#define RYZ_DEFAULT_DESCRIPTIONS 64U
+#define RYZ_V7_DESCRIPTIONS 128U
+#define RYZ_WORLD_DESCRIPTIONS 256U
 #define RYZ_DEFAULT_PIPES 4U
 #define RYZ_V5_PIPES 6U
-#define RYZ_WORLD_PIPES 14U
+#define RYZ_V6_PIPES 14U
+#define RYZ_V7_PIPES 30U
+#define RYZ_WORLD_PIPES 62U
 #define RYZ_LINUX_BLOCKED ((int64_t)-4096)
 typedef struct RyzLinuxPipe {
     int used;size_t head,size;
@@ -125,7 +131,8 @@ typedef struct RyzLinuxSocket {
 typedef int64_t (*RyzLinuxRandom)(void *,unsigned char *,size_t);
 #define RYZ_SHARED_ANON_PAGES 64U
 typedef struct RyzSharedPage {uint64_t identity;unsigned int refs;unsigned char bytes[4096];} RyzSharedPage;
-#define RYZ_RECORD_MAX 64U
+#define RYZ_DEFAULT_RECORDS 64U
+#define RYZ_RECORD_MAX 128U
 typedef struct RyzRecord {
     uint64_t device,inode,start,end;
     unsigned int pid,type;
@@ -149,7 +156,7 @@ typedef struct RyzLinuxWorld {
     unsigned int root_tree; /* Explicit guest root profile; never host authority. */
     uint64_t next_inode, clock,random_bytes;
     unsigned int mapped_nodes[RYZ_VFS_NODES];
-    unsigned int memory_barriers[8];
+    unsigned int memory_barriers[RYZ_COW_SLOTS];
     RyzLinuxDescription descriptions[RYZ_WORLD_DESCRIPTIONS];
     RyzLinuxPipe pipes[RYZ_WORLD_PIPES];
     RyzLinuxWatch watches[RYZ_WORLD_WATCHES];
