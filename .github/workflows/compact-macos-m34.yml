@@ -11,8 +11,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: m34-documents-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   document-reboot:
