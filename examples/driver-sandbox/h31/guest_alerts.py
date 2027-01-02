@@ -81,7 +81,7 @@ def exercise(image, output, work, url, hashes, build, monitor, storage, pause, m
     if (sum("reason=module-unavailable" in line for line in before) != 3 or
             not before[-1].startswith("H29_END ") or b"compatibility=6 pauses=0" not in driver):
         raise ValueError("module loss or restoration missing")
-    if (re.search(rb"\bh(?:7worker|11worker|31usb|32usb)\b", idle) or
+    if (re.search(rb"\bh(?:7worker|11worker|31usb|32usb|33usb)\b", idle) or
             any(re.search(rb"^warning:|^.*: suicide:", s, re.M) for s in stages+normal)):
         raise ValueError("guest warning or lingering process")
     result = dict(bootstrap=q.PIN, kernel=digest, source_kernel_tgz=hashes[0], source_h2_tgz=hashes[1])

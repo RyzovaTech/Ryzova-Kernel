@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-only
+<../h32/mkfile
+H33FLAGS=$H32FLAGS -DH33_RUNTIME
+H33USB=h25main.$O h33manager.$O h25route.$O h25groups.$O h25guard.$O h25health.$O h25policy.$O h20profiles.$O h29plan.$O h26inspect.$O h27match.$O h28diag.$O h33watch.$O h32history.$O h33reliability.$O h33follow.$O h33guide.$O h19walk.$O h19key.$O h16framework.$O h20drivers.$O h20broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+
+H33HEADERS=$H32HEADERS ../h33/h33.h
+
+h33manager.$O: $H10/manager.c $H33HEADERS
+	$CC $H33FLAGS -o $target $H10/manager.c
+
+h33watch.$O: ../h29/watch.c $H33HEADERS
+	$CC $H33FLAGS -o $target ../h29/watch.c
+
+h33reliability.$O: ../h31/reliability.c $H33HEADERS
+	$CC $H33FLAGS -o $target ../h31/reliability.c
+
+h33follow.$O: ../h32/follow.c $H33HEADERS
+	$CC $H33FLAGS -o $target ../h32/follow.c
+
+h33guide.$O: ../h33/guide.c $H33HEADERS
+	$CC $H33FLAGS -o $target ../h33/guide.c
+
+h33usb: h7worker h11worker $H33USB $H5COMMON
+	$LD -o $target $H33USB $H5COMMON
+
+clean33:V:
+	rm -f h33usb h33manager.$O h33watch.$O h33reliability.$O h33follow.$O h33guide.$O

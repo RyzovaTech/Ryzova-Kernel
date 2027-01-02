@@ -10,6 +10,9 @@
 #define snprint snprintf
 #endif
 #include "h31.h"
+#ifdef H33_RUNTIME
+#include "../h33/h33.h"
+#endif
 #ifdef H32_RUNTIME
 #include "../h32/h32.h"
 #endif
@@ -293,3 +296,11 @@ h31query(char *line)
 	}
 	return -1;
 }
+
+#ifdef H33_RUNTIME
+int
+h31skipped(void)
+{
+	return monitor.skipped;
+}
+#endif
