@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-only
+<../h34/mkfile
+H35FLAGS=$H34FLAGS -DH35_RUNTIME
+H35USB=h25main.$O h33manager.$O h25route.$O h25groups.$O h25guard.$O h25health.$O h25policy.$O h20profiles.$O h35plan.$O h34survey.$O h35monitor.$O h26inspect.$O h27match.$O h28diag.$O h33watch.$O h32history.$O h33reliability.$O h33follow.$O h33guide.$O h19walk.$O h19key.$O h16framework.$O h20drivers.$O h20broker.$O h16control.$O h9native.$O h11storage.$O h11capacity.$O h11decode.$O h11usb.$O h9port.$O h8config.$O h7session.$O h6class.$O qemumouse.$O dev.$O dump.$O parse.$O
+H35HEADERS=$H34HEADERS ../h35/h35.h
+
+h35plan.$O: ../h19/plan.c $H35HEADERS
+	$CC $H35FLAGS -o $target ../h19/plan.c
+
+h35monitor.$O: ../h35/monitor.c $H35HEADERS
+	$CC $H35FLAGS -o $target ../h35/monitor.c
+
+h35usb: h7worker h11worker $H35USB $H5COMMON
+	$LD -o $target $H35USB $H5COMMON
+
+clean35:V:
+	rm -f h35usb h35plan.$O h35monitor.$O
