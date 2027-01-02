@@ -21,6 +21,8 @@ class Desk(ca.Stage):
         def provider(k):
             if k.startswith((b'_CA', b'_kCA', b'_OBJC_CLASS_$_CA')):
                 return ca.QC
+            if k.startswith((b'_CGImageSource', b'_CGImageDestination')):
+                return b'/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO'
             if k.startswith(b'_CG'):
                 return ca.cg.CG
             if k.startswith((b'_CT', b'_kCT')):

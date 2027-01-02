@@ -154,6 +154,7 @@ done:
 #endif
         rc==0,s->count,d->count,s->screen.frames,d->starts,d->quits,d->failures,d->opens,
         d->deliveries,d->reads,d->saved,d->restored,d->version,d->pinned,d->stars,d->theme,s->screen.bytes);
+    for(i=1;i<=d->count;i++)free(d->file[i].picture);
     free(s->screen.pixels);free(s->screen.packet);free(d->canvas);free(d->paper);free(d->font);
     free(s);free(d);
     return rc;

@@ -56,6 +56,7 @@ struct Mac22 {
     uint64_t ws_imports;
     uint64_t text_imports[2];
     uint64_t graphics_imports[2];
+    unsigned image_imports;
     uint64_t framework_imports[2];
     Mac23Node *cwd;
     Mac23Task *task;
@@ -208,6 +209,7 @@ m22_errno(M20Graph *g,Mac21Word *result,uint64_t value,unsigned error)
 #include "m26_runtime.h"
 #include "m28_runtime.h"
 #include "m29_runtime.h"
+#include "m36_imageio.h"
 #include "m30_runtime.h"
 #include "m32_client.h"
 #include "m31_runtime.h"
@@ -331,7 +333,7 @@ m22_finish(Mac22 *p)
     if(p->ui)m30_finish(p);
     if(p->animation)m29_finish(p);
     if(p->text)m28_finish(p);
-    if(p->graphics)m27_finish(p);
+    if(p->graphics){i36_finish(p);m27_finish(p);}
     if(p->foundation)m26_finish(p);
     if(p->dispatch)m25_finish(p);
     if(p->ipc)m24_finish(p);

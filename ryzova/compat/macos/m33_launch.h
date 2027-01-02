@@ -14,6 +14,8 @@ unsigned ryz_ls_open(const char *file_or_url);
 unsigned ryz_ls_next(char *target,unsigned capacity);
 unsigned ryz_ls_read(void *data,unsigned capacity);
 unsigned ryz_ls_pin(unsigned pinned);
+/* Owned CGDataProviderRef for the last delivered file or picture. */
+void *ryz_ls_copy_image_provider(void);
 #ifdef __cplusplus
 }
 #endif

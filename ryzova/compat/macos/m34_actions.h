@@ -87,7 +87,7 @@ static int
 d34_edit(S33Shell *d,unsigned id)
 {
     S33File *f=d->file+id;
-    if(!id || id>d->count || f->trashed || !d34_utf8(f->data,f->bytes)){
+    if(!id || id>d->count || f->trashed || f->picture || !d34_utf8(f->data,f->bytes)){
         d->notice="Cannot edit this file";return 0;
     }
     d34_load(&d->volume->edit,id,f->revision,f->name,f->data,f->bytes);

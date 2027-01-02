@@ -31,6 +31,10 @@ m20_dependencies(M20Graph *g,int inspect)
                      (d->provider=m26_framework(d->key))!=0){
                 kind=d->provider==M26CF?"CoreFoundation":"Foundation";
                 g->frameworks++;
+            }else if(!i && g->posix && g->posix->options.graphics && m36_framework(d->key)){
+                d->provider=M36IO;
+                kind="ImageIO";
+                g->frameworks++;
             }else if(!i && g->posix && g->posix->options.graphics && m27_framework(d->key)){
                 d->provider=M27CG;
                 kind="CoreGraphics";
@@ -112,6 +116,7 @@ m20_symbol(M20Graph *g,unsigned provider,const char *name)
         if(!address)address=m31_bind(g->posix,provider,name);
         if(address)return address;
     }
+    if(provider==M36IO)return m36_bind(g->posix,name);
     if((provider==M30Kit || !provider) && g->posix && g->posix->options.appkit){
         uint64_t address=m30_bind(g->posix,provider,name);
         if(address || provider==M30Kit)return address;
