@@ -440,6 +440,114 @@ class LaunchTest(unittest.TestCase):
                 self.assertEqual(reason,self.invoke(self.work,'launch','auto',*opts,*apps,ok=False).stderr)
                 self.assertNotIn(b'ok23',reason)
 
+    def test_k24_shell_exact_vector_and_private_preview(self):
+        catalog = '--apps $; මල'
+        state = 'data dir/desk $; මල'
+        (self.d/'x24').write_bytes(dy.image(b'\xc3'))
+        (self.d/'a24').write_bytes(dy.image(dy.words(0xd65f03c0), arm=True))
+        apps = ['app\tlk.a\tEditor\ttxt,md\ted\tx24', 'app\tlk.b\tSecond\t-\t-\ta24',
+                'app\tlk.c\tThird\ttxt\t-\ta24', 'app\tlk.d\tLast\t-\t-\tx24']
+        doc = 'file\tSecret.txt\tdata dir/input'
+        for count in range(1,5):
+            (self.d/catalog).write_text('\r\n'.join([doc, *apps[:count]]))
+            cap = str(64*count)
+            opts = ['--demand','64','--mac-shell','1024','800','--memory',cap,'--',catalog]
+            for flag,mode in [('--gui','auto'),('--tty','tty'),('--capture','capture')]:
+                v = [BIN+'ryzgui',mode,BIN+'compact-macos-m8','-G','--demand','64',
+                     '--shell','1024','800','./'+catalog]
+                self.assertEqual(self.vector(flag,*opts,state), [*v,'./'+state])
+                self.assertEqual(self.vector(flag,*opts,'-',target='macintosh'), [*v,'-'])
+                plan = self.invoke(self.work,'plan','macos',flag,*opts,state).stdout.decode()
+                cpu = 'amd64' if count == 1 else 'mixed'
+                self.assertEqual(plan, f'core=1 target=macos format=catalog cpu={cpu} '
+                    f'mode=mac-shell display={mode} read=catalog libs=0 env=0 paged_mib=64 '
+                    f'apps={count} documents=1 size=1024x800 total_pages_mib={cap} memory_mib={cap} '
+                    'scope=shell-pages state=persistent args=0 check=entry\n')
+            self.invoke(self.probe,'auto','--gui',*opts[:6],str(int(cap)-1),'--',catalog,state,ok=False)
+        self.assertFalse((self.d/state).exists())
+
+    def test_k24_shell_only_accepts_foreground_catalog_grants(self):
+        (self.d/'thin24').write_bytes(dy.image(b'\xc3'))
+        (self.d/'good24').write_text('app\tlk.good\tOne\ttxt\t-\tthin24\n')
+        profile = ['--mac-shell','480','320']
+        opts = ['--gui','--demand','1',*profile]
+        paths = ['good24','-']
+        self.assertEqual(self.vector(*opts,*paths)[-2:], ['./good24','-'])
+        for extra in (profile,['--mac-profile','desktop'],['--mac-workspace','480','320'],
+                      ['--read-file','in','data dir/input'],['--read-dir','.'],['--swap','1'],
+                      ['--env','X','v'],['--stdin'],['--stream'],['--capture'],['--libs','.'],
+                      ['--dll','dll'],['--win-env','X','v'],['--win-child','tile.exe',self.pe],
+                      ['--win-child-input','in','data dir/input'],['--win-cow','x','data dir/input']):
+            for args in ([*extra,*opts],[*opts,*extra]):
+                self.invoke(self.probe,'auto',*args,*paths,ok=False)
+        for bad in (opts[1:],['--gui',*profile],['--gui','--paged','1',*profile],
+                    ['--gui','--demand','65',*profile],['--mac-shell'],['--mac-shell','480']):
+            self.invoke(self.probe,'auto',*bad,*paths,ok=False)
+        for w,h in [('479','320'),('480','319'),('1025','800'),('480','801'),('480','+320'),('0','1')]:
+            self.invoke(self.probe,'auto',*opts[:4],w,h,*paths,ok=False)
+        for bad in ([],['good24'],[*paths,'extra'],['good24',''],['good24','data dir'],
+                    ['good24','x'*1024],['good24','./good24'],['data dir','-']):
+            self.invoke(self.probe,'auto',*opts,*bad,ok=False)
+        for target in ('linux','windows','unknown'):
+            self.invoke(self.probe,target,*opts,*paths,ok=False)
+
+    def test_k24_catalog_parser_checks_all_rows_and_limits(self):
+        raw = dy.image(b'\xc3')
+        (self.d/'desk24').write_bytes(raw)
+        (self.d/'broken24').write_bytes(raw.replace(b'/usr/lib/dyld',b'/usr/lib/badd'))
+        (self.d/'fat24').write_bytes(universal([raw,dy.image(dy.words(0xd65f03c0),arm=True)]))
+        cat = self.d/'private24'
+        row = 'app\tlk.one\tOne\ttxt,md\tread\tdesk24\n'
+        doc = 'file\tKey.txt\tdata dir/input\n'
+        opts = ['auto','--tty','--demand','1','--mac-shell','480','320',str(cat),'save24']
+        for bad in ('',doc,'\x00',row+'\x00',row+' ',row+'file\tfoo\t',row+'file\t\tfoo\n',
+                    row+row, row+doc+doc.replace('Key','KEY'),row+'file\tA/B\tdata dir/input',
+                    row+'file\tPrivate\tmissing', row+'file\tX\tdata dir', row+doc+'\r\r',
+                    row+'volume\tA\tB\tstore',row+'folder\tDir\t.',row+'font\tcustom.ttf',
+                    row+'app\tONE\tOther\t-\t-\tdesk24',row.replace('txt,md','txt,,md'),
+                    row.replace('txt,md','txt,'),row.replace('One','.'),row.replace('One','x'*32),
+                    row.replace('desk24','desk24\tfield'),row.replace('desk24','-name'),
+                    row.replace('lk.one','bad id'),row.replace('One','hi\nworld'),
+                    row.ljust(32769,'\n'),row+''.join(f'file\td{i}\tdata dir/input\n' for i in range(33)),
+                    ''.join(f'app\tlk.{i}\tApp{i}\t-\t-\tdesk24\n' for i in range(5)),
+                    *(row+'app\tlk.two\tTwo\t-\t-\t'+x for x in
+                      ('broken24','fat24','missing',self.pe,self.elf,'a'*512))):
+            cat.write_bytes(bad.encode())
+            err = self.invoke(self.work,'plan',*opts,ok=False).stderr
+            self.assertEqual(err,self.invoke(self.work,'launch',*opts,ok=False).stderr)
+            self.assertNotIn(b'private24',err)
+        cat.write_text((row+''.join(f'file\td{i}\tdata dir/input\n' for i in range(32))).ljust(32768,'\n'))
+        self.assertIn(b'documents=32',self.invoke(self.work,'plan',*opts).stdout)
+        self.assertFalse((self.d/'save24').exists())
+
+    def test_k24_snapshots_and_checkpoint_are_separate(self):
+        (self.d/'image24').write_bytes(dy.image(b'\xc3'))
+        cat = self.d/'catalog24'
+        cat.write_text('app\tl.a\tOne\t-\t-\timage24\nfile\tNote\tsnapshot24\n')
+        opts = ['auto','--capture','--demand','2','--mac-shell','480','320',cat.name]
+        snapshot = self.d/'snapshot24'
+        snapshot.write_bytes(b'')
+        self.invoke(self.probe,*opts,'./snapshot24',ok=False)
+        snapshot.write_bytes(b'a'*4095)
+        self.invoke(self.probe,*opts,'-')
+        snapshot.write_bytes(b'a'*4096)
+        self.invoke(self.probe,*opts,'-',ok=False)
+        snapshot.write_bytes(b'a')
+        state = self.d/'record24'
+        for size in (1,191,385):
+            state.write_bytes(b'x'*size)
+            self.invoke(self.probe,*opts,state,ok=False)
+            self.assertEqual(state.read_bytes(),b'x'*size)
+        state.write_bytes(b'')
+        self.invoke(self.probe,*opts,state)
+        alias = self.d/'alias24'
+        alias.symlink_to(state)
+        self.invoke(self.probe,*opts,alias,ok=False)
+        alias.unlink()
+        alias.hardlink_to(state)
+        self.invoke(self.probe,*opts,state,ok=False)
+        self.assertEqual(state.read_bytes(),b'')
+
     def test_memory_accounting_and_virtual_ranges(self):
         self.invoke(self.memory)
 

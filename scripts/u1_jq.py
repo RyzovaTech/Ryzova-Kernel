@@ -390,7 +390,9 @@ def main(image):
                    'K21_L24_OK', 'K21_H28_OK',
                    'K22_PLAN_OK', 'K22_POINTER_OK', 'K22_REFUSAL_OK', 'K22_UTF8_OK', 'K22_PAD_OK',
                    'K23_REFUSAL_OK', 'K23_PLAN_OK', 'K23_CLOSED_OK',
-                   'K23_IPC_OK', 'K23_MIXED_OK', 'K23_FOUR_OK'):
+                   'K23_IPC_OK', 'K23_MIXED_OK', 'K23_FOUR_OK',
+                   'K24_REFUSAL_OK', 'K24_PLAN_OK', 'K24_OPEN_OK',
+                   'K24_RESTORE_OK', 'K24_VOLATILE_OK'):
         if not re.search(rb'(?m)^' + marker.encode() + rb'\r?$', log):
             raise ValueError('missing combined launch evidence: ' + marker)
     if not re.search(rb'(?m)^C9_ADAPTER_OK\r?$', log):

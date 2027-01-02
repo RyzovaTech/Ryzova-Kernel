@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Enter the M33 shell through Core. No preview or refusal may create state.
+shell24=(--demand 2 --mac-shell 480 320)
+if(ryz plan $shell24 apps24 desk24) exit k24display
+if(ryz plan --tty --memory 1 $shell24 apps24 desk24) exit k24budget
+if(ryz plan --gui --read-dir . $shell24 apps24 desk24) exit k24grant
+if(ryz open --capture $shell24 bad24 desk24 <keys24 >deny24 >[2]deny24.log) exit k24bad
+! test -s deny24 && ! test -f desk24 && grep -s 'thin shell Mach-O' deny24.log && echo K24_REFUSAL_OK || exit k24admission
+
+ryz plan --gui --memory 2 $shell24 apps24 desk24 >plan24 || exit k24preview
+grep -s 'mode=mac-shell display=auto read=catalog .*apps=1 documents=1 size=480x320 total_pages_mib=2 memory_mib=2 scope=shell-pages state=persistent' plan24 || exit k24pages
+if(grep -s 'apps24|Reader|Island|desk24' plan24) exit k24privacy
+! test -f desk24 && echo K24_PLAN_OK || exit k24created
+
+# Favorite Island.txt and open its associated bundle. Compare both state
+# slots to the independent M33 encoder and the frame to its frozen digest.
+ryz open --capture --memory 2 $shell24 apps24 desk24 <keys24 >first24.ppm >[2]first24.log || { cat first24.log; exit k24open }
+grep -s '^W10_CAPTURE frames=3 size=480x320$' first24.log && cmp expected24.state desk24 || exit k24save
+sha1sum -2 256 first24.ppm | grep -s 92e3d46feadde7cbb771017f51f77c05de3ebcdcfcae0ff590684e5dcf227337 && echo K24_OPEN_OK || exit k24raster
+
+# Fresh process, no keystrokes. One frame must reproduce the same pixels.
+ryz open --capture $shell24 apps24 desk24 </dev/null >again24.ppm >[2]again24.log || { cat again24.log; exit k24restore }
+grep -s '^W10_CAPTURE frames=1 size=480x320$' again24.log && cmp first24.ppm again24.ppm && cmp expected24.state desk24 && echo K24_RESTORE_OK || exit k24again
+ryz open --capture $shell24 apps24 - <keys24 >once24.ppm >[2]once24.log || { cat once24.log; exit k24volatile }
+! test -f ./- && cmp first24.ppm once24.ppm && cmp expected24.state desk24 && echo K24_VOLATILE_OK || exit k24persist

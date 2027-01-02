@@ -44,6 +44,8 @@ See [K22](TOS1-K22.md) for interactive desktop launch, terminal input and captur
 
 See [K23](TOS1-K23.md) for a shared desktop with two to four Mach-O clients and a combined page budget.
 
+See [K24](TOS1-K24.md) for Finder, Dock, trusted app catalogs and desktop session restore.
+
 See [K5](TOS1-K5.md) for bounded AMD64 instruction grouping and reproducible benchmarks.
 
 ## K0 · Audit and ownership

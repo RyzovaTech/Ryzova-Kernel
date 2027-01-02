@@ -7,6 +7,7 @@ struct CorePlan {
 	WorkImage image;
 	char path[WorkPath+2];
 	char *width, *height;
+	int shell, apps, documents;
 	char peer[MacClients-1][WorkPath+2];
 	char *display, *dir, *alias, *file, *libs, *pages, *key, *value;
 	Dependencies *objects;
@@ -96,10 +97,10 @@ coretext(char *value, int capacity)
 	return 1;
 }
 
-/* W28 folds only ASCII letters. Valid UTF-8 has one encoding per scalar,
+/* W28 and M33 fold only ASCII letters. Valid UTF-8 has one encoding per scalar,
  * so non-ASCII name bytes must match exactly. */
 static int
-winnameequal(char *a, char *b)
+coreequal(char *a, char *b)
 {
 	int x, y;
 
@@ -114,6 +115,8 @@ winnameequal(char *a, char *b)
 	return 1;
 }
 
+#include "macshell.h"
+
 static char*
 winentry(CorePlan *p, char *name, char *value)
 {
@@ -124,7 +127,7 @@ winentry(CorePlan *p, char *name, char *value)
 	if(!*name || strchr(name, '=') || !coretext(name, 64) || !coretext(value, 256))
 		return "invalid Windows setting";
 	for(i=0; i<p->nenv; i++)
-		if(winnameequal(name, p->winname[i]))
+		if(coreequal(name, p->winname[i]))
 			return "duplicate Windows setting";
 	p->winname[i] = name;
 	p->winvalue[i] = value;
@@ -172,7 +175,7 @@ coreparse(CorePlan *p, int argc, char **argv)
 			p->childname = argv[++i];
 			p->child = argv[++i];
 			v = p->childname;
-			if(!cowalias(v) || strlen(v)<5 || !winnameequal(v+strlen(v)-4, ".exe"))
+			if(!cowalias(v) || strlen(v)<5 || !coreequal(v+strlen(v)-4, ".exe"))
 				return "invalid Windows child basename";
 		}else if(!strcmp(s, "--win-child-input")){
 			if(p->file || i+2 >= argc)
@@ -197,9 +200,10 @@ coreparse(CorePlan *p, int argc, char **argv)
 			p->file = argv[++i];
 			if(!corename(p->alias, 0))
 				return "invalid read-only guest basename";
-		}else if(!strcmp(s, "--mac-workspace")){
+		}else if(!strcmp(s, "--mac-workspace") || !strcmp(s, "--mac-shell")){
 			if(p->macprofile || i+2 >= argc)
-				return "expected one --mac-workspace WIDTH HEIGHT without --mac-profile";
+				return "expected one desktop mode and WIDTH HEIGHT without --mac-profile";
+			p->shell = !strcmp(s, "--mac-shell");
 			p->macprofile = maclevel("desktop");
 			p->width = argv[++i];
 			p->height = argv[++i];
@@ -352,7 +356,7 @@ corecheck(CorePlan *p, char *requested)
 		   p->display || p->libs || p->dir || p->key || p->input || p->stream ||
 		   p->pages || p->memory || p->macprofile || (p->file && !p->wincow && !p->childinput))
 			return "Windows grants require a standalone AMD64 Windows CLI";
-		if(p->childinput && (!p->child || winnameequal(p->alias, p->childname) ||
+		if(p->childinput && (!p->child || coreequal(p->alias, p->childname) ||
 		   strlen(p->file) >= WorkPath || !winsource(p->file, 65536)))
 			return "expected a distinct child input of at most 65536 bytes with --win-child";
 		if(p->child && (p->wincow || !winchildimage(p->child)))
@@ -529,7 +533,7 @@ corevector(CorePlan *p, char ***result)
 			v[n++] = p->swap;
 		}
 		if(p->width){
-			v[n++] = "--workspace";
+			v[n++] = p->shell ? "--shell" : "--workspace";
 			v[n++] = p->width;
 			v[n++] = p->height;
 		}else if(p->macprofile){
@@ -661,6 +665,13 @@ coreprepare(CorePlan *p, int argc, char **argv, char ***result)
 	err = coreparse(p, argc-1, argv+1);
 	if(err)
 		return err;
+	/* M33 takes a catalog and a checkpoint path, not an image argv. */
+	if(p->shell){
+		err = macshell(p, argv[0]);
+		if(err)
+			return err;
+		return corevector(p, result);
+	}
 	err = openimage(&p->image, p->path);
 	if(err)
 		return err;
@@ -684,6 +695,14 @@ corelaunch(int argc, char **argv, int preview)
 		return err;
 	if(preview){
 		/* Only fixed tokens, validated numbers and counts. No paths or argv. */
+		if(p.shell){
+			workprint("core=1 target=macos format=catalog cpu=%s mode=mac-shell display=%s read=catalog libs=0 env=0 paged_mib=%d apps=%d documents=%d size=%sx%s total_pages_mib=%d%s%s scope=shell-pages state=%s args=0 check=entry\n",
+				p.image.cpu, p.display, p.page_mib, p.apps, p.documents, p.width, p.height,
+				p.page_mib*p.apps, p.memory ? " memory_mib=" : "", p.memory ? p.memory : "",
+				!strcmp(p.peer[0], "-") ? "volatile" : "persistent");
+			free(v);
+			return 0;
+		}
 		if(p.width){
 			workprint("core=1 target=macos format=Mach-O64 cpu=%s mode=mac-workspace display=%s read=none libs=0 env=0 paged_mib=%d clients=%d size=%sx%s total_pages_mib=%d%s%s scope=workspace-pages mac_profile=desktop args=0 check=entry\n",
 				p.image.cpu, p.display, p.page_mib, p.argc+1, p.width, p.height,

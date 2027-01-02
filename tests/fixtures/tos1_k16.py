@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build the K16 through K23 offline workloads for the same source-built pc64 guest."""
+"""Build the K16 through K24 offline workloads for the same source-built pc64 guest."""
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +14,7 @@ from tos1_k20 import inputs as inputs20
 from tos1_k21 import inputs as inputs21
 from tos1_k22 import inputs as inputs22
 from tos1_k23 import inputs as inputs23
+from tos1_k24 import inputs as inputs24
 from compact_windows_w24_outputs import EXPECTED, fixture
 from compact_windows_w25_results import fixture as copy_client, OUT, ERR
 from compact_windows_w26_views import fixture as mapped_editor, INPUT, EXPECTED as EDITED, PATCH
@@ -61,7 +62,7 @@ def build(archive):
             subprocess.run(['cc', *FLAGS, 'tests/fixtures/compact_process_start.S',
                             'tests/fixtures/'+source, '-o', work/name], cwd=ROOT, check=True)
             out.add(work/name, name)
-        for inputs in (inputs19, inputs20, inputs21, inputs22, inputs23):
+        for inputs in (inputs19, inputs20, inputs21, inputs22, inputs23, inputs24):
             for name in inputs(work):
                 out.add(work/name, name)
         program, output = foundation()
