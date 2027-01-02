@@ -6,7 +6,8 @@ static const char *b32_classes[]={"NSPasteboard","NSWorkspace","NSRunningApplica
 static const char *b32_calls[]={
     "_ryz_ws_app_id","_ryz_ws_apps","_ryz_ws_frontmost","_ryz_ws_activate","_ryz_ws_hide",
     "_ryz_ws_publish","_ryz_ws_lookup","_ryz_ws_send","_ryz_ws_receive",
-    "_ryz_ls_resolve","_ryz_ls_launch","_ryz_ls_open","_ryz_ls_next","_ryz_ls_read","_ryz_ls_pin"
+    "_ryz_ls_resolve","_ryz_ls_launch","_ryz_ls_open","_ryz_ls_next","_ryz_ls_read","_ryz_ls_pin",
+    "_ryz_ls_copy_image_provider"
 };
 #define B32Count (sizeof b32_calls/sizeof b32_calls[0])
 #define M32Base (M31Base+4096)

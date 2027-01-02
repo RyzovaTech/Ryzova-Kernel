@@ -106,6 +106,9 @@ u30_action(M20Graph *g,uint64_t target,uint64_t selector,M26Value *sender)
     if(o==ui->app && (!strcmp(name,"stop:") || !strcmp(name,"terminate:"))){
         ui->running=0;
         if(!strcmp(name,"terminate:"))ui->active=0;
+    }else if(m26_as(o,F36View)){
+        if(!i36_action((I36View *)o->bytes,name))return 0;
+        if(u30_window(o))u30_focus(ui,u30_window(o),o);
     }else if(m26_as(o,F35Text)){
         if(!t35_action(g,(T35View *)o->bytes,name))return 0;
         if(u30_window(o))u30_focus(ui,u30_window(o),o);
@@ -182,6 +185,12 @@ u30_keyboard(M20Graph *g,M26Value *w,U30Event *e)
     if(ch==27)return u30_focus(ui,w,NULL);
     if(!o || u30_window(o)!=w || !u30_data(o)->enabled)return 1;
     v=u30_data(o);
+    if(o->kind==F36View){
+        const char *action=ch=='+' || ch=='='?"zoomIn:":ch=='-'?"zoomOut:":
+            ch=='0'?"zoomToFit:":ch=='1'?"actualSize:":ch=='r'?"rotateRight:":ch=='l'?"rotateLeft:":NULL;
+        if(ch=='p' || ch=='j')((I36View *)v)->exportFormat=ch=='p'?I36PNG:I36JPEG;
+        return !action || i36_action((I36View *)v,action);
+    }
     if(ch==13 || ch==10 || (ch==32 && o->kind==F30Button))return u30_activate(g,o);
     if(ui->desktop && o->kind==F30Field){
         if(e->flags&(M31Command|M31Control))return 1;
@@ -250,6 +259,7 @@ u30_mouse(M20Graph *g,M26Value *w,U30Event *e)
         v->dirty=1;
         return e->type!=U30Up || !inside || u30_activate(g,o);
     }
+    if(o->kind==F36View)return i36_mouse((I36View *)v,e);
     if(o->kind==F35Text){
         if(!u30_convert(NULL,o,p))return 0;
         return t35_mouse((T35View *)v,p,e);

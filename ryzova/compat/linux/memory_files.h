@@ -106,7 +106,11 @@ unsigned int ryz_memory_slots(unsigned int profile,const RyzFsResources *resourc
     if(profile==RYZ_COW_PROFILE && resources && span){
         if(resources->store_mib==RYZ_STORE_MIB_V5 && span<=RYZ_COW_SPAN/RYZ_V5_SLOTS)
             return RYZ_V5_SLOTS;
-        if(resources->store_mib==RYZ_STORE_MIB_V6 && span<=RYZ_COW_SPAN/RYZ_COW_SLOTS)
+        if(resources->store_mib==RYZ_STORE_MIB_V6 && span<=RYZ_COW_SPAN/RYZ_V6_SLOTS)
+            return RYZ_V6_SLOTS;
+        if(resources->store_mib==RYZ_STORE_MIB_V7 && span<=RYZ_COW_SPAN/RYZ_V7_SLOTS)
+            return RYZ_V7_SLOTS;
+        if(resources->store_mib==RYZ_STORE_MIB_V8 && span<=RYZ_COW_SPAN/RYZ_COW_SLOTS)
             return RYZ_COW_SLOTS;
     }
     return RYZ_DEFAULT_SLOTS;

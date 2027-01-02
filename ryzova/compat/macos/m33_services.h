@@ -124,6 +124,11 @@ s33_service(B32Server *s,unsigned id,B32Record *q)
     case S33Read:
         if(!a->current)break;
         f=d->file+a->current;
+        if(f->picture){
+            if(!q->b || q->a!=f->pictureBytes){v=f->pictureBytes;break;}
+            d->reads++;
+            return b32_reply(c,f->pictureBytes,0,0,f->picture,f->pictureBytes);
+        }
         if(q->a<f->bytes){v=f->bytes;break;}
         d->reads++;
         return b32_reply(c,f->bytes,0,0,f->data,f->bytes);

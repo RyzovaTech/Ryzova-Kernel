@@ -24,6 +24,8 @@ static int resource_cli_mib(ResourceCLI *c,const char *value)
     if(!strcmp(value,"1152")){c->resources.store_mib=RYZ_STORE_MIB_V4;return 1;}
     if(!strcmp(value,"2304")){c->resources.store_mib=RYZ_STORE_MIB_V5;return 1;}
     if(!strcmp(value,"4608")){c->resources.store_mib=RYZ_STORE_MIB_V6;return 1;}
+    if(!strcmp(value,"9216")){c->resources.store_mib=RYZ_STORE_MIB_V7;return 1;}
+    if(!strcmp(value,"18432")){c->resources.store_mib=RYZ_STORE_MIB_V8;return 1;}
     if(!strcmp(value,"16")){c->resources.store_mib=16;return 1;}
     if(value[0]<'2' || value[0]>'8' || value[1])return 0;
     c->resources.store_mib=(unsigned int)(value[0]-'0');
@@ -34,11 +36,11 @@ static int resource_cli_mib(ResourceCLI *c,const char *value)
 static int resource_cli_volume_valid(ResourceCLI *c)
 {
     unsigned int mib=c->resources.store_mib;
-    if(c->wait_volume==2 && mib!=RYZ_STORE_MIB_V4 && mib!=RYZ_STORE_MIB_V5 && mib!=RYZ_STORE_MIB_V6)return 0;
+    if(c->wait_volume==2 && mib!=RYZ_STORE_MIB_V4 && mib!=RYZ_STORE_MIB_V5 && mib!=RYZ_STORE_MIB_V6 && mib!=RYZ_STORE_MIB_V7 && mib!=RYZ_STORE_MIB_V8)return 0;
     if(c->cache_volume && (!c->volume || mib<RYZ_STORE_MIB_V3))return 0;
     if(!c->volume)return !c->wait_volume && mib<RYZ_STORE_MIB_V2;
     return mib==16 || mib==RYZ_STORE_MIB_V2 || mib==RYZ_STORE_MIB_V3 ||
-           mib==RYZ_STORE_MIB_V4 || mib==RYZ_STORE_MIB_V5 || mib==RYZ_STORE_MIB_V6;
+           mib==RYZ_STORE_MIB_V4 || mib==RYZ_STORE_MIB_V5 || mib==RYZ_STORE_MIB_V6 || mib==RYZ_STORE_MIB_V7 || mib==RYZ_STORE_MIB_V8;
 }
 /* The lock is a launcher resource, never a guest descriptor. Only one
  * mount may be writable. Readers using this option serialize too. */

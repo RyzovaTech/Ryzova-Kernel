@@ -67,7 +67,7 @@ class PagedCLI(unittest.TestCase):
         blob = pe(bytes.fromhex('31c0 0fa2 c3'))
         self.assertIn(b'status=ok ',self.run_pe(blob,expected=1).stderr)
         self.run_pe(blob,cli=False,expected=7)
-        self.run_pe(pe(bytes.fromhex('b801000000 0fa2 89d0 3500000006 c3')))
+        self.run_pe(pe(bytes.fromhex('b801000000 0fa2 89d0 3500800006 c3')))
 
     def test_integer_and_sse2(self):
         for code, value in [

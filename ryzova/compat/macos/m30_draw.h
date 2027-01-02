@@ -101,6 +101,7 @@ u30_paint(M20Graph *g,M26Value *o)
     a[2]=(unsigned)height+(height>(unsigned)height);
     a[3]=8;a[4]=4*a[1];
     if(!u30_charge(ui,(unsigned)(a[1]*a[2])))return 0;
+    if(o->kind==F36View)return i36_paint(ui,(I36View *)v,s,(unsigned)a[1],(unsigned)a[2]);
     space=q27_new(q,QSpace,0);
     if(!space)return 0;
     space->info=3;

@@ -3,6 +3,7 @@
 #include "m35_edit.h"
 #include "m30_views.h"
 #include "m30_windows.h"
+#include "m36_preview.h"
 #include "m30_draw.h"
 #include "m30_events.h"
 #include "m30_controls.h"
@@ -208,7 +209,7 @@ m30_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
         *r=M30ID(cls);
         return 1;
     }
-    if(a[0]>=M30ID(F30App) && a[0]<=M30ID(F35Text) && !(a[0]%16))
+    if(a[0]>=M30ID(F30App) && a[0]<=M30ID(F36View) && !(a[0]%16))
         cls=F30App+(unsigned)((a[0]-M30ID(F30App))/16);
     if(cls && (!strcmp(op,"_objc_alloc") || !strcmp(op,"_objc_alloc_init")))
         ok=m26_result(ui->f,u30_new(g,cls),r,0);
@@ -232,6 +233,7 @@ m30_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
             return 1;
         }
         if(cls)ok=u30_factory(g,cls,sel,a+2,r);
+        else if(kind==F36Image)ok=i36_image_msg(g,o,sel,a+2,r);
         else if(kind==F30App)ok=u30_app_msg(g,sel,a+2,r,&drain);
         else if(u30_view(o) || kind==F30Window)ok=u30_message(g,o,sel,a+2,r);
         else if(kind==F30Color && !strcmp(sel,"CGColor")){

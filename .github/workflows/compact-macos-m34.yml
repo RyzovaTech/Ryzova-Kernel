@@ -1,10 +1,15 @@
-name: Compact macOS M34 and M35 document persistence
+name: Compact macOS M34 through M36 document and image persistence
 on:
   pull_request:
     paths:
-      - 'ryzova/compat/macos/m3[012345]*'
+      - 'ryzova/compat/macos/m3[0123456]*'
       - 'ryzova/compat/macos/m21*'
-      - 'ryzova/compat/macos/m26_types.h'
+      - 'ryzova/compat/macos/m26*.h'
+      - 'ryzova/compat/macos/m22_runtime.h'
+      - 'ryzova/compat/macos/m20_link.h'
+      - 'scripts/compact_macos_m36*.py'
+      - 'tests/fixtures/tos1_m36_pixels.c'
+      - 'tests/test_tos1_m36_images.py'
       - 'ryzova/compat/macos/m20_demand.h'
       - 'ryzova/compat/macos/m8_start.c'
       - 'scripts/compact_macos_m35*.py'
@@ -33,6 +38,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_tos1_m34_documents.py -v
       - name: Exercise TextEdit and rich clipboard transfers
         run: python3 -m unittest discover -s tests -p test_tos1_m35_textview.py -v
+      - name: Exercise ImageIO, PNG, JPEG and Preview
+        run: python3 -m unittest discover -s tests -p test_tos1_m36_images.py -v
       - uses: actions/cache/restore@v4
         with:
           path: 9front.qcow2.gz

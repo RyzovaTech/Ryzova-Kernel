@@ -245,7 +245,47 @@ imports(Scale *s,uint32_t va,uint32_t bytes,int delay)
             if((!delay && memcmp(iat,thunk,8)) || (!hint && rd_u64(iat)))return CW_HEADER;
             if(!hint)break;
             if(s->slots==SSlots)return CW_BOUNDS;
-            if(s->cli && !delay && !strcmp(module,"oleaut32.dll") &&
+            if(s->cli && !delay && !strcmp(module,"ws2_32.dll") &&
+               (hint>>16)==(UINT64_C(1)<<47)){
+                /* Resolution does not grant a service. Calls still pass
+                 * through the CLI policy, with no host sockets. */
+                switch((unsigned)(hint&65535)){
+                case 1:strcpy(name,"accept");break;
+                case 2:strcpy(name,"bind");break;
+                case 3:strcpy(name,"closesocket");break;
+                case 4:strcpy(name,"connect");break;
+                case 5:strcpy(name,"getpeername");break;
+                case 6:strcpy(name,"getsockname");break;
+                case 7:strcpy(name,"getsockopt");break;
+                case 8:strcpy(name,"htonl");break;
+                case 9:strcpy(name,"htons");break;
+                case 10:strcpy(name,"ioctlsocket");break;
+                case 11:strcpy(name,"inet_addr");break;
+                case 12:strcpy(name,"inet_ntoa");break;
+                case 13:strcpy(name,"listen");break;
+                case 14:strcpy(name,"ntohl");break;
+                case 15:strcpy(name,"ntohs");break;
+                case 16:strcpy(name,"recv");break;
+                case 17:strcpy(name,"recvfrom");break;
+                case 18:strcpy(name,"select");break;
+                case 19:strcpy(name,"send");break;
+                case 20:strcpy(name,"sendto");break;
+                case 21:strcpy(name,"setsockopt");break;
+                case 22:strcpy(name,"shutdown");break;
+                case 23:strcpy(name,"socket");break;
+                case 51:strcpy(name,"gethostbyaddr");break;
+                case 52:strcpy(name,"gethostbyname");break;
+                case 55:strcpy(name,"getservbyname");break;
+                case 56:strcpy(name,"getservbyport");break;
+                case 57:strcpy(name,"gethostname");break;
+                case 111:strcpy(name,"WSAGetLastError");break;
+                case 112:strcpy(name,"WSASetLastError");break;
+                case 115:strcpy(name,"WSAStartup");break;
+                case 116:strcpy(name,"WSACleanup");break;
+                case 151:strcpy(name,"__WSAFDIsSet");break;
+                default:return CW_UNSUPPORTED;
+                }
+            }else if(s->cli && !delay && !strcmp(module,"oleaut32.dll") &&
                (hint>>16)==(UINT64_C(1)<<47)){
                 switch((unsigned)(hint&65535)){
                 case 2:strcpy(name,"SysAllocString");break;
@@ -627,12 +667,20 @@ dispatch(Scale *s)
     unsigned i;
     ScaleSlot *slot;
     int id,rc=CW_OK;
+    if(s->cli && m->ip==CliOnceReturn)return cli_once_return(s);
     if(s->cli && m->ip==CW_CRT_RETURN)return cli_crt_next(s,1);
-    if(offset>=32U*SSlots || offset%16)return CW_API;
-    i=(unsigned)(offset/16)%SSlots;
-    if(i>=s->slots || (sp&15)!=8 || sp<m->stack_base+2*SPage ||
+    if(offset%16)return CW_API;
+    if(s->cli && m->ip>=CliDynamicBase && (m->ip-CliDynamicBase)/16<s->cli->dynamic_count){
+        i=(unsigned)((m->ip-CliDynamicBase)/16);
+        slot=&s->cli->dynamic[i];
+    }else{
+        if(offset>=32U*SSlots)return CW_API;
+        i=(unsigned)(offset/16)%SSlots;
+        if(i>=s->slots)return CW_ABI;
+        slot=&s->imports[i];
+    }
+    if((sp&15)!=8 || sp<m->stack_base+2*SPage ||
        sp>m->initial_sp || !transfer(s,sp,frame,40,CW_R))return CW_ABI;
-    slot=&s->imports[i];
     if(slot->lazy){
         ryz_w14_section_t *d;
         ryz_w15_frame_t *f;
@@ -800,6 +848,7 @@ launchscale(Scale *s,int argc,char **argv)
             if(!s->cli)return CW_MEMORY;
         }
         else if(s->cli && !strcmp(argv[i],"-mt") && !s->cli->mt)s->cli->mt=1;
+        else if(s->cli && !strcmp(argv[i],"-disk-stdio") && !s->cli->disk_stdio)s->cli->disk_stdio=1;
         else if(s->cli && !strcmp(argv[i],"-large") && !s->cli->large)s->cli->large=1;
         else if(s->cli && !strcmp(argv[i],"-child") && i+2<argc && !alias){
             alias=argv[++i];

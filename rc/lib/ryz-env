@@ -52,6 +52,7 @@ fn ryz-help {
 		echo 'ryz gui IMAGE [ARGS...] (foreground W10 app, Ctrl-Q closes)'
 		echo 'ryz gui --demand MIB --mac-profile desktop MACH-O [ARGS...]'
 		echo 'ryz gui --demand MIB --mac-workspace WIDTH HEIGHT APP APP [APP [APP]]'
+		echo 'ryz gui --demand MIB --mac-shell WIDTH HEIGHT CATALOG STATE'
 	case proc
 		echo 'ryz proc start [OPTIONS] IMAGE [ARGS...] (print a background job ID)'
 		echo 'ryz proc hold [OPTIONS] IMAGE [ARGS...] (wait for resume before exec)'
@@ -64,6 +65,7 @@ fn ryz-help {
 	case plan
 		echo 'ryz plan [OPTIONS] IMAGE [ARGS...] (show runtime and grants without launching)'
 		echo 'ryz plan --gui --demand MIB --mac-workspace WIDTH HEIGHT APP APP [APP [APP]]'
+		echo 'ryz plan --gui --demand MIB --mac-shell WIDTH HEIGHT CATALOG STATE'
 	case open
 		echo 'ryz open [OPTIONS] [--] IMAGE [ARGS...]'
 		echo 'Use --memory MIB before IMAGE to cap guest arenas or paged Linux frames.'
@@ -84,6 +86,8 @@ fn ryz-help {
 		echo 'Display modes are foreground only. No file or stdin grants. Capture writes the last complete P6 frame.'
 		echo 'ryz open (--gui | --tty | --capture) --demand MIB --mac-workspace WIDTH HEIGHT APP APP [APP [APP]]'
 		echo 'Share one desktop between 2 to 4 Mach-O clients. Each gets 1 to 64 MiB of pages. --memory caps their sum.'
+		echo 'ryz open (--gui | --tty | --capture) --demand MIB --mac-shell WIDTH HEIGHT CATALOG STATE'
+		echo 'Finder and Dock for 1 to 4 apps. Use a trusted app/file catalog and a dedicated state file or - for a volatile session.'
 		echo 'ryz open --win-child NAME.exe FILE [--win-child-input NAME FILE] [--win-env NAME VALUE] PE [ARGS...]'
 		echo 'One named Windows child image. Optional read-only child snapshot up to 65536 bytes.'
 		echo 'ryz open --win-env NAME VALUE [--win-env NAME VALUE ...] [--win-cow NAME FILE] PE [ARGS...]'
