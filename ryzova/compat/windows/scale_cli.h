@@ -15,7 +15,18 @@ struct CliBlock {
 typedef struct CliInputs CliInputs;
 typedef struct CliChildren CliChildren;
 typedef struct CliWorker CliWorker;
-enum { CliWorkers=8 };
+enum { CliWorkers=8, CliSignals=64, CliQuantum=32768 };
+typedef struct CliTask CliTask;
+struct CliTask {
+    CwMachine saved;
+    ryz_w16_teb_t teb,fiber;
+    uint64_t wait;
+    unsigned suspended,steps;
+};
+typedef struct CliSignal CliSignal;
+struct CliSignal {
+    unsigned kind,count,limit;
+};
 #define CliCrtBase (CliVmBase-65536)
 enum { CliCrtSize=24576,CliCrtIO=64,CliCrtArg=512,CliCrtEnv=5120,CliExitSlots=128 };
 typedef struct CliCrt CliCrt;
@@ -28,6 +39,9 @@ struct Cli {
     CliCrt crt;
     CliWorker *workers[CliWorkers];
     unsigned started,current,pending,joins;
+    unsigned mt,large,ticks,switches,blocks_waited,wakes,signals,events,semaphores;
+    CliTask tasks[CliWorkers+1];
+    CliSignal objects[CliSignals];
     unsigned char tls_template[SPage];
     CliInputs *files;
     CliChildren *children;
@@ -267,6 +281,9 @@ cli_heap(Scale *s,char *name,uint64_t *a,uint64_t *result)
     return cli_allocate(s,name,a,result,0);
 }
 
+static int cli_block(Cli *,uint64_t);
+static unsigned cli_wake(Cli *,uint64_t,int);
+
 static int
 cli_lock(Scale *s,char *f,uint64_t at)
 {
@@ -284,12 +301,23 @@ cli_lock(Scale *s,char *f,uint64_t at)
         if(!transfer(s,at,b,sizeof b,CW_W))return CW_MEMORY;
         c->locks[empty].at=at;
     }else if(i==128)return CW_API;
-    else if(c->locks[i].depth && c->locks[i].owner!=c->current)return CW_API;
+    else if(c->locks[i].depth && c->locks[i].owner!=c->current){
+        if(c->mt && f[0]=='E')return cli_block(c,at);
+        return CW_API;
+    }
     else if(f[0]=='E'){
         c->locks[i].owner=c->current;
         c->locks[i].depth++;
     }
-    else if(f[0]=='L' && c->locks[i].depth)c->locks[i].depth--;
+    else if(f[0]=='L' && c->locks[i].depth){
+        if(--c->locks[i].depth==0 && c->mt){
+            unsigned next=cli_wake(c,at,0);
+            if(next){
+                c->locks[i].depth=1;
+                c->locks[i].owner=next-1;
+            }
+        }
+    }
     else if(f[0]=='D' && !c->locks[i].depth)c->locks[i].at=0;
     else return CW_API;
     return CW_OK;
@@ -585,6 +613,10 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
     }
     if(!strcmp(slot->module,"msvcrt.dll"))return cli_msvcrt(s,f,a,result);
     if(strcmp(slot->module,"kernel32.dll"))return CW_UNIMPLEMENTED;
+    if(s->cli->mt){
+        int rc=cli_signal_call(s,f,a,result);
+        if(rc!=CW_UNIMPLEMENTED)return rc;
+    }
     if(s->cli->started || !strcmp(f,"CreateThread")){
         int rc=cli_thread_call(s,f,a,result);
         if(rc!=CW_UNIMPLEMENTED)return rc;
@@ -639,7 +671,7 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
     else if(!strcmp(f,"GetVersion"))*result=s->win.peb.os_major_version;
     else if(!strcmp(f,"GetProcessAffinityMask")){
         if(a[0]!=UINT64_MAX)return cli_file_error(s,result,0,6);
-        putle(b,1,8);
+        putle(b,s->cli->mt?3:1,8);
         if(!transfer(s,a[1],b,8,CW_W) || !transfer(s,a[2],b,8,CW_W))return CW_MEMORY;
     }
     else if(!strcmp(f,"GetCurrentThreadId"))*result=s->win.teb.thread_id;
@@ -865,7 +897,7 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         memset(b,0,48);b[0]=9;
         putle(b+4,SPage,4);putle(b+8,65536,8);
         putle(b+16,UINT64_C(0x7ffffffeffff),8);
-        putle(b+24,1,8);putle(b+32,1,4);putle(b+36,8664,4);
+        putle(b+24,s->cli->mt?3:1,8);putle(b+32,s->cli->mt?2:1,4);putle(b+36,8664,4);
         putle(b+40,65536,4);putle(b+44,6,2);
         if(!transfer(s,a[0],b,48,CW_W))return CW_MEMORY;
     }

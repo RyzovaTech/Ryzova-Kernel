@@ -734,13 +734,23 @@ execute(Scale *s)
         if(m->ip>=CW_THUNK_BASE){count=1;rc=dispatch(s);}
         else{
             count=s->budget-m->instructions;
+            if(s->cli && s->cli->mt && count>CliQuantum-s->cli->ticks)
+                count=CliQuantum-s->cli->ticks;
             rc=cw_cpu_batch(m,&io,&count);
         }
         m->instructions+=count;
         if(s->cli && s->cli->files && s->cli->files->fault)return s->cli->files->fault;
         if(rc || m->exit_kind)return rc;
-        if(s->cli && (s->cli->pending || (s->cli->current && m->exited)))
-            cli_worker_next(s);
+        if(s->cli){
+            Cli *c=s->cli;
+            c->tasks[c->current].steps+=count;
+            if(c->mt)c->ticks+=count;
+            if(c->pending || (c->current && m->exited) ||
+               c->tasks[c->current].wait || (c->ticks>=CliQuantum && !m->exited)){
+                rc=cli_schedule(s);
+                if(rc)return rc;
+            }
+        }
         if(m->exited)return CW_OK;
     }
     return CW_BUDGET;
@@ -789,6 +799,8 @@ launchscale(Scale *s,int argc,char **argv)
             s->cli=calloc(1,sizeof *s->cli);
             if(!s->cli)return CW_MEMORY;
         }
+        else if(s->cli && !strcmp(argv[i],"-mt") && !s->cli->mt)s->cli->mt=1;
+        else if(s->cli && !strcmp(argv[i],"-large") && !s->cli->large)s->cli->large=1;
         else if(s->cli && !strcmp(argv[i],"-child") && i+2<argc && !alias){
             alias=argv[++i];
             program=argv[++i];
@@ -830,9 +842,11 @@ launchscale(Scale *s,int argc,char **argv)
         }else if(!strcmp(argv[i],"-A") && i+1<argc){
             if(!number(argv[++i],&s->masks[1]))return CW_API;
         }else if(!strcmp(argv[i],"-b") && i+1<argc){
-            if(!number(argv[++i],&s->budget) || !s->budget || s->budget>(s->cli?CW_TRACE_MAX_STEPS:CW_MAX_STEPS))return CW_BUDGET;
+            if(!number(argv[++i],&s->budget) || !s->budget || s->budget>1073741824U)return CW_BUDGET;
         }else return CW_API;
     }
+    if(s->budget>(s->cli && s->cli->large?1073741824U:s->cli?CW_TRACE_MAX_STEPS:CW_MAX_STEPS))
+        return CW_BUDGET;
     if(s->cli){
         char *name,*tail,*args[128];
         int k;

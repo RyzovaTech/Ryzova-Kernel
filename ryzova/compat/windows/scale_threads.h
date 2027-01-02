@@ -1,14 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Serial guest workers. Switch only after a completed CreateThread call.
- * No host threads, recursive execution or executable host mappings. */
+/* Bounded guest threads. Default execution is depth first. The -mt
+ * profile shares one instruction budget across scheduled x64 contexts. */
+#define CliSignalBase UINT64_C(0x600000400)
 #define CliThreadBase UINT64_C(0x600000200)
 #define CliStackBase UINT64_C(0x7fff00000000)
 #define CliStackSize (512U*1024)
 #define CliStackStride (2U*CliStackSize)
 
 struct CliWorker {
-    CwMachine saved;
-    ryz_w16_teb_t teb,fiber;
     unsigned char stack[CliStackSize];
     uint64_t start,param;
     unsigned parent,id,live,done,code,phase;
@@ -61,7 +60,7 @@ cli_create_thread(Scale *s,uint64_t *a,uint64_t *result)
     uint64_t x[2];
     if(!cli_args(s,x,2))return CW_ABI;
     /* Accept reserve hints without promising a native stack commitment. */
-    if(a[0] || ((uint32_t)x[0]&~0x10000U) ||
+    if(a[0] || ((uint32_t)x[0]&~(c->mt?0x10004U:0x10000U)) ||
        a[1]>((x[0]&0x10000)?32U*1024*1024:CliStackSize-2*SPage))
         return cli_file_error(s,result,0,87);
     if(!transfer(s,a[2],NULL,1,CW_X) || (x[1] && !transfer(s,x[1],NULL,4,CW_W)))
@@ -74,7 +73,8 @@ cli_create_thread(Scale *s,uint64_t *a,uint64_t *result)
     c->workers[c->started]=w;
     *result=CliThreadBase+c->started++;
     if(x[1] && !storecount(s,x[1],w->id))return CW_MEMORY;
-    c->pending=1;
+    if(x[0]&4)c->tasks[c->started].suspended=1;
+    else c->pending=c->started;
     return CW_OK;
 }
 
@@ -93,6 +93,15 @@ cli_thread_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     }
     if(i>=CliWorkers)return CW_UNIMPLEMENTED;
     wait=!strcmp(f,"WaitForSingleObject") || !strcmp(f,"WaitForSingleObjectEx");
+    if(c->mt && !strcmp(f,"ResumeThread")){
+        if(i>=c->started || !c->workers[i]->live)return cli_file_error(s,result,UINT32_MAX,6);
+        *result=c->tasks[i+1].suspended;
+        if(*result){
+            c->tasks[i+1].suspended=0;
+            c->pending=(unsigned)i+1;
+        }
+        return CW_OK;
+    }
     if(!wait && strcmp(f,"GetExitCodeThread") && strcmp(f,"GetThreadId") &&
        strcmp(f,"CloseHandle"))return CW_UNIMPLEMENTED;
     if(i>=c->started || !c->workers[i]->live)
@@ -100,7 +109,11 @@ cli_thread_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     w=c->workers[i];
     *result=1;
     if(wait){
-        if(!w->done && (uint32_t)a[1])return CW_API;
+        if(!w->done && (uint32_t)a[1]){
+            if(!c->mt || (uint32_t)a[1]!=UINT32_MAX || (!strcmp(f,"WaitForSingleObjectEx") && a[2]))return CW_API;
+            *result=0;
+            return cli_block(c,a[0]);
+        }
         *result=w->done?0:258;
         if(w->done)c->joins++;
     }else if(!strcmp(f,"CloseHandle"))w->live=0;
@@ -117,11 +130,9 @@ cli_slot_free(Scale *s,unsigned slot,int fiber)
     Cli *c=s->cli;
     unsigned i;
     if(!ryz_w16_tls_free(fiber?&c->fibers:&s->win,slot))return 0;
-    for(i=0;i<c->started;i++){
-        CliWorker *w=c->workers[i];
-        if(w->done)continue;
-        if(fiber)w->fiber.tls_slots[slot]=0;
-        else w->teb.tls_slots[slot]=0;
+    for(i=0;i<=c->started;i++){
+        if(fiber)c->tasks[i].fiber.tls_slots[slot]=0;
+        else c->tasks[i].teb.tls_slots[slot]=0;
     }
     return 1;
 }
@@ -141,56 +152,174 @@ cli_thread_report(Cli *c)
     fprintf(stderr,"CW_THREADS started=%u returned=%u joins=%u live=%u\n",
 #endif
         c->started,done,c->joins,live);
+    if(c->mt){
+        unsigned cost=0,used=0,least=UINT32_MAX,open=0;
+        for(i=0;i<c->signals;i++)open+=c->objects[i].kind!=0;
+        for(i=1;i<=c->started;i++){
+            cost+=c->tasks[i].steps;
+            if(c->tasks[i].steps<least)least=c->tasks[i].steps;
+            used+=c->tasks[i].steps!=0;
+        }
+#ifdef CW_PLAN9
+        fprint(2,"CW_MT workers=%ud steps=%ud switches=%ud waits=%ud wakes=%ud events=%ud semaphores=%ud min_steps=%ud open=%ud\n",
+#else
+        fprintf(stderr,"CW_MT workers=%u steps=%u switches=%u waits=%u wakes=%u events=%u semaphores=%u min_steps=%u open=%u\n",
+#endif
+            used,cost,c->switches,c->blocks_waited,c->wakes,c->events,c->semaphores,least,open);
+    }
 }
 
-/* TLS callbacks receive DLL_THREAD_ATTACH before the start routine and
- * DLL_THREAD_DETACH afterwards. Every return needs the original RSP.
- * The instruction counter belongs to the process across all switches. */
-static void
-cli_worker_next(Scale *s)
+/* A blocked call has already returned to the next guest instruction.
+ * Reserve its result before waking so another waiter cannot steal it. */
+static int
+cli_block(Cli *c,uint64_t handle)
+{
+    c->tasks[c->current].wait=handle;
+    c->blocks_waited++;
+    return CW_OK;
+}
+
+static unsigned
+cli_wake(Cli *c,uint64_t handle,int all)
+{
+    unsigned i,first=0;
+    for(i=0;i<=c->started;i++){
+        if(c->tasks[i].wait!=handle)continue;
+        c->tasks[i].wait=0;
+        c->wakes++;
+        if(!first)first=i+1;
+        if(!all)break;
+    }
+    return first;
+}
+
+enum { CliAuto=1, CliManual, CliSemaphore };
+
+static int
+cli_signal_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
+{
+    Cli *c=s->cli;
+    uint64_t index=a[0]-CliSignalBase;
+    CliSignal *o;
+    unsigned i,n;
+    int sem=!strcmp(f,"CreateSemaphoreW");
+    if(sem || !strcmp(f,"CreateEventW")){
+        if(a[0] || a[3] || (sem && (!(unsigned)a[2] || (unsigned)a[2]>0x7fffffff ||
+           (unsigned)a[1]>(unsigned)a[2])))return cli_file_error(s,result,0,87);
+        if(c->signals==CliSignals)return cli_file_error(s,result,0,8);
+        *result=CliSignalBase+c->signals;
+        o=&c->objects[c->signals++];
+        if(sem){
+            o->kind=CliSemaphore;o->count=(unsigned)a[1];o->limit=(unsigned)a[2];
+            c->semaphores++;
+        }else{
+            o->kind=(unsigned)a[1]?CliManual:CliAuto;
+            o->count=(unsigned)a[2]!=0;
+            c->events++;
+        }
+        return CW_OK;
+    }
+    if(index>=CliSignals)return CW_UNIMPLEMENTED;
+    o=&c->objects[index];
+    if(!strcmp(f,"WaitForSingleObject") || !strcmp(f,"WaitForSingleObjectEx")){
+        if(!o->kind)return cli_file_error(s,result,UINT32_MAX,6);
+        if(!strcmp(f,"WaitForSingleObjectEx") && a[2])return CW_API;
+        *result=0;
+        if(o->count){
+            if(o->kind!=CliManual)o->count--;
+            return CW_OK;
+        }
+        if(!(unsigned)a[1]){*result=258;return CW_OK;}
+        if((unsigned)a[1]!=UINT32_MAX)return CW_API;
+        return cli_block(c,a[0]);
+    }
+    if(strcmp(f,"CloseHandle") && strcmp(f,"SetEvent") && strcmp(f,"ResetEvent") &&
+       strcmp(f,"ReleaseSemaphore"))return CW_UNIMPLEMENTED;
+    if(!o->kind)return cli_file_error(s,result,0,6);
+    *result=1;
+    if(!strcmp(f,"CloseHandle")){
+        for(i=0;i<=c->started;i++)if(c->tasks[i].wait==a[0])return CW_API;
+        o->kind=0;
+    }else if(!strcmp(f,"ReleaseSemaphore")){
+        if(o->kind!=CliSemaphore)return cli_file_error(s,result,0,6);
+        n=(unsigned)a[1];
+        if(!n || n>0x7fffffff)return cli_file_error(s,result,0,87);
+        if(n>o->limit-o->count)return cli_file_error(s,result,0,298);
+        if(a[2] && !storecount(s,a[2],o->count))return CW_MEMORY;
+        o->count+=n;
+        while(o->count && cli_wake(c,a[0],0))o->count--;
+    }else{
+        if(o->kind==CliSemaphore)return cli_file_error(s,result,0,6);
+        if(f[0]=='R')o->count=0;
+        else{
+            unsigned woke=cli_wake(c,a[0],o->kind==CliManual);
+            o->count=o->kind==CliManual || !woke;
+        }
+    }
+    return CW_OK;
+}
+
+/* Preserve per-thread stack, TEB, FLS, SIMD and TLS notification state.
+ * The instruction count and the address space belong to the process. */
+static int
+cli_schedule(Scale *s)
 {
     Cli *c=s->cli;
     CwMachine *m=&s->machine;
-    CliWorker *w;
     unsigned n=m->plan.tls_count,steps=m->instructions;
-    if(c->pending){
-        unsigned index=c->started;
-        c->pending=0;
-        w=c->workers[index-1];
-        w->saved=*m;
-        w->teb=s->win.teb;w->fiber=c->fibers.teb;
-        cli_mirror_teb(s,m->stack);
-        c->current=index;
-        memset(m,0,sizeof *m);
-        m->plan=w->saved.plan;m->instructions=steps;
-        m->stack=w->stack;
-        m->stack_base=CliStackBase+index*CliStackStride;
-        m->initial_sp=m->stack_base+CliStackSize-40;
-        m->tls_next=n+1;
-        memset(&s->win.teb,0,sizeof s->win.teb);
-        memset(&c->fibers.teb,0,sizeof c->fibers.teb);
-        s->win.teb.self_ptr=m->stack_base;
-        s->win.teb.stack_base=m->stack_base+CliStackSize;
-        s->win.teb.stack_limit=m->stack_base+2*SPage;
-        s->win.teb.peb_ptr=CliStackBase+SPage;
-        s->win.teb.process_id=w->teb.process_id;
-        s->win.teb.thread_id=w->id;
-        if(c->index){
-            s->win.teb.reserved2[2]=m->stack_base+1024;
-            putle(w->stack+1024,m->stack_base+SPage,8);
-            memcpy(w->stack+SPage,c->tls_template,SPage);
-        }
-    }else{
-        w=c->workers[c->current-1];
+    unsigned i,old=c->current,next=c->pending;
+    CliWorker *w;
+    CliTask *task=&c->tasks[old];
+    c->pending=0;c->ticks=0;
+    if(m->exited){
+        if(!old)return CW_OK;
+        w=c->workers[old-1];
         if(w->phase==n+1)w->code=m->exit_code;
-        if(w->phase==2*n+1){
-            w->done=1;
-            *m=w->saved;m->instructions=steps;
-            s->win.teb=w->teb;c->fibers.teb=w->fiber;
-            c->current=w->parent;
-            return;
-        }
+        if(w->phase!=2*n+1)goto phase;
+        w->done=1;
+        for(i=0;i<=c->started;i++)if(c->tasks[i].wait==CliThreadBase+old-1)c->joins++;
+        cli_wake(c,CliThreadBase+old-1,1);
+        if(!c->mt)next=w->parent;
     }
+    if(c->mt && !next){
+        for(i=1;i<=c->started+1;i++){
+            next=(old+i)%(c->started+1);
+            if(next && c->workers[next-1]->done)continue;
+            if(!c->tasks[next].suspended && !c->tasks[next].wait)break;
+        }
+        if(i>c->started+1)return CW_API; /* no runnable context */
+        if(next==old)return CW_OK;
+    }
+    task->saved=*m;task->teb=s->win.teb;task->fiber=c->fibers.teb;
+    cli_mirror_teb(s,m->stack);
+    c->current=next;c->switches++;
+    w=next?c->workers[next-1]:NULL;
+    if(!w || w->phase){
+        task=&c->tasks[next];
+        *m=task->saved;m->instructions=steps;
+        s->win.teb=task->teb;c->fibers.teb=task->fiber;
+        return CW_OK;
+    }
+    memset(m,0,sizeof *m);
+    m->plan=task->saved.plan;m->instructions=steps;
+    m->stack=w->stack;
+    m->stack_base=CliStackBase+next*CliStackStride;
+    m->initial_sp=m->stack_base+CliStackSize-40;
+    m->tls_next=n+1;
+    memset(&s->win.teb,0,sizeof s->win.teb);
+    memset(&c->fibers.teb,0,sizeof c->fibers.teb);
+    s->win.teb.self_ptr=m->stack_base;
+    s->win.teb.stack_base=m->stack_base+CliStackSize;
+    s->win.teb.stack_limit=m->stack_base+2*SPage;
+    s->win.teb.peb_ptr=CliStackBase+SPage;
+    s->win.teb.process_id=task->teb.process_id;
+    s->win.teb.thread_id=w->id;
+    if(c->index){
+        s->win.teb.reserved2[2]=m->stack_base+1024;
+        putle(w->stack+1024,m->stack_base+SPage,8);
+        memcpy(w->stack+SPage,c->tls_template,SPage);
+    }
+phase:
     m->exited=0;m->exit_code=0;
     m->flags=2;m->x87_control=0x37f;m->x87_tag=0xffff;m->mxcsr=0x1f80;
     m->r[4]=m->initial_sp;
@@ -203,4 +332,5 @@ cli_worker_next(Scale *s)
         m->r[1]=m->plan.base;m->r[2]=attach?2:3;m->r[8]=0;
     }
     w->phase++;
+    return CW_OK;
 }

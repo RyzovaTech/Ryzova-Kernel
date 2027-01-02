@@ -148,6 +148,7 @@ cli_msvcrt(Scale *s,char *f,uint64_t *a,uint64_t *result)
 {
     CliCrt *c=&s->cli->crt;
     *result=0;
+    if(s->cli->mt && !strcmp(f,"_beginthreadex"))return cli_create_thread(s,a,result);
     if(!strcmp(f,"_isatty"))return CW_OK;
     if(!strcmp(f,"_get_osfhandle")){
         unsigned fd=(unsigned)a[0];
