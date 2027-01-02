@@ -7,13 +7,14 @@ import re
 
 from windows_w1_tos1_guest import main, session
 from windows_w21_tos1_guest import quote
-from compact_windows_w33_7za import (APP, BAD, BASE, CASES, EXE, HASH, INPUTS, MIXED, check_workers,
-                                    digest, options, receipt, unpack)
+from compact_windows_w33_7za import (APP, BAD, BASE, CASES, EXE, FULL_CASES, HASH, INPUTS, MIXED,
+                                    check_workers, digest, options, receipt, unpack)
 
 
 def check(image, out, url, runtime):
     ref = json.loads(Path(os.environ['CW_W33_REFERENCE']).read_text())
-    if ref != receipt(ref['cases']) or set(ref['cases']) != set(CASES):
+    if (ref != receipt(ref['cases']) or
+            set(ref['cases']) not in (set(CASES), set(CASES) | set(FULL_CASES))):
         raise ValueError('wrong W33 reference')
     unpack(Path(os.environ['CW_W33_ARCHIVE']), out)
     for alias, data in INPUTS.values():
@@ -67,7 +68,10 @@ def verify(a, b, ref, runtime):
             confirm(log, name, sha)
         for name, sha in HASH.items():
             confirm(log, name, sha, count)
-    for label, case in ref['cases'].items():
+    # The two extra --full operations are measured on Windows and the
+    # hosted runtime only. All five reboot cases are mandatory here.
+    for label in CASES:
+        case = ref['cases'][label]
         log = a if label in ('base', 'update') else b
         confirm(log, label+'.out', case['out'])
         if label != 'update':

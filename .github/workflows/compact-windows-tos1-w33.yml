@@ -37,6 +37,8 @@ permissions:
 jobs:
   reference:
     runs-on: windows-2022
+    outputs:
+      receipt: ${{ steps.native.outputs.receipt }}
     timeout-minutes: 15
     steps:
       # Other tracked paths include DOS device names. Scope the Git setting
@@ -56,17 +58,15 @@ jobs:
         with:
           python-version: '3.12'
       - name: Record 7za archives, extraction and errors on native Windows x64
+        id: native
         shell: bash
         run: |
           url=$(python -c "from scripts.compact_windows_w32_7za import URL; print(URL)" | tr -d '\r')
           curl -fsSL --retry 3 --max-time 400 "$url" -o release.7z
-          python scripts/compact_windows_w33_7za.py --archive release.7z --windows > reference.json
+          python scripts/compact_windows_w33_7za.py --archive release.7z --full --windows > reference.json
           cat reference.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tos1-w33-windows
-          path: reference.json
-          if-no-files-found: error
+          # Keep the small JSON receipt in this run, independent of artifact storage.
+          python -c "import json; print('receipt=' + json.dumps(json.load(open('reference.json'))))" >> "$GITHUB_OUTPUT"
 
   interpreter:
     runs-on: ubuntu-24.04
@@ -79,9 +79,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          name: tos1-w33-windows
+      - name: Verify the native receipt belongs to this revision
+        env:
+          RECEIPT: ${{ needs.reference.outputs.receipt }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, pathlib
+          receipt = json.loads(os.environ['RECEIPT'])
+          if receipt['source'] != os.environ['GITHUB_SHA']:
+              raise SystemExit('Windows reference revision mismatch')
+          pathlib.Path('reference.json').write_text(json.dumps(receipt))
+          PYTHON
       - name: Check x64 scheduling, wait semantics and output bounds under sanitizers
         run: |
           cat > "$RUNNER_TEMP/checked-cc" <<'SH'
@@ -101,7 +109,7 @@ jobs:
           echo "CW_W32_EXTRACTOR=$CW_W32_EXTRACTOR" >> "$GITHUB_ENV"
           url=$(python3 -c "from scripts.compact_windows_w32_7za import URL; print(URL)")
           curl -fsSL --retry 3 --max-time 400 "$url" -o release.7z
-          python3 -B scripts/compact_windows_w33_7za.py --archive release.7z --reference reference.json --damaged damaged.7z > hosted.json
+          python3 -B scripts/compact_windows_w33_7za.py --archive release.7z --full --reference reference.json --damaged damaged.7z > hosted.json
           cat hosted.json
       - name: Install guest build tools
         run: |
@@ -119,11 +127,12 @@ jobs:
           echo '3c1b57c4b609525e76cb0abac48bc657f71187fd3506674dba4e49b42141729c  9front.qcow2.gz' | sha256sum -c -
           gzip -dc 9front.qcow2.gz > 9front.qcow2
           CW_W33_REFERENCE=reference.json CW_W33_ARCHIVE=release.7z python3 -B tests/fixtures/windows_w33_tos1_guest.py 9front.qcow2.gz 9front.qcow2 "$RUNNER_TEMP/w33"
-      - uses: actions/upload-artifact@v4
+      - name: Preserve pc64 serial evidence in the run log
         if: always()
-        with:
-          name: tos1-w33-serial
-          path: |
-            hosted.json
-            ${{ runner.temp }}/w33/*.log
-          if-no-files-found: warn
+        run: |
+          shopt -s nullglob
+          for file in "$RUNNER_TEMP/w33"/*.log; do
+            echo "::group::${file##*/}"
+            sed 's/^/pc64 | /' "$file"
+            echo "::endgroup::"
+          done
