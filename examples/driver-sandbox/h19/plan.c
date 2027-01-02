@@ -34,6 +34,11 @@ static int surveying;
 enum { MaxRows = H10Ports };
 #endif
 
+#ifdef H35_RUNTIME
+#include "../h35/h35.h"
+typedef H35Port Row;
+typedef H35Frame Inventory;
+#else
 typedef struct Row Row;
 struct Row {
 	int id, hub, port, physical, address;
@@ -47,6 +52,7 @@ struct Inventory {
 	int roots[128];
 	Row row[MaxRows];
 };
+#endif
 
 static Inventory first, current;
 #ifdef H22_RUNTIME
@@ -260,6 +266,35 @@ group(int *ids)
 }
 
 #ifdef H34_RUNTIME
+static int
+surveyready(void)
+{
+	int i;
+
+	if(!stable())
+		return 0;
+	for(i = 1; i < 128; i++)
+		if(first.roots[i])
+			return 1;
+	return 0;
+}
+
+#ifdef H35_RUNTIME
+/* Use the survey bounds and validation, with no endpoint opens. */
+int
+h35sample(H35Frame *out)
+{
+	int ok;
+
+	surveying = 1;
+	ok = surveyready() && snapshot() && !memcmp(&first, &current, sizeof first);
+	surveying = 0;
+	if(ok)
+		*out = first;
+	return ok;
+}
+#endif
+
 /* Keep the full plan for grouping even if only one port is queried.
  * A failed descriptor pair has local scope. A changed walk invalidates
  * every staged observation. Never pass this plan to a supervisor. */
@@ -273,11 +308,7 @@ h34sample(H34Result *out, int details, int hub, int port)
 	memset(out, 0, sizeof *out);
 	surveying = 1;
 	ok = 0;
-	if(!stable())
-		goto done;
-	for(i = 1; i < 128 && !first.roots[i]; i++)
-		;
-	if(i == 128)
+	if(!surveyready())
 		goto done;
 	group(ids);
 	out->total = first.count;
@@ -470,6 +501,10 @@ h3main(int argc, char **argv)
 	char *args[3+3*H10Ports], values[3*H10Ports][8], buf[128];
 	Row *r;
 
+#ifdef H35_RUNTIME
+	if(argc == 3 && !strcmp(argv[1], "survey") && !strcmp(argv[2], "watch") && h8dedicated())
+		return h35watch();
+#endif
 #ifdef H34_RUNTIME
 	if(argc >= 2 && !strcmp(argv[1], "survey"))
 		return h34survey(argc, argv);

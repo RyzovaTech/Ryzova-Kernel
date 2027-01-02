@@ -22,6 +22,7 @@ reliability=
 follow=
 guide=
 survey=
+monitor=
 case "${1:-}" in
     '') extra='' ;;
     --groups) extra='../h18/groups.c' ;;
@@ -29,14 +30,17 @@ case "${1:-}" in
     --health) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1 ;;
     --containment) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1 ;;
     --inspect) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1 ;;
-    --match|--diagnose|--watch|--history|--reliability|--follow|--guide|--survey) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
+    --match|--diagnose|--watch|--history|--reliability|--follow|--guide|--survey|--monitor) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1; containment=1; inspect=1; match=1 ;;
     --isolation) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1; health=1; isolation=1 ;;
     --replacement) extra='../h18/groups.c'; auto=1; profiles=1; recovery=1; replacement=1 ;;
     --profiles) extra='../h18/groups.c'; auto=1; profiles=1 ;;
     --auto) extra='../h18/groups.c'; auto=1 ;;
     *) exit 2 ;;
 esac
-if [ "${1:-}" = --survey ]; then
+if [ "${1:-}" = --monitor ]; then
+    monitor=1
+fi
+if [ "${1:-}" = --survey ] || [ -n "$monitor" ]; then
     survey=1
 fi
 if [ "${1:-}" = --guide ] || [ -n "$survey" ]; then
@@ -131,6 +135,10 @@ if [ -n "$survey" ]; then
     set -- "$@" -DH34_RUNTIME
     plan="$plan ../h34/survey.c"
 fi
+if [ -n "$monitor" ]; then
+    set -- "$@" -DH35_RUNTIME
+    plan="$plan ../h35/monitor.c"
+fi
 "${CC:-cc}" -std=gnu11 "$@" -Wno-main -Wno-unknown-pragmas -fplan9-extensions \
     -fno-builtin -ffreestanding -nostdinc -fsyntax-only '-DUSED(x)=((void)(x))' \
     -DH8_NATIVE -DH9_NATIVE -DH11_NATIVE -DH2_QEMU -I../../../amd64/include -I../../../sys/include \
@@ -153,6 +161,14 @@ if [ -n "$extra" ] && [ -z "$auto" ]; then
     printf 'H18[2] text!+\nH18[2] !report\n' >"$build/expected"
     cmp "$build/expected" "$build/actual"
     echo 'PASS H18 detach notices and fragmented reports'
+fi
+if [ -n "$monitor" ]; then
+    "${CC:-cc}" "$@" ../h35/tests/time.c -o "$build/gaps"
+    "$build/gaps" >"$build/gaps.log"
+    test "$(grep -c '^H35_BEGIN kind=reset ' "$build/gaps.log")" = 2
+    test "$(grep -c '^H35_END ' "$build/gaps.log")" = 5
+    test "$(sed -n 's/^H35_PORT event=\([a-z]*\) .*/\1/p' "$build/gaps.log" | tr '\n' ' ')" = 'attached present detached '
+    echo 'PASS H35 exact gap boundary, long pause, clock rollback and resumed tracking'
 fi
 if [ -n "$follow" ]; then
     "${CC:-cc}" "$@" ../h32/tests/timing.c ../h31/reliability.c -o "$build/timing"
@@ -229,6 +245,9 @@ if [ -n "$health" ]; then
     fi
     if [ -n "$follow" ]; then
         H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h27/tests:../h29/tests:../h31/tests:../h8 python3 -B ../h32/tests/follow.py
+    fi
+    if [ -n "$monitor" ]; then
+        H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h34/tests:../h8 python3 -B ../h35/tests/monitor.py
     fi
     if [ -n "$survey" ]; then
         H17TEST="$build/h17test" PYTHONPATH=tests:../h19/tests:../h26/tests:../h8 python3 -B ../h34/tests/survey.py

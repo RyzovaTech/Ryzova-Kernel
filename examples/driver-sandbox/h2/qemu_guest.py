@@ -43,7 +43,8 @@ def archive(dest, paths):
     return sha(dest)
 
 
-def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False, h20=False, h21=False, h22=False, h23=False, h24=False, h25=False, h26=False, h27=False, h28=False, h29=False, h30=False, h31=False, h32=False, h33=False, h34=False):
+def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=False, h10=False, h11=False, h12=False, h13=False, h14=False, h15=False, h16=False, h17=False, h18=False, h19=False, h20=False, h21=False, h22=False, h23=False, h24=False, h25=False, h26=False, h27=False, h28=False, h29=False, h30=False, h31=False, h32=False, h33=False, h34=False, h35=False):
+    h34 = h34 or h35
     h33 = h33 or h34
     h32 = h32 or h33
     h31 = h31 or h32
@@ -156,6 +157,8 @@ def prepare(web, h3=False, h4=False, h5=False, h6=False, h7=False, h8=False, h9=
         inputs.extend(LAB + "/h33/" + name for name in ("mkfile", "h33.h", "guide.c"))
     if h34:
         inputs.extend(LAB + "/h34/" + name for name in ("mkfile", "h34.h", "survey.c"))
+    if h35:
+        inputs.extend(LAB + "/h35/" + name for name in ("mkfile", "h35.h", "monitor.c"))
     return kernel, archive(web / "h2.tgz", sorted(inputs))
 
 
