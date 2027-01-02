@@ -18,6 +18,9 @@
 #define vsnprint vsnprintf
 #endif
 #include "h10.h"
+#ifdef H33_RUNTIME
+#include "../h33/h33.h"
+#endif
 #ifdef H17_RUNTIME
 #include "../h17/h17.h"
 #ifdef H18_RUNTIME
@@ -496,6 +499,44 @@ h23location(int i, int *hub, int *port)
 #endif
 #ifdef H24_RUNTIME
 static void
+holdslot(int i)
+{
+	Port *p;
+
+	p = ports+i;
+	/* Never wait for a command already sent. No later user
+	 * command may cross this channel until a fresh review. */
+	if(p->isolation != Isolated)
+		h23port(i, H24Isolate);
+	p->isolation = Isolated;
+	h10print("H24_ISOLATED slot=%d pending=%d\n", i+1, p->busy != 0);
+}
+
+#ifdef H33_RUNTIME
+static void
+holdport(char *arg)
+{
+	int hub, port, i;
+
+	if(!h33coords(arg, &hub, &port)){
+		h10print("DENIED use hold HUB PORT\n");
+		return;
+	}
+	/* Match the supervisor's immutable, unique plan. Slots from a
+	 * previous watch session may refer to different ports. */
+	for(i = 0; i < nports; i++)
+		if(ports[i].hub == hub && ports[i].port == port){
+			holdslot(i);
+			h10print("H33_HOLD hub=%d port=%d slot=%d\n", hub, port, i+1);
+			h10print("H33_HELP Check health %d and history %d. After checking the device, request resume %d for fresh review.\n",
+				i+1, i+1, i+1);
+			return;
+		}
+	h10print("DENIED hold port outside this guard plan\n");
+}
+#endif
+
+static void
 isolation(char *arg, int resume)
 {
 	int i;
@@ -508,12 +549,7 @@ isolation(char *arg, int resume)
 	i = arg[1]-'1';
 	p = ports+i;
 	if(!resume){
-		/* Never wait for a command already sent. No later user
-		 * command may cross this channel until a fresh review. */
-		if(p->isolation != Isolated)
-			h23port(i, H24Isolate);
-		p->isolation = Isolated;
-		h10print("H24_ISOLATED slot=%d pending=%d\n", i+1, p->busy != 0);
+		holdslot(i);
 		return;
 	}
 	if(outputfailed || p->isolation != Isolated || p->busy || p->fd < 0){
@@ -544,6 +580,12 @@ dispatch(char *s)
 		return 0;
 	refresh();
 #ifdef H24_RUNTIME
+#ifdef H33_RUNTIME
+	if(!strncmp(s, "hold", 4)){
+		holdport(s+4);
+		return 1;
+	}
+#endif
 	if(!strncmp(s, "isolate", 7)){
 		isolation(s+7, 0);
 		return 1;

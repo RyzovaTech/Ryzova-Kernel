@@ -10,6 +10,9 @@
 #define snprint snprintf
 #endif
 #include "h32.h"
+#ifdef H33_RUNTIME
+#include "../h33/h33.h"
+#endif
 
 enum {
 	MaxLive = H31Tracks*3+1,
@@ -277,3 +280,20 @@ h32query(char *line)
 		active, closed, kept, overwritten, saturated);
 	return n > 0 && n < (int)sizeof buf && write(1, buf, n) == n;
 }
+
+#ifdef H33_RUNTIME
+/* Borrow only live coordinates and static labels until the next poll. */
+char*
+h32current(int index, int *hub, int *port, char **state)
+{
+	Case *c;
+
+	if(index < 0 || index >= live->count)
+		return 0;
+	c = live->items+index;
+	*hub = c->hub;
+	*port = c->port;
+	*state = c->state;
+	return c->kind;
+}
+#endif

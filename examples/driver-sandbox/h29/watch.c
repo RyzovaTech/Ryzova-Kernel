@@ -12,6 +12,9 @@
 #define snprint snprintf
 #endif
 #include "h29.h"
+#ifdef H33_RUNTIME
+#include "../h33/h33.h"
+#endif
 #ifdef H30_RUNTIME
 #include "../h30/h30.h"
 #endif
@@ -214,7 +217,11 @@ othercommand(char *line)
 	}
 #ifdef H31_RUNTIME
 #ifdef H32_RUNTIME
+#ifdef H33_RUNTIME
+	return say("H29_DENIED use status, history, alerts, follow, guide [hub port], health or quit\n");
+#else
 	return say("H29_DENIED use status, history [hub port], alerts [hub port], follow [hub port], health or quit\n");
+#endif
 #else
 	return say("H29_DENIED use status, history [hub port], alerts [hub port], health or quit\n");
 #endif
@@ -255,6 +262,9 @@ h29watch(int hardware)
 #ifdef H32_RUNTIME
 	   !say("H32_READY commands=follow [hub port] steady_ms=5000 max_gap_ms=3000\n") ||
 #endif
+#ifdef H33_RUNTIME
+	   !say("H33_READY commands=guide [hub port] mode=read-only\n") ||
+#endif
 	   !refresh(&last, &paused, hardware, 0))
 		return 0;
 	then = millis();
@@ -285,6 +295,14 @@ h29watch(int hardware)
 				if(!refresh(&last, &paused, hardware, 1))
 					return 0;
 				then = millis();
+#ifdef H33_RUNTIME
+			}else if(!bad && !strncmp(line, "guide", 5)){
+				int result;
+
+				result = h33guide(line, last, paused, hardware);
+				if(!result || (result < 0 && !othercommand(0)))
+					return 0;
+#endif
 			}else if(!othercommand(bad ? 0 : line))
 				return 0;
 			len = bad = 0;

@@ -130,7 +130,7 @@ cli_view_transfer(CliInputs *fs,uint64_t at,unsigned char *buf,size_t n,unsigned
         if(!v->writable || !file->mappable || !file->copy ||
            pos>file->size || n>file->size-pos)return 0;
         if(!buf)return 1; /* Permission probes must never consume quota. */
-        if(n>CW_STREAM_LIMIT-fs->charged){fs->fault=CW_BOUNDS;return 0;}
+        if(n>fs->write_limit-fs->charged){fs->fault=CW_BOUNDS;return 0;}
         memmove(file->copy+(unsigned)pos,buf,n);
         fs->charged+=(unsigned)n;
         fs->written+=(unsigned)n;

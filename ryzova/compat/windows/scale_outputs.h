@@ -20,23 +20,33 @@ cli_visible(CliSource *file)
     return !file || !file->dest || file->created;
 }
 
-/* At most one allocation per output slot, including after a delete. */
+/* Grow lazily. Keep the total allocation bounded even across deletion
+ * and renames. A private mapping resolves the source anew on every access. */
 static int
-cli_buffer(CliSource *file)
+cli_buffer(CliInputs *fs,CliSource *file,unsigned need)
 {
-    if(!file->copy)file->copy=malloc(CliResultLimit);
-    return file->copy!=NULL;
+    unsigned char *p;
+    unsigned cap=file->capacity?file->capacity:CW_FILE_LIMIT;
+    if(need<=file->capacity)return 1;
+    while(cap<need)cap*=2;
+    if(cap-file->capacity>2*fs->write_limit-fs->reserved)return 0;
+    p=realloc(file->copy,cap);
+    if(!p)return 0;
+    fs->reserved+=cap-file->capacity;
+    file->capacity=cap;
+    file->copy=p;
+    return 1;
 }
 
 /* Charge holes too. Shrinking never refunds work or exposes stale bytes. */
 static int
 cli_resize(CliInputs *fs,CliSource *file,uint64_t end)
 {
-    if(end>CliResultLimit)return CW_BOUNDS;
+    if(end>fs->file_limit)return CW_BOUNDS;
     if(end>file->size){
         unsigned gap=(unsigned)(end-file->size);
-        if(gap>CW_STREAM_LIMIT-fs->charged)return CW_BOUNDS;
-        if(!cli_buffer(file))return CW_MEMORY;
+        if(gap>fs->write_limit-fs->charged)return CW_BOUNDS;
+        if(!cli_buffer(fs,file,(unsigned)end))return CW_MEMORY;
         memset(file->copy+(unsigned)file->size,0,gap);
         fs->charged+=gap;
     }
@@ -53,9 +63,9 @@ cli_file_write(Scale *s,CliOpen *h,uint64_t at,unsigned n)
     unsigned done=0;
     if(!h->writable || !file || !file->dest)return CW_API;
     if(!n)return CW_OK;
-    if(pos>CliResultLimit || n>CliResultLimit-pos || n>CW_STREAM_LIMIT-fs->charged)
+    if(pos>fs->file_limit || n>fs->file_limit-pos || n>fs->write_limit-fs->charged)
         return CW_BOUNDS;
-    if(!cli_buffer(file))return CW_MEMORY;
+    if(!cli_buffer(fs,file,(unsigned)pos+n))return CW_MEMORY;
     fs->charged+=n;
     if(pos>file->size){
         int rc=cli_resize(fs,file,pos);
@@ -132,10 +142,10 @@ cli_change_file(Scale *s,char *name,uint64_t *a,uint64_t *result)
     if(cli_busy(fs,id))return cli_file_error(s,result,0,32);
     if(copy){
         unsigned n;
-        if(src->size>CliResultLimit || src->size>CW_STREAM_LIMIT-fs->charged)return CW_BOUNDS;
+        if(src->size>fs->file_limit || src->size>fs->write_limit-fs->charged)return CW_BOUNDS;
         n=(unsigned)src->size;
         if(n){
-            if(!cli_buffer(dst))return CW_MEMORY;
+            if(!cli_buffer(fs,dst,n))return CW_MEMORY;
             rc=cli_fetch(fs,src,0,dst->copy,n);
             if(rc)return rc;
         }
@@ -148,6 +158,9 @@ cli_change_file(Scale *s,char *name,uint64_t *a,uint64_t *result)
     }else{
         /* Swap backing stores, never the launcher names or grant rights. */
         unsigned char *old=dst->copy;
+        unsigned cap=dst->capacity;
+        dst->capacity=src->capacity;
+        src->capacity=cap;
         dst->copy=src->copy;
         src->copy=old;
         dst->size=src->size;

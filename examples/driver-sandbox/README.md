@@ -62,6 +62,8 @@ and counts failed checks for one foreground watch session.
 changing port details, module losses and failed scans.
 [H32 warning follow-up](h32/README.md) shows current observations and
 why earlier warnings ended.
+[H33 port guidance and holds](h33/README.md) locate current findings and
+let an operator stop new guard commands to one hub and port.
 
 This example tests whether two device models can share one decoder, while
 separate workers limit the effect of a bad report or a failed decoder. It

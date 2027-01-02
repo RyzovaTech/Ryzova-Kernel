@@ -21,7 +21,7 @@ struct CliSource {
     unsigned char *copy;
     /* Only output grants own copy. Moving bytes never transfers rights. */
     const char *dest;
-    unsigned node,created,stream,mappable,cow,attributes;
+    unsigned node,created,stream,mappable,cow,attributes,capacity;
     uint64_t times[3];
 #ifdef CW_PLAN9
     unsigned version;
@@ -80,7 +80,7 @@ struct CliInputs {
     CliCursor cursors[CW_FILE_HANDLES];
     unsigned count,used,serial,reads,bytes,listed;
     unsigned workspace,cwd;
-    unsigned outputs,grouped,writes,written,charged;
+    unsigned outputs,grouped,writes,written,charged,file_limit,write_limit,reserved;
     const char *target;
 };
 
@@ -119,6 +119,8 @@ cli_attach_files(Scale *s,CliGrant *inputs,unsigned count,const char *workdir,co
     fs=calloc(1,sizeof *fs);
     if(!fs)return CW_MEMORY;
     s->cli->files=fs;
+    fs->file_limit=s->cli->large?32U*1024*1024:CliResultLimit;
+    fs->write_limit=s->cli->large?64U*1024*1024:CW_STREAM_LIMIT;
     for(i=0;i<count;i++)fs->sources[i].fd=-1;
     fs->count=count;
     if(directory && !cli_destination(directory))return CW_API;
