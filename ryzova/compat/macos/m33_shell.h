@@ -105,6 +105,8 @@ s33_run(int argc,char **argv)
     if(prior==SIG_ERR){free(s);free(d);return 65;}
 #endif
     if(!s33_catalog(s,argv[4]))goto done;
+    if(d->volume && !strcmp(d->volume->path,argv[5]))goto done;
+    if(!d34_open(d))goto done;
     for(i=1;i<=s->count;i++){
         s->order[i-1]=i;
         d->pinned|=b32_bit(i);
@@ -133,6 +135,17 @@ done:
         free(s->peer[i].plane);
     }
     if(d->fd>=0 && close(d->fd)<0)rc=65;
+    if(d->volume){
+        D34Volume *v=d->volume;
+        if(v->fd>=0 && close(v->fd)<0)rc=65;
+#ifndef CW_PLAN9
+        fprintf(stderr,"M34_VOLUME version=%u commits=%u conflicts=%u blocked=%d\n",
+#else
+        fprint(2,"M34_VOLUME version=%ud commits=%ud conflicts=%ud blocked=%d\n",
+#endif
+            v->version,v->commits,v->conflicts,v->blocked);
+        free(v);
+    }
 #ifndef CW_PLAN9
     signal(SIGPIPE,prior);
     fprintf(stderr,"M33_SHELL ok=%d apps=%u files=%u frames=%u launches=%u exits=%u failures=%u opens=%u delivered=%u reads=%u saved=%u restored=%u generation=%u pins=%u stars=%u theme=%u bytes=%u\n",

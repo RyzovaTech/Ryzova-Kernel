@@ -10,11 +10,23 @@ static const char *b32_calls[]={
 #define B32Count (sizeof b32_calls/sizeof b32_calls[0])
 #define M32Base (M31Base+4096)
 
+#ifdef M33_SHELL
+#include "m34_edit.h"
+#include "m34_document.h"
+#endif
+
 static uint64_t
 b32_bind(Mac22 *p,unsigned provider,const char *name)
 {
     unsigned i;
     if(!b32_link.id || p->task)return 0;
+#ifdef M33_SHELL
+    if(b32_link.shell){
+        if((provider==M30Kit || provider==M26NS) &&
+           !strcmp(name,"_OBJC_CLASS_$_NSFileManager"))return M30ID(F34Manager);
+        if(provider==M30Kit && !strcmp(name,"_OBJC_CLASS_$_NSDocument"))return M30ID(F34Doc);
+    }
+#endif
     if(provider==M30Kit){
         if(!strcmp(name,"_NSPasteboardTypeString"))return M32Type;
         if(!strncmp(name,"_OBJC_CLASS_$_",14))
@@ -46,6 +58,14 @@ b32_start(M20Graph *g)
         o->constant=1;
         d->services[i]=o;
     }
+#ifdef M33_SHELL
+    if(b32_link.shell){
+        o=m26_new(p->foundation,FObject);
+        if(!o)return 0;
+        o->kind=F34Manager;o->constant=1;
+        d->services[6]=o;
+    }
+#endif
     o=m26_blob(p->foundation,FString,(const unsigned char *)type,sizeof type-1);
     if(!o)return 0;
     o->constant=1;
@@ -157,8 +177,20 @@ b32_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
     unsigned i,n,id;
     const char *sel;
     if(!b32_link.id)return -1;
+#ifdef M33_SHELL
+    if(b32_link.shell){
+        int result=d34_objc(g,op,a,r);
+        if(result>=0)return result;
+    }
+#endif
     if(!strcmp(op,"_objc_getClass") || !strcmp(op,"_objc_lookUpClass")){
         if(m23_string(g,a[0],(char *)g->posix->buf,64))return -1;
+#ifdef M33_SHELL
+        if(b32_link.shell){
+            if(!strcmp((char *)g->posix->buf,"NSFileManager")){*r=M30ID(F34Manager);return 1;}
+            if(!strcmp((char *)g->posix->buf,"NSDocument")){*r=M30ID(F34Doc);return 1;}
+        }
+#endif
         for(i=0;i<3;i++)if(!strcmp((char *)g->posix->buf,b32_classes[i])){
             *r=M30ID(F32Board+i);return 1;
         }

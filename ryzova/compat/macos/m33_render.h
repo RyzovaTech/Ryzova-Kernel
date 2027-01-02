@@ -50,7 +50,9 @@ s33_layout(B32Server *s)
     }else for(i=1;i<=(d->tab==S33Recent?S33Slots:d->count);i++){
         key=d->tab==S33Recent?d->recent[i-1]:i;
         if(!key || (d->tab==S33Stars && !(d->stars&b32_bit(key))))continue;
-        if(d->tab>S33Apps && d->file[key].folder!=d->tab-S33Apps)continue;
+        if(d->file[key].trashed){
+            if(d->tab!=S33Apps+d->folders)continue;
+        }else if(d->tab>S33Apps && d->file[key].folder!=d->tab-S33Apps)continue;
         if(s33_contains(d->file[key].name,d->query))d->row[d->shown++]=key;
     }
     if(d->selection>=d->shown)d->selection=d->shown?d->shown-1:0;
@@ -153,6 +155,9 @@ s33_finder(B32Server *s)
     s33_text(d,r-83,t+18,59,isapp?"Launch":"Open",0xffffff,0);
 }
 
+static unsigned d34_next(D34Buffer *,unsigned);
+#include "m34_draw.h"
+
 static void
 s33_paint(B32Server *s)
 {
@@ -168,7 +173,10 @@ s33_paint(B32Server *s)
             if(p)d->canvas[j]=a29_over(p,d->canvas[j]);
         }
     }
-    if(d->finder)s33_finder(s);
+    if(d->finder){
+        s33_finder(s);
+        if(d->volume)d34_panel(d);
+    }
     s33_box(d,0,0,w,32,0,0x111b40,215);
     for(i=0;i<3;i++)s33_box(d,18+6*i,9+3*i,4,15-3*i,1,0xffdb8e,255);
     s33_text(d,46,16,76,"RYZOVA",0xffffff,0);
