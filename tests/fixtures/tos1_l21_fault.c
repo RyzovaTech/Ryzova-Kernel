@@ -28,6 +28,10 @@ int __wrap_fsync(int fd)
 ssize_t __wrap_pwrite(int fd,const void *p,size_t n,off_t pos)
 {
     const char *fail=getenv("L21_FAULT");
+    /* Tear each possible V7 publication chunk independently. */
+    if(fail && n==65536 && pos>=327680 && pos<655360 &&
+       !strncmp(fail,"v7-",3) && fail[3]=='0'+(pos-327680)/65536)
+        return __real_pwrite(fd,p,512,pos);
     /* Tear each possible V6 publication chunk independently. */
     if(fail && n==65536 && pos>=262144 && pos<524288 &&
        !strncmp(fail,"v6-",3) && fail[3]=='0'+(pos-262144)/65536)

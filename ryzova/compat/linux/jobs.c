@@ -577,6 +577,8 @@ int ryz_vm_run_jobs_elf(const unsigned char *image,size_t length,unsigned char *
     track_maps(root->cpu.m);
     if(config->large>=RYZ_APP_PROFILE)
         root->process.address_limit=root->process.address_hard=jobs->capacity;
+    if(ryz_memory_slots(config->large,config->resources,jobs->capacity)==RYZ_JOB_TASKS)
+        root->process.nproc_limit=root->process.nproc_hard=RYZ_JOB_TASKS;
     root->process.parent_pid=1;root->process.files=files;
     root->cpu.m->process=&root->process;root->process.memory_context=root->cpu.m;root->process.memory_read=ryz_memory_read;root->process.memory_write=ryz_memory_write;root->process.memory_call=ryz_memory_call;
     root->process.job_call=job_call;root->process.job_context=jobs;

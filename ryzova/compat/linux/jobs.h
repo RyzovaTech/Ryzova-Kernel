@@ -2,7 +2,7 @@
 #ifndef RYZ_LINUX_JOBS_H
 #define RYZ_LINUX_JOBS_H
 #include "process.h"
-#define RYZ_JOB_TASKS 8U
+#define RYZ_JOB_TASKS RYZ_COW_SLOTS
 #define RYZ_JOB_FORKS 32U
 #define RYZ_JOB_EXECS 64U
 #define RYZ_JOB_STEPS 16777216U
