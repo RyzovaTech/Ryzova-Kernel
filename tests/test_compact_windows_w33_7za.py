@@ -9,7 +9,7 @@ import unittest
 from test_compact_windows_w20_cli import build, image
 from test_compact_windows_w30_threads import Code, RESTORE
 import test_compact_windows_w24_outputs as files
-from compact_windows_w33_7za import check_workers
+from compact_windows_w33_7za import BIG, CASES, FULL, FULL_CASES, FULL_SHA, check_workers, options, receipt
 
 API = ('CreateThread', 'WaitForSingleObject', 'GetLastError', 'CloseHandle',
        'CreateEventW', 'SetEvent', 'ResetEvent', 'CreateSemaphoreW', 'ReleaseSemaphore',
@@ -182,6 +182,33 @@ class ArchiveWorkers(unittest.TestCase):
     def test_schedule_evidence_rejects_unfinished_threads(self):
         with self.assertRaises(ValueError):
             check_workers(b'CW_THREADS started=2 returned=1 joins=1 live=1\n')
+
+    def test_schedule_evidence_requires_work_and_clean_stderr(self):
+        log = (b'CW_THREADS started=2 returned=2 joins=2 live=0\n'
+               b'CW_MT workers=2 steps=5000 switches=6 waits=2 wakes=2 events=1 '
+               b'semaphores=1 min_steps=2000 open=0\n'
+               b'CW_CRT vm_live=0\nCW_CLI stderr=0\nCW_SCALE status=ok code=0 steps=7000\n'
+               b'CW_OUTPUT published=1\n')
+        self.assertEqual(check_workers(log)['workers'], 2)
+        for old, new in [(b'steps=5000', b'steps=3999'), (b'steps=7000', b'steps=5000'),
+                         (b'stderr=0', b'stderr=1'), (b'wakes=2', b'wakes=1'),
+                         (b'open=0', b'open=1'), (b'code=0', b'code=2')]:
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                check_workers(log.replace(old, new))
+
+    def test_full_roundtrip_grants_and_receipt(self):
+        pack = options('compress')
+        unpack = options('restore')
+        self.assertEqual(pack[pack.index('-map-file')+1:pack.index('-output-file')],
+                         ['work/'+BIG, 'big'])
+        self.assertIn('-mx=5', pack)
+        self.assertIn('-mmt=2', pack)
+        self.assertNotIn('-stdio', pack)
+        self.assertIn('-stdio', unpack)
+        self.assertEqual(unpack.count('-output-file'), 1)
+        self.assertEqual(unpack[unpack.index('-output-file')+1], 'work/'+BIG)
+        self.assertNotIn(FULL, receipt(CASES)['archives'])
+        self.assertEqual(receipt({**CASES, **FULL_CASES})['archives'][FULL], FULL_SHA)
 
 
 if __name__ == '__main__':

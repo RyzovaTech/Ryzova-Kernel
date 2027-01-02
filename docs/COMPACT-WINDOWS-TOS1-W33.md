@@ -23,6 +23,22 @@ fixture. The 8 MiB member stays uncompressed to exercise large archive
 I/O during the update. Both archive names are separate grants so the
 original archive remains readable and unchanged.
 
+### Full 8 MiB compression
+
+The `--full` comparison adds two cases on native Windows and the hosted
+interpreter. The first compresses the entire 8,388,608-byte sample using
+LZMA2, a 64 KiB dictionary and `-mmt=2`. The second extracts it into an
+empty directory and compares all bytes. The fixed input produces a
+1,644-byte archive, including 114 bytes of headers. The compression ratio
+reflects the repeated byte pattern and does not predict results for other
+data. The pc64 reboot test covers the five mixed-archive cases above.
+
+The hosted run recorded 324,784,696 worker instructions, 17,476 context
+switches and 471 matched waits and wakeups during full compression.
+Both workers returned and were joined. These counts describe one run.
+The test checks per-worker progress, consistent instruction totals,
+successful joins, balanced waits and closed handles.
+
 ## Run in the terminal
 
 Prepare a fresh directory on a development host with Python 3.11+ and
@@ -61,6 +77,7 @@ sha1sum -2 256 archive.7z mixed.7z
 | --- | --- |
 | archive.7z | 17da5866c140b2ae936ef44431048f77b0ff8a4d99821db3ab0c74b790a905ba |
 | mixed.7z | 7a8c95c81f041889b3964c898c4e4cbafeec54cc97797c9dfb37ce9bc73e2813 |
+| large.7z (full compression) | e269ad5eb83fbe0ea0267ef78aabda639f5ddc93f5b52818d3ce943726300d55 |
 
 ## Execution model and bounds
 
@@ -93,12 +110,15 @@ sha1sum -2 256 archive.7z mixed.7z
 
 ~~~sh
 python3 -B -m unittest discover -s tests -p test_compact_windows_w33_7za.py -v
-python3 -B scripts/compact_windows_w33_7za.py --archive demo33/extra.7z --damaged damaged.7z > hosted.json
+python3 -B scripts/compact_windows_w33_7za.py --archive demo33/extra.7z --full --damaged damaged.7z > hosted.json
 ~~~
 
-Run the helper with --windows on native Windows x64 to create reference.json.
-Use --reference reference.json for the hosted comparison. Keep GITHUB_SHA
-identical between stages or unset everywhere. The workflow checks two
+Run the helper with `--windows --full` on native Windows x64, omit
+`--damaged` and redirect stdout to reference.json. Add `--reference
+reference.json` to the hosted command above. Keep GITHUB_SHA identical
+between stages or unset everywhere. CI passes the small JSON reference as
+a job output and records serial evidence in the run log. Neither operation
+requires artifact storage. The workflow checks two
 worker returns, both joins, instructions executed by each worker, waits,
 wakeups and handle cleanup. An independent decoder checks all members.
 The pc64 fixture uses a fresh W6 overlay and the same negative input.
