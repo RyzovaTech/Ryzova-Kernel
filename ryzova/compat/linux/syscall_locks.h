@@ -47,7 +47,8 @@ record_replace(RyzLinuxWorld *w,RyzRecord range)
         }
     }
     if(range.type!=2)next[n++]=range;
-    if(n>RYZ_RECORD_MAX)return -37; /* ENOLCK */
+    if(n>RYZ_RECORD_MAX || (n>RYZ_DEFAULT_RECORDS &&
+       (!w->resources || w->resources->store_mib!=RYZ_STORE_MIB_V8)))return -37; /* ENOLCK */
     memcpy(w->records,next,n*sizeof(*next));
     w->record_count=n;
     return 0;

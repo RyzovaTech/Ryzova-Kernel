@@ -179,6 +179,8 @@ static unsigned int new_description(RyzLinuxProcess *p)
     unsigned int i,limit=RYZ_DEFAULT_DESCRIPTIONS;
     if(!p->world)return p->next_description++;
     if(p->world->resources && p->world->resources->store_mib==RYZ_STORE_MIB_V7)
+        limit=RYZ_V7_DESCRIPTIONS;
+    if(p->world->resources && p->world->resources->store_mib==RYZ_STORE_MIB_V8)
         limit=RYZ_WORLD_DESCRIPTIONS;
     for(i=0;i<limit;i++)if(!p->world->descriptions[i].used){
         memset(&p->world->descriptions[i],0,sizeof(p->world->descriptions[i]));
@@ -489,12 +491,13 @@ static int64_t do_pipe(RyzLinuxProcess *p,uint64_t at,uint64_t flags)
     if(!guest_range(p,at,8,&out) || (p->memory_write && !p->memory_write(p->memory_context,at,8)))return -L_EFAULT;
     for(i=0;i<p->file_limit && found<2;i++)if(!p->fds[i].open)fds[found++]=i;
     if(found<2)return -L_EMFILE;
-    /* V7 uses fifteen request/reply pairs across four groups.
+    /* V8 uses 31 request/reply pairs across a tree of writers.
      * The descriptor and traffic limits for each process stay unchanged. */
     if(p->world->resources){
         if(p->world->resources->store_mib==RYZ_STORE_MIB_V5)limit=RYZ_V5_PIPES;
         if(p->world->resources->store_mib==RYZ_STORE_MIB_V6)limit=RYZ_V6_PIPES;
-        if(p->world->resources->store_mib==RYZ_STORE_MIB_V7)limit=RYZ_WORLD_PIPES;
+        if(p->world->resources->store_mib==RYZ_STORE_MIB_V7)limit=RYZ_V7_PIPES;
+        if(p->world->resources->store_mib==RYZ_STORE_MIB_V8)limit=RYZ_WORLD_PIPES;
     }
     for(i=0;i<limit;i++)if(!p->world->pipes[i].used)break;
     if(i==limit)return -L_EMFILE;
