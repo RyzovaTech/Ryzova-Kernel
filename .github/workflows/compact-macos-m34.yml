@@ -1,8 +1,14 @@
-name: Compact macOS M34 document persistence
+name: Compact macOS M34 and M35 document persistence
 on:
   pull_request:
     paths:
-      - 'ryzova/compat/macos/m3[234]*'
+      - 'ryzova/compat/macos/m3[012345]*'
+      - 'ryzova/compat/macos/m21*'
+      - 'ryzova/compat/macos/m26_types.h'
+      - 'ryzova/compat/macos/m20_demand.h'
+      - 'ryzova/compat/macos/m8_start.c'
+      - 'scripts/compact_macos_m35*.py'
+      - 'tests/test_tos1_m35_textview.py'
       - 'scripts/compact_macos_m34*.py'
       - 'scripts/compact_macos_m8_native.py'
       - 'tests/test_tos1_m34_documents.py'
@@ -25,6 +31,8 @@ jobs:
           fetch-depth: 0
       - name: Exercise Finder and Mach-O document clients
         run: python3 -m unittest discover -s tests -p test_tos1_m34_documents.py -v
+      - name: Exercise TextEdit and rich clipboard transfers
+        run: python3 -m unittest discover -s tests -p test_tos1_m35_textview.py -v
       - uses: actions/cache/restore@v4
         with:
           path: 9front.qcow2.gz

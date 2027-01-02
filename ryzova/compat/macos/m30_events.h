@@ -89,6 +89,8 @@ u30_edit(Mac30 *ui,U30View *v,unsigned ch)
     return 1;
 }
 
+#include "m35_input.h"
+
 static int
 u30_action(M20Graph *g,uint64_t target,uint64_t selector,M26Value *sender)
 {
@@ -104,6 +106,9 @@ u30_action(M20Graph *g,uint64_t target,uint64_t selector,M26Value *sender)
     if(o==ui->app && (!strcmp(name,"stop:") || !strcmp(name,"terminate:"))){
         ui->running=0;
         if(!strcmp(name,"terminate:"))ui->active=0;
+    }else if(m26_as(o,F35Text)){
+        if(!t35_action(g,(T35View *)o->bytes,name))return 0;
+        if(u30_window(o))u30_focus(ui,u30_window(o),o);
     }else if(m26_as(o,F30Window)){
         if(!strcmp(name,"performClose:")){
             if(!u30_hide(g,o,1,0))return 0;
@@ -163,6 +168,8 @@ u30_keyboard(M20Graph *g,M26Value *w,U30Event *e)
     M26Value *list[M29Nodes];
     unsigned i,n=0,ch=e->scalar;
     U30View *v;
+    if(m26_as(o,F35Text) && u30_window(o)==w && u30_data(o)->enabled && ch!=27)
+        return t35_key(g,(T35View *)o->bytes,ch,e->flags);
     if(ch==9){
         if(!w->count || !u30_next(w->values[0],list,&n))return 0;
         if(!n)return 1;
@@ -242,6 +249,10 @@ u30_mouse(M20Graph *g,M26Value *w,U30Event *e)
         v->pressed=e->type!=U30Up && inside;
         v->dirty=1;
         return e->type!=U30Up || !inside || u30_activate(g,o);
+    }
+    if(o->kind==F35Text){
+        if(!u30_convert(NULL,o,p))return 0;
+        return t35_mouse((T35View *)v,p,e);
     }
     if(o->kind==F30Slider && v->bounds[2]>16){
         if(!u30_convert(NULL,o,p))return 0;

@@ -50,6 +50,19 @@ s33_hide(B32Server *s)
     b32_focus(s);
 }
 
+static void
+s33_quit(B32Server *s)
+{
+    S33Shell *d=s->shell;
+    if(s->peer[s->front].edited && d->confirm!=s->front){
+        d->confirm=s->front;
+        d->notice="Quit again to discard";
+        return;
+    }
+    d->confirm=0;
+    s->closing|=b32_bit(s->front);
+}
+
 static unsigned
 s33_keyboard(B32Server *s,unsigned event)
 {
@@ -57,10 +70,11 @@ s33_keyboard(B32Server *s,unsigned event)
     unsigned code=event&0xffffff,n=strlen(d->query);
     if(s->capture)return event;
     d->notice=NULL;
+    if(code!=23)d->confirm=0;
     if(d34_key(s,code))return B32Idle;
     if(code==6)d->finder=!d->finder;
     else if(code==12){d->theme^=1;s33_wallpaper(d);}
-    else if(code==23 && s->front)s->closing|=b32_bit(s->front);
+    else if(code==23 && s->front)s33_quit(s);
     else if(code==7)s33_hide(s);
     else if(!d->finder)return event;
     else if(code==13 || code==10)s33_open_item(s);
@@ -92,7 +106,7 @@ s33_click(B32Server *s,unsigned x,unsigned y,int right)
     if(d34_click(s,x,y))return;
     if(y<32){
         if(x>=d->w-95){d->theme^=1;s33_wallpaper(d);}
-        else if(x>=d->w-164 && s->front)s->closing|=b32_bit(s->front);
+        else if(x>=d->w-164 && s->front)s33_quit(s);
         else if(x>=d->w-225 && s->front)s33_hide(s);
         else d->finder=!d->finder;
         return;
@@ -142,6 +156,9 @@ s33_input(B32Server *s,unsigned event)
     if(kind==1)return s33_keyboard(s,event);
     if(kind<2 || kind>5 || x>=d->w || y>=d->h)return event;
     s->x=x;s->y=y;
+    if((kind==2 || kind==3) && !(y<32 && x>=d->w-164 && x<d->w-95)){
+        d->confirm=0;d->notice=NULL;
+    }
     if(s->capture)return event;
     if(d->press){
         if(d->drag){

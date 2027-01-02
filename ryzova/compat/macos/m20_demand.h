@@ -46,6 +46,8 @@ m20_fill(void *ctx,uint64_t tag,unsigned char *buf,size_t bytes)
             target=g->posix->base+M30Offset;
         if(g->posix && g->posix->options.desktop && target==M32Type)
             target=g->posix->base+M30Offset+8;
+        if(g->posix && g->posix->options.desktop && target==M35Type)
+            target=g->posix->base+M30Offset+16;
         for(j=0;j<8;j++)buf[p->tag-tag+j]=(unsigned char)(target>>(8*j));
         g->applied++;
     }

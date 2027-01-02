@@ -12,7 +12,7 @@ enum {
 };
 static const char *m30_classes[]={
     "NSApplication","NSWindow","NSView","NSButton","NSTextField","NSSlider",
-    "NSColor","NSEvent","NSFont"
+    "NSColor","NSEvent","NSFont","NSTextView"
 };
 static const char *m30_api[]={
     "_NSApplicationMain","_ryz_ui_present","_ryz_ui_post","_ryz_ui_pump",
@@ -47,7 +47,8 @@ struct Mac30 {
     M26Value *app,*empty,*dict,*queue[M30Queue],*current;
     unsigned count,serial,launched,running,hidden,active;
     unsigned calls,windows,views,peak,layout,paints,posted,events,actions,callbacks,work;
-    unsigned drag;
+    unsigned drag,clipBytes;
+    unsigned char clip[M26Bytes];
     double screen[2],dx,dy;
     uint64_t key,capture,receiver,selector,sender;
 };

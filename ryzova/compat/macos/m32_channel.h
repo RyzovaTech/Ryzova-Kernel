@@ -20,7 +20,7 @@ typedef struct B32Link B32Link;
 struct B32Record { unsigned op,a,b,n; };
 struct B32Link {
     int rx,tx;
-    unsigned id,count,w,h,shell;
+    unsigned id,count,w,h,shell,edited,document;
 };
 static B32Link b32_link;
 
@@ -80,6 +80,9 @@ b32_frame(Mac31 *d,int *event)
     }
     q.op=B32Frame;q.a=d->background&0xffffff;
     if(d->cursor && !d->hide && !d->suspended)q.a|=0x1000000U;
+    /* Frame flags carry a dirty bit and an optional volume slot (1..32).
+     * The parent rechecks the slot before using it for restoration. */
+    if(b32_link.shell)q.a|=(b32_link.edited<<25)|(b32_link.document<<26);
     q.b=d->frames;q.n=4*b.w*b.h;
     if(!b32_io(b32_link.tx,&q,sizeof q,1) || !b32_io(b32_link.tx,&b,sizeof b,1) ||
        !b32_rows(b32_link.tx,d->plane,d->width,&b,1) ||

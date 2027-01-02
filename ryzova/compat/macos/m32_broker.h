@@ -11,7 +11,7 @@ struct B32Blob {
 struct B32Peer {
     int pid,rx,tx,reaped;
     unsigned *plane;
-    unsigned head,used,frames,cursor;
+    unsigned head,used,frames,cursor,edited,document;
     B32Blob fifo[B32Queue];
     char service[64];
 };
@@ -24,7 +24,9 @@ struct B32Server {
 #endif
     unsigned closing;
     B32Peer peer[B32Max+1];
-    B32Blob board[2];
+    B32Blob board[3];
+    T35Text decoded;
+    T35Output plain;
     unsigned count,live,hidden,order[B32Max],front,capture,x,y;
     unsigned sequence,received,published,revision,reads,writes,raises;
     unsigned requests,traffic,background,closed,routed;
@@ -145,13 +147,22 @@ b32_service(B32Server *s,unsigned id,B32Record *q)
         v=++s->revision;break;
     case B32Change:v=s->revision;break;
     case B32Write:case B32Read:
-        if(key!=FString && key!=FData)return 0;
-        slot=&s->board[key==FData];
+        if(key==T35Best && q->op==B32Read)key=s->board[2].h.op?T35Rich:FString;
+        if(key!=FString && key!=FData && key!=T35Rich)return 0;
+        slot=&s->board[key==T35Rich?2:key==FData];
         if(q->op==B32Read){
             if(!slot->h.op)break;
             s->reads++;
-            return b32_reply(c,1,0,0,slot->data,slot->h.n);
+            return b32_reply(c,1,key,0,slot->data,slot->h.n);
         }
+        if(key==T35Rich){
+            /* Publish both representations in a single broker turn. */
+            if(!t35_decode(&s->decoded,s->buf,n) ||
+               !t35_encode(&s->plain,&s->decoded,0,s->decoded.n,0))break;
+            memset(s->board,0,sizeof s->board);
+            s->board[0].h.op=id;s->board[0].h.n=s->plain.n;
+            memmove(s->board[0].data,s->plain.bytes,s->plain.n);
+        }else if(key==FString)s->board[2].h.op=0;
         memmove(slot->data,s->buf,n);
         slot->h.op=id;slot->h.n=n;
         s->revision++;s->writes++;v=1;break;
@@ -269,7 +280,8 @@ b32_turn(B32Server *s,unsigned id)
          * transfer aborts the turn before b32_compose can see it. */
         if(!b32_rows(c->rx,c->plane,w,&b,0))return 0;
         if(!s->screen.frames && id==1)s->background=q.a|0xff000000U;
-        c->cursor=q.a>>24;
+        c->cursor=(q.a>>24)&1;
+        c->edited=(q.a>>25)&1;c->document=q.a>>26;
         c->frames++;s->traffic+=q.n;
         return 1;
     }

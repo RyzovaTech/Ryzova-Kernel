@@ -33,12 +33,12 @@ def writer(Desk):
     return a.fp(0).call('ryz_ws_step').check(0).msg(1,'close').drop(11,12,13,14).end().image()
 
 
-def bank(version,body):
+def bank(version,body,title=TITLE):
     b=bytearray(BANK)
     struct.pack_into('<4sII',b,0,b'RFS1',version,int(body is not None))
     if body is not None:
         struct.pack_into('<III',b,16,version,0,len(body))
-        b[32:32+len(TITLE)]=TITLE.encode()
+        b[32:32+len(title.encode())]=title.encode()
         b[160:160+len(body)]=body
     value=2166136261
     for c in b[:-4]:

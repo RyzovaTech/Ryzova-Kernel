@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Translate a client's guest spans and Foundation values to copied records. */
 #define M32Type (M30Global+16)
+#define M35Type (M30Global+32)
 static const char *b32_classes[]={"NSPasteboard","NSWorkspace","NSRunningApplication"};
 static const char *b32_calls[]={
     "_ryz_ws_app_id","_ryz_ws_apps","_ryz_ws_frontmost","_ryz_ws_activate","_ryz_ws_hide",
@@ -13,6 +14,7 @@ static const char *b32_calls[]={
 #ifdef M33_SHELL
 #include "m34_edit.h"
 #include "m34_document.h"
+#include "m35_file.h"
 #endif
 
 static uint64_t
@@ -29,6 +31,7 @@ b32_bind(Mac22 *p,unsigned provider,const char *name)
 #endif
     if(provider==M30Kit){
         if(!strcmp(name,"_NSPasteboardTypeString"))return M32Type;
+        if(!strcmp(name,"_NSPasteboardTypeRTF"))return M35Type;
         if(!strncmp(name,"_OBJC_CLASS_$_",14))
             for(i=0;i<3;i++)if(!strcmp(name+14,b32_classes[i]))return M30ID(F32Board+i);
     }
@@ -69,7 +72,11 @@ b32_start(M20Graph *g)
     o=m26_blob(p->foundation,FString,(const unsigned char *)type,sizeof type-1);
     if(!o)return 0;
     o->constant=1;
-    return m22_store(g,p->base+M30Offset+8,o->token,8);
+    if(!m22_store(g,p->base+M30Offset+8,o->token,8))return 0;
+    o=m26_blob(p->foundation,FString,(const unsigned char *)"public.rtf",10);
+    if(!o)return 0;
+    o->constant=1;
+    return m22_store(g,p->base+M30Offset+16,o->token,8);
 }
 
 static int
@@ -155,11 +162,12 @@ b32_board(M20Graph *g,const char *sel,Mac21Word *a,Mac21Word *r)
     *r=0;
     if(!strcmp((char *)type->bytes,"public.utf8-plain-text"))kind=FString;
     else if(!strcmp((char *)type->bytes,"public.data"))kind=FData;
+    else if(!strcmp((char *)type->bytes,"public.rtf"))kind=T35Rich;
     else return 1;
     if(set){
         if((sel[3]=='S')!=(kind==FString))return 1;
         value=u30_find(p->ui,a[0]);
-        if(!m26_as(value,kind) || value->count>B32Bytes)return 0;
+        if(!m26_as(value,kind==T35Rich?FData:kind) || value->count>B32Bytes)return 0;
         if(!b32_request(&v,B32Write,kind,0,value->bytes,value->count,NULL,0))return 0;
         *r=v.op;return 1;
     }
