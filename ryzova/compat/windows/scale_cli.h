@@ -6,7 +6,7 @@
 enum { CliVmSlots=16, CliVmLimit=16*1024*1024 };
 #define CliHeap UINT64_C(0x710000000000)
 #include "scale_env.h"
-enum { CliLimit=4*1024*1024,CliBlocks=8192,CliOutput=128*1024,CliHeapID=0x31000,CliKernel=0x34000 };
+enum { CliLimit=4*1024*1024,CliBlocks=8192,CliOutput=128*1024,CliHeapID=0x31000,CliKernel=0x34000,CliNt=0x36000 };
 typedef struct CliBlock CliBlock;
 struct CliBlock {
     unsigned char *data;
@@ -16,12 +16,16 @@ typedef struct CliInputs CliInputs;
 typedef struct CliChildren CliChildren;
 typedef struct CliWorker CliWorker;
 enum { CliWorkers=8, CliSignals=64, CliQuantum=32768 };
+enum { CliOnceDepth=8 };
+typedef struct CliOnce CliOnce;
+struct CliOnce { uint64_t at,out,ret,sp; };
 typedef struct CliTask CliTask;
 struct CliTask {
     CwMachine saved;
     ryz_w16_teb_t teb,fiber;
     uint64_t wait;
-    unsigned suspended,steps;
+    unsigned suspended,steps,depth;
+    CliOnce once[CliOnceDepth];
 };
 typedef struct CliSignal CliSignal;
 struct CliSignal {
@@ -50,6 +54,9 @@ struct Cli {
     uint64_t redirected[2];
     CliBlock blocks[CliBlocks],regions[CliVmSlots];
     unsigned vm_live,vm_peak,vm_work;
+    uint64_t pointer_cookie;
+    unsigned error_mode,winsock,dynamic_count;
+    ScaleSlot dynamic[24];
     unsigned committed,peak,random_bytes,received,cost;
     uint16_t available[CliBlocks];
     unsigned unused;
@@ -89,6 +96,9 @@ cli_metadata(Scale *s,uint32_t *dir,uint32_t *size)
                rd_u16(b+4)!=0x200 || rd_u16(b+6)!=2)return CW_HEADER;
             break;
         }
+        case 0: /* EXE exports are metadata only, never an import authority. */
+            if(size[i]<40)return CW_HEADER;
+            /* fall through */
         case 2:case 3:case 5:case 6:case 9:case 10:
             if(!section(s,dir[i],size[i],0x40000000U) ||
                rva_to_offset(s->sec,s->pe.section_count,s->pe.size_of_headers,dir[i],size[i],&off))
@@ -543,7 +553,31 @@ cli_calendar(Scale *s,uint64_t input,unsigned char *b,uint64_t *result)
 }
 
 #include "scale_msvcrt.h"
+#include "scale_once.h"
+#include "scale_system.h"
 #include "scale_automation.h"
+
+static int
+cli_entropy(unsigned char *b,unsigned length)
+{
+    int fd;
+    unsigned n=0;
+    long got;
+#ifdef CW_PLAN9
+    fd=open("/dev/random",OREAD);
+#else
+    fd=open("/dev/urandom",O_RDONLY);
+#endif
+    if(fd<0)return 0;
+    while(n<length){
+        got=read(fd,b+n,(unsigned)length-n);
+        if(got<=0)break;
+        n+=(unsigned)got;
+    }
+    close(fd);
+    if(n!=length)return 0;
+    return 1;
+}
 
 static int
 cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
@@ -551,25 +585,16 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
     char *f=slot->name;
     unsigned char b[128];
     char name[260];
+    if(!strcmp(slot->module,"user32.dll") && !strcmp(f,"GetSystemMetrics") && (unsigned)a[0]==67){
+        *result=0; /* SM_CLEANBOOT, normal startup */
+        return CW_OK;
+    }
+    if(!strcmp(slot->module,"ws2_32.dll"))return cli_winsock(s,f,a,result);
+    if(!strcmp(slot->module,"ntdll.dll"))return cli_nt(s,f,a,result);
     if(!strcmp(slot->module,"bcryptprimitives.dll") && !strcmp(f,"ProcessPrng")){
-        int fd;
-        unsigned n=0;
-        long got;
+        unsigned n=(unsigned)a[1];
         if(!a[1] || a[1]>sizeof b || a[1]>4096-s->cli->random_bytes ||
-           !transfer(s,a[0],NULL,(size_t)a[1],CW_W))return CW_API;
-#ifdef CW_PLAN9
-        fd=open("/dev/random",OREAD);
-#else
-        fd=open("/dev/urandom",O_RDONLY);
-#endif
-        if(fd<0)return CW_API;
-        while(n<a[1]){
-            got=read(fd,b+n,(unsigned)a[1]-n);
-            if(got<=0)break;
-            n+=(unsigned)got;
-        }
-        close(fd);
-        if(n!=a[1])return CW_API;
+           !transfer(s,a[0],NULL,n,CW_W) || !cli_entropy(b,n))return CW_API;
         if(!transfer(s,a[0],b,n,CW_W))return CW_MEMORY;
         s->cli->random_bytes+=n;
         *result=1;
@@ -690,13 +715,14 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
         }
         if(!transfer(s,a[0],b,n,CW_W))return CW_MEMORY;
     }
-    else if(!strcmp(f,"LoadLibraryW") || !strcmp(f,"LoadLibraryExW") || !strcmp(f,"LoadLibraryA") ||
+    else if(!strcmp(f,"LoadLibraryW") || !strcmp(f,"LoadLibraryExW") || !strcmp(f,"LoadLibraryA") || !strcmp(f,"LoadLibraryExA") ||
             !strcmp(f,"GetModuleHandleA") || !strcmp(f,"GetModuleHandleW")){
         int wide=f[strlen(f)-1]=='W';
         if(!a[0] && f[0]=='G')*result=s->pe.image_base;
         else{
             if(!cli_string(s,a[0],name,sizeof name,wide))return CW_MEMORY;
             if(!strcasecmp(name,"kernel32") || !strcasecmp(name,"kernel32.dll"))*result=CliKernel;
+            else if(!strcasecmp(name,"ntdll") || !strcasecmp(name,"ntdll.dll"))*result=CliNt;
             else {*result=0;s->win.teb.last_error=126;}
         }
     }
@@ -710,10 +736,57 @@ cli_call(Scale *s,ScaleSlot *slot,uint64_t *a,uint64_t *result)
                 break;
             }
         }
+        if(!*result)*result=cli_dynamic(s->cli,a[0],name);
         if(!*result)s->win.teb.last_error=127;
     }
     else if(!strcmp(f,"FreeLibrary")){
-        if(a[0]!=CliKernel)return CW_API;
+        if(a[0]!=CliKernel && a[0]!=CliNt)return CW_API;
+    }
+    else if(!strcmp(f,"EncodePointer") || !strcmp(f,"DecodePointer")){
+        uint64_t *key=&s->cli->pointer_cookie;
+        if(!*key && (!cli_entropy((unsigned char *)key,8) || !*key))return CW_API;
+        *result=a[0]^*key;
+    }
+    else if(!strcmp(f,"WakeAllConditionVariable") || !strcmp(f,"WakeConditionVariable") ||
+            !strcmp(f,"InitializeConditionVariable")){
+        /* No wait operations are admitted, so the queue must be empty. */
+        if((a[0]&7) || !transfer(s,a[0],NULL,8,CW_W))return CW_MEMORY;
+        if(f[0]=='I'){
+            memset(b,0,8);
+            if(!transfer(s,a[0],b,8,CW_W))return CW_MEMORY;
+        }else if(!transfer(s,a[0],b,8,CW_R) || rd_u64(b))return CW_API;
+    }
+    else if(!strcmp(f,"InitOnceExecuteOnce") || !strcmp(f,"InitOnceBeginInitialize") ||
+            !strcmp(f,"InitOnceComplete"))return cli_once(s,f,a,result);
+    else if(!strcmp(f,"SetErrorMode")){
+        *result=s->cli->error_mode;
+        s->cli->error_mode=(unsigned)a[0];
+    }
+    else if(!strcmp(f,"GetThreadTimes")){
+        uint64_t last;
+        if(a[0]!=UINT64_MAX-1)return cli_file_error(s,result,0,6);
+        if(!cli_args(s,&last,1))return CW_ABI;
+        memset(b,0,8);
+        if(!transfer(s,a[1],b,8,CW_W) || !transfer(s,a[2],b,8,CW_W) ||
+           !transfer(s,a[3],b,8,CW_W))return CW_MEMORY;
+        putle(b,s->cli->tasks[s->cli->current].steps,8);
+        if(!transfer(s,last,b,8,CW_W))return CW_MEMORY;
+    }
+    else if(!strcmp(f,"VerSetConditionMask")){
+        unsigned bit=0,attr=(unsigned)a[1];
+        *result=a[0];
+        if(attr && attr<=128 && !(attr&(attr-1))){
+            while((attr>>bit)>1)bit++;
+            *result|=(a[2]&7)<<(bit*3);
+        }
+    }
+    else if(!strcmp(f,"VerifyVersionInfoW"))return cli_verify_version(s,a,result);
+    else if(!strcmp(f,"SetHandleInformation") || !strcmp(f,"GetHandleInformation")){
+        /* Standard streams are private. Permit clearing inheritance only. */
+        if(a[0]<SStdin || a[0]>SStderr)return cli_file_error(s,result,0,6);
+        if(f[0]=='G'){
+            if(!storecount(s,a[1],0))return CW_MEMORY;
+        }else if((unsigned)a[1]!=1 || (a[2]&1))return cli_file_error(s,result,0,87);
     }
     else if(!strcmp(f,"GetProcessHeap"))*result=CliHeapID;
     else if(!strcmp(f,"HeapAlloc") || !strcmp(f,"HeapFree") ||

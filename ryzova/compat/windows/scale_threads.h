@@ -202,8 +202,8 @@ cli_signal_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     uint64_t index=a[0]-CliSignalBase;
     CliSignal *o;
     unsigned i,n;
-    int sem=!strcmp(f,"CreateSemaphoreW");
-    if(sem || !strcmp(f,"CreateEventW")){
+    int sem=!strcmp(f,"CreateSemaphoreW") || !strcmp(f,"CreateSemaphoreA");
+    if(sem || !strcmp(f,"CreateEventW") || !strcmp(f,"CreateEventA")){
         if(a[0] || a[3] || (sem && (!(unsigned)a[2] || (unsigned)a[2]>0x7fffffff ||
            (unsigned)a[1]>(unsigned)a[2])))return cli_file_error(s,result,0,87);
         if(c->signals==CliSignals)return cli_file_error(s,result,0,8);
