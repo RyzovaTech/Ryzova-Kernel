@@ -848,6 +848,7 @@ launchscale(Scale *s,int argc,char **argv)
             if(!s->cli)return CW_MEMORY;
         }
         else if(s->cli && !strcmp(argv[i],"-mt") && !s->cli->mt)s->cli->mt=1;
+        else if(s->cli && !strcmp(argv[i],"-disk-stdio") && !s->cli->disk_stdio)s->cli->disk_stdio=1;
         else if(s->cli && !strcmp(argv[i],"-large") && !s->cli->large)s->cli->large=1;
         else if(s->cli && !strcmp(argv[i],"-child") && i+2<argc && !alias){
             alias=argv[++i];

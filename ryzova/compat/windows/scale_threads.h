@@ -86,6 +86,11 @@ cli_thread_call(Scale *s,char *f,uint64_t *a,uint64_t *result)
     CliWorker *w;
     int wait;
     if(!strcmp(f,"CreateThread"))return cli_create_thread(s,a,result);
+    if(c->current && !strcmp(f,"FreeLibraryAndExitThread")){
+        /* The main image is pinned for the lifetime of the process. */
+        if(a[0]!=s->pe.image_base)return CW_API;
+        a[0]=a[1];f="ExitThread";
+    }
     if(c->current && !strcmp(f,"ExitThread")){
         if(c->workers[c->current-1]->phase!=s->machine.plan.tls_count+1)return CW_API;
         s->machine.exited=1;s->machine.exit_code=(uint32_t)a[0];
