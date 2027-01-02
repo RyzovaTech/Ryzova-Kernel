@@ -26,7 +26,7 @@ struct S33Shell {
     D34Volume *volume;
     S33App app[B32Max+1];
     S33File file[S33Files+1];
-    unsigned count,folders,signature,pending,raise;
+    unsigned count,folders,signature,pending,raise,confirm;
     char folder[S33Folders+3][32],query[32];
     unsigned pinned,stars,recent[S33Slots],preferred[S33Files+1];
     unsigned finder,tab,selection,offset,theme,press,drag,dx,dy,fx,fy,fw,fh;

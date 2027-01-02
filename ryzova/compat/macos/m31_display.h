@@ -124,6 +124,9 @@ d31_present(M20Graph *g,int *event)
     }
     if(!changed){d->left=d->top=0;d->skips++;}
     d->frames++;d->changed+=changed;
+#ifdef M33_SHELL
+    if(b32_link.shell)t35_status(g);
+#endif
     if(d->plane)return b32_frame(d,event);
     return !d->connected || d31_flush(d,event);
 }

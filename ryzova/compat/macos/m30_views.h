@@ -10,7 +10,7 @@ u30_charge(Mac30 *ui,unsigned n)
 static int
 u30_view(M26Value *o)
 {
-    return o && o->kind>=F30View && o->kind<=F30Slider;
+    return o && ((o->kind>=F30View && o->kind<=F30Slider) || o->kind==F35Text);
 }
 
 static U30View *
@@ -98,6 +98,7 @@ m30_dispose(Mac26 *f,M26Value *o)
     }
     if(!u30_view(o) && o->kind!=F30Window)return;
     v=u30_data(o);
+    if(o->kind==F35Text)m26_unpin(f,((T35View *)v)->document);
     if(ui->capture==o->token){ui->capture=0;ui->drag=0;}
     if(ui->key==o->token)ui->key=0;
     for(i=0;i<o->count;i++){
@@ -120,9 +121,9 @@ u30_new(M20Graph *g,unsigned kind)
     M26Value *o;
     U30View *v;
     A29Style *s;
-    if(kind<F30Window || kind>F30Slider || (kind==F30Window && ui->windows==M29Windows))
+    if(kind<F30Window || (kind>F30Slider && kind!=F35Text) || (kind==F30Window && ui->windows==M29Windows))
         return NULL;
-    o=u30_value(ui,kind,sizeof *v);
+    o=u30_value(ui,kind,kind==F35Text?sizeof(T35View):sizeof *v);
     if(!o)return NULL;
     if(kind==F30Window)ui->windows++;
     else if(++ui->views>ui->peak)ui->peak=ui->views;
@@ -140,6 +141,9 @@ u30_new(M20Graph *g,unsigned kind)
         v->release=1;
         s->color=0xfff8f8f8U;
         s->clip=0;
+    }else if(kind==F35Text){
+        v->editable=v->selectable=1;
+        s->color=0xffffffffU;
     }else if(kind==F30Button || kind==F30Field){
         v->editable=v->selectable=kind==F30Field;
         v->alignment=kind==F30Button?1:0;

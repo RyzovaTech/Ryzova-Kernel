@@ -132,7 +132,13 @@ s33_save(B32Server *s)
     d31_word(p+24,d->fx);d31_word(p+28,d->fy);
     for(i=0;i<s->count;i++){
         p[32+i]=s->order[i];a=d->app+1+i;
-        if(p[12]&(1U<<i))p[36+i]=a->used?a->items[(a->first+a->used-1)%S33Slots].file:a->current;
+        if(p[12]&(1U<<i)){
+            unsigned doc=s->peer[1+i].document;
+            if(doc && doc<=d->count && !d->file[doc].trashed &&
+               s33_accept(a->types,s33_suffix(d->file[doc].name),strlen(s33_suffix(d->file[doc].name))))
+                p[36+i]=doc;
+            else p[36+i]=a->used?a->items[(a->first+a->used-1)%S33Slots].file:a->current;
+        }
     }
     for(i=0;i<S33Slots;i++)p[40+i]=d->recent[i];
     for(i=1;i<=d->count;i++)p[47+i]=d->preferred[i];

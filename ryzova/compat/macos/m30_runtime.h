@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
+#include "m35_rtf.h"
+#include "m35_edit.h"
 #include "m30_views.h"
 #include "m30_windows.h"
 #include "m30_draw.h"
@@ -206,7 +208,7 @@ m30_objc(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
         *r=M30ID(cls);
         return 1;
     }
-    if(a[0]>=M30ID(F30App) && a[0]<=M30ID(F30Font) && !(a[0]%16))
+    if(a[0]>=M30ID(F30App) && a[0]<=M30ID(F35Text) && !(a[0]%16))
         cls=F30App+(unsigned)((a[0]-M30ID(F30App))/16);
     if(cls && (!strcmp(op,"_objc_alloc") || !strcmp(op,"_objc_alloc_init")))
         ok=m26_result(ui->f,u30_new(g,cls),r,0);

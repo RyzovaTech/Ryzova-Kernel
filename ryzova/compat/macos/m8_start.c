@@ -1758,7 +1758,7 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
                     for(lane=0;lane<6;lane++)io->vector_args[lane]=read_le(fp[lane],8);
                 }
                 io->fp0=read_le(fp[0],8);
-                io->fpresult=0;
+                io->fpresult=io->pairresult=0;
                 handled=io->service(io->context,pc,r,&result);
                 if(io->fpresult){
                     unsigned int lane;
@@ -1768,7 +1768,11 @@ arm_start(const Mac8Image *plan, const unsigned char *image, unsigned char *aren
                 if(handled==Mac22Exit){out->exit_code=result&255;return 2;}
                 if(handled==Mac25Invoke){r[30]=MAC25_RETURN;pc=result;}
                 else if(handled==Mac21Tail)pc=result;
-                else if(handled==Mac21Return){r[0]=result;r[30]=io->link;pc=r[30];}
+                else if(handled==Mac21Return){
+                    r[0]=result;
+                    if(io->pairresult)r[1]=io->second;
+                    r[30]=io->link;pc=r[30];
+                }
                 else return 0;
                 continue;
             }
