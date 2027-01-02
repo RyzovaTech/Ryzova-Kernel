@@ -130,7 +130,10 @@ m26_cf(M20Graph *g,const char *op,Mac21Word *a,Mac21Word *r)
             if(!m26_as(v,FString))return 0;
             o=m26_snapshot(f,v,0);
         }else if(!strcmp(op,"DataCreate"))o=m26_input(g,FData,a[1],a[2],0);
-        else if(!strcmp(op,"NumberCreate")){
+        else if(!strcmp(op,"DataCreateMutable")){
+            if(a[1]>=M26Bytes)return 1;
+            o=m26_blob(f,FMutableData,NULL,0);
+        }else if(!strcmp(op,"NumberCreate")){
             n=m26_width(a[1]);
             if(!n || !m22_copy(g,a[2],b,n,PgR))return 0;
             for(i=n;i<8;i++)b[i]=0;

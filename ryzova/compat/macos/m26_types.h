@@ -8,8 +8,8 @@ enum {
     FMutableString, FMutableArray, FMutableDict, FMutableData, FConstantInt,
     FBoolean, F28Provider, F28Face, F28Font, F28Text, F28Setter, F28Line, F28Run,
     F29Layer, F29Basic, F29Keyframe, F29Timing, F29Transaction, F29Number,
-    F30App,F30Window,F30View,F30Button,F30Field,F30Slider,F30Color,F30Event,F30Font,F35Text,F31Screen,F31Event,
-    F32Board,F32Workspace,F32Running
+    F30App,F30Window,F30View,F30Button,F30Field,F30Slider,F30Color,F30Event,F30Font,F35Text,F36Image,F36View,F31Screen,F31Event,
+    F32Board,F32Workspace,F32Running,F36Source,F36Dest
 };
 #define M26Base (M22_BASE+8192)
 #define M26Global (M26Base+4096)
@@ -40,7 +40,7 @@ static const char *m26_calls[]={
     "_CFDictionaryCreate","_CFDictionaryCreateMutable","_CFDictionaryGetCount",
     "_CFDictionarySetValue","_CFDictionaryGetValue","_CFDictionaryContainsKey",
     "_CFDictionaryRemoveValue","_CFDictionaryRemoveAllValues",
-    "_CFDataCreate","_CFDataGetLength","_CFDataGetBytePtr",
+    "_CFDataCreate","_CFDataCreateMutable","_CFDataGetLength","_CFDataGetBytePtr",
     "_CFNumberCreate","_CFNumberGetValue","_CFBooleanGetValue",
     "_CFDateCreate","_CFDateGetAbsoluteTime","_CFPropertyListCreateWithData",
     "_CFPropertyListCreateData","_NSClassFromString","_NSStringFromClass",

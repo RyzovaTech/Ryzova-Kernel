@@ -55,6 +55,8 @@ m21_service(void *ctx,Mac21Word pc,Mac21Word *args,Mac21Word *result)
         return m29_invoke(g,pc,args,result);
     if(g->posix && g->posix->text && pc>=M28Base)
         return m28_invoke(g,pc,args,result);
+    if(g->posix && g->posix->graphics && pc>=M36Base)
+        return m36_invoke(g,pc,args,result);
     if(g->posix && g->posix->graphics && pc>=M27Base)
         return m27_invoke(g,pc,args,result);
     if(g->posix && g->posix->foundation && pc>=M26Base)

@@ -6,6 +6,22 @@ s33_call(M20Graph *g,unsigned op,Mac21Word *a,Mac21Word *r)
     B32Record v;
     unsigned char *buf=g->posix->buf;
     unsigned n;
+    if(op==6){
+        M26Value *data;
+        /* The parent selects the current grant, never a guest pathname.
+         * Query the exact size before allocating a charged, private copy. */
+        if(!b32_request(&v,S33Read,0,1,NULL,0,NULL,0))return 0;
+        n=v.op;
+        if(!n || n>I36Limit || !t28_charge(g->posix->text,n))return 1;
+        data=t28_new(g,F28Provider,n);
+        if(!data)return 1;
+        if(!b32_request(&v,S33Read,n,1,NULL,0,data->bytes,n) || v.n!=n){
+            m26_drop(g->posix->foundation,data);
+            return 0;
+        }
+        *r=data->token;
+        return 1;
+    }
     if(op<3){
         if(m23_string(g,a[0],(char *)buf,256))return 0;
         if(!b32_request(&v,S33Resolve+op,0,0,buf,strlen((char *)buf),NULL,0))return 0;

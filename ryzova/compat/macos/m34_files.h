@@ -28,7 +28,7 @@ d34_mutate(S33Shell *d,unsigned op,unsigned id,unsigned expected,const char *des
     }else{
         if(!id || (id<=v->base && op!=D34Copy))return 0;
         old=d->file+id;
-        if(old->trashed!=(op==D34Restore))return 0;
+        if(old->picture || old->trashed!=(op==D34Restore))return 0;
         if(!expected || old->revision!=expected){v->conflicts++;return 0;}
         if((op==D34Trash || op==D34Move) && d34_busy(d,id))return 0;
         *f=*old;
