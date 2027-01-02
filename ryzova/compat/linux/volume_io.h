@@ -28,7 +28,10 @@ static int vol_open(Volume *v, ResourceHost *h, int writable, unsigned int waits
     close(fd);
     if(n<=0 || n>=sizeof ctl-1)return 0;
     ctl[n]=0;
-    if(v->meta==VOL_META_V6){
+    if(v->meta==VOL_META_V7){
+        if(strncmp(ctl,"inquiry QEMU    RYZOVA-L27 ",27) ||
+           !strstr(ctl,"\ngeometry 150996224 512\npart data 0 150996224\nbinding sd0 virtio\n"))return 0;
+    }else if(v->meta==VOL_META_V6){
         if(strncmp(ctl,"inquiry QEMU    RYZOVA-L26 ",27) ||
            !strstr(ctl,"\ngeometry 75498496 512\npart data 0 75498496\nbinding sd0 virtio\n"))return 0;
     }else if(v->meta==VOL_META_V5){

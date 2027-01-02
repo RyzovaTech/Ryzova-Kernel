@@ -3,7 +3,7 @@
  * Each page has two physical copies. A zero selector represents a hole.
  * Never overwrite a copy referenced by the current stable generation. */
 enum {
-    VOL_META=32768, VOL_META_V4=65536, VOL_META_V5=131072, VOL_META_V6=262144, VOL_MAP=4096, VOL_FILES=4, VOL_MAX_PAGE=32768, VOL_LINES=16
+    VOL_META=32768, VOL_META_V4=65536, VOL_META_V5=131072, VOL_META_V6=262144, VOL_META_V7=327680, VOL_MAP=4096, VOL_FILES=4, VOL_MAX_PAGE=32768, VOL_LINES=16
 };
 typedef struct VolLine {
     unsigned int page,copy;
@@ -17,7 +17,7 @@ typedef struct Volume {
     uint64_t limit;
     unsigned int meta,page_size,pages,waits,reads,writes;
     unsigned int refs[VOL_FILES+1],generation,barriers;
-    unsigned char stable[VOL_META_V6],work[VOL_META_V6],page[VOL_MAX_PAGE];
+    unsigned char stable[VOL_META_V7],work[VOL_META_V7],page[VOL_MAX_PAGE];
 } Volume;
 #include "volume_io.h"
 
@@ -44,27 +44,27 @@ static unsigned char *vol_entry(unsigned char *m,int i)
 {
     return m+64+128*i;
 }
-/* V6 uses two little-endian length words. V1 through V5 have a
+/* V6 and V7 use two little-endian length words. V1 through V5 have a
  * single length word immediately followed by mode. */
 static uint64_t vol_length(Volume *v,unsigned char *e)
 {
-    uint64_t hi=v->meta==VOL_META_V6?vol_get(e+68):0;
+    uint64_t hi=v->meta>=VOL_META_V6?vol_get(e+68):0;
     return (hi<<32)|vol_get(e+64);
 }
 static void vol_length_set(Volume *v,unsigned char *e,uint64_t size)
 {
     vol_put(e+64,(unsigned int)size);
-    if(v->meta==VOL_META_V6)vol_put(e+68,(unsigned int)(size>>32));
+    if(v->meta>=VOL_META_V6)vol_put(e+68,(unsigned int)(size>>32));
 }
 static unsigned char *vol_mode(Volume *v,unsigned char *e)
 {
-    return e+(v->meta==VOL_META_V6?72:68);
+    return e+(v->meta>=VOL_META_V6?72:68);
 }
 static int vol_name(const char *s)
 {
     return *s && strlen(s)<64 && !strchr(s,'/') && strcmp(s,".") && strcmp(s,"..");
 }
-/* V3 through V6 use two bits per logical page. All slot starts are byte aligned.
+/* V3 through V7 use two bits per logical page. All slot starts are byte aligned.
  * V1 and V2 retain the original one-byte selectors. */
 static unsigned int vol_selector(Volume *v,unsigned char *bank,unsigned int page)
 {
@@ -90,7 +90,8 @@ static int vol_valid(Volume *v,unsigned char *m,unsigned int bank)
 {
     unsigned int i,j;
     unsigned char *e;
-    const char *magic=v->meta==VOL_META_V6?"RYZ-L26-VOL6":
+    const char *magic=v->meta==VOL_META_V7?"RYZ-L27-VOL7":
+                      v->meta==VOL_META_V6?"RYZ-L26-VOL6":
         v->meta==VOL_META_V5?"RYZ-L25-VOL5":
         v->meta==VOL_META_V4?"RYZ-L24-VOL4":v->packed?"RYZ-L23-VOL3":
         v->page_size==VOL_MAX_PAGE?"RYZ-L22-VOL2":"RYZ-L21-VOL1";
@@ -106,7 +107,7 @@ static int vol_valid(Volume *v,unsigned char *m,unsigned int bank)
     for(i=0;i<VOL_FILES*v->pages;i++)if(vol_selector(v,m,i)>2)return 0;
     return 1;
 }
-/* Transfer at most 64 KiB per call. A V6 bank has four chunks, with
+/* Transfer at most 64 KiB per call. V7 uses five chunks per bank, with
  * the CRC at the end. Only a complete inactive bank can be published. */
 static int vol_bank(Volume *v,unsigned char *data,unsigned int bank,int writing)
 {
@@ -128,7 +129,8 @@ static Volume *vol_load(ResourceHost *host,int writable,unsigned int mib,unsigne
     if(!v)return NULL;
     memset(v,0,sizeof *v);
     v->host=host;
-    v->meta=mib==RYZ_STORE_MIB_V6?VOL_META_V6:
+    v->meta=mib==RYZ_STORE_MIB_V7?VOL_META_V7:
+            mib==RYZ_STORE_MIB_V6?VOL_META_V6:
         mib==RYZ_STORE_MIB_V5?VOL_META_V5:mib==RYZ_STORE_MIB_V4?VOL_META_V4:VOL_META;
     v->packed=mib>=RYZ_STORE_MIB_V3;
     v->page_size=mib==16?4096:VOL_MAX_PAGE;

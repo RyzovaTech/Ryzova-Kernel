@@ -4,7 +4,10 @@
 #include <stdlib.h>
 #include "process.h"
 
-#ifdef L26
+#if defined(L27)
+#define COUNT 16
+#define STORE RYZ_STORE_MIB_V7
+#elif defined(L26)
 #define COUNT 8
 #define STORE RYZ_STORE_MIB_V6
 #else
