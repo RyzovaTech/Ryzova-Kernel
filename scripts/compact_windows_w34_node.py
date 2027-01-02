@@ -35,8 +35,29 @@ CASES = {
 }
 
 
+MODULES = {
+    'work.js': b"""'use strict';
+const fs = require('fs');
+const sum = require('./sum.js');
+const input = JSON.parse(fs.readFileSync('data.json', 'utf8'));
+const name = process.argv[2];
+const text = Buffer.from(input.label, 'utf8').toString('utf8');
+Promise.resolve(input.values.map(n => n * n))
+  .then(values => console.log(JSON.stringify({name, text, answer: sum(values)})));
+""",
+    'sum.js': b'module.exports = values => values.reduce((a, b) => a + b, 0);\n',
+    'data.json': '{"label":"සිංහල","values":[2,3,5,2]}\n'.encode(),
+}
+
 # Use UTF-8 and compute the expected bytes independently of Node.
 JS = {
+    'modules': (['work.js', 'Ryzova'], 0,
+                '{"name":"Ryzova","text":"සිංහල","answer":42}\n'.encode(), b''),
+    'events': (['-e', "const order=[];process.nextTick(()=>order.push('nextTick'));"
+                "Promise.resolve().then(()=>order.push('promise'));"
+                "setImmediate(()=>console.log(order.join(',')))"], 0, b'nextTick,promise\n', b''),
+    'denied': (['-e', "try { console.log(require('fs').readFileSync('private.txt','utf8')) } "
+                "catch (e) { console.log(e.code) }"], 0, b'ENOENT\n', b''),
     'math': (['-p', '6*7'], 0, b'42\n', b''),
     'array': (['-p', "JSON.stringify({platform:process.platform,arch:process.arch,"
                "total:[1,2,3,4].map(x=>x*x).reduce((a,b)=>a+b),"
@@ -95,7 +116,8 @@ def compare(hosted, native):
             raise ValueError(key+' mismatch')
     if native['platform'] != 'windows-x64' or set(native['cases']) != set(CASES):
         raise ValueError('incomplete Windows control')
-    if hosted['javascript'] != native['javascript']:
+    expected = set(JS) if hosted['version'] == VERSION else set()
+    if set(hosted['javascript']) != expected or hosted['javascript'] != native['javascript']:
         raise ValueError('JavaScript comparison mismatch')
     for name in CASES:
         left, right = hosted['cases'][name], native['cases'][name]
@@ -127,15 +149,24 @@ def run(exe, version, native, work):
             raise ValueError('leaked paging file')
     javascript = {}
     if version == VERSION:
-        (work/'app.js').write_bytes(SCRIPT)
-        command = [] if native else [work/'scale', *JS_OPTIONS, '-stdio', '-argv']
+        sources = {'app.js': SCRIPT, **MODULES}
+        for filename, content in sources.items():
+            (work/filename).write_bytes(content)
+        if not native:
+            # This file exists beside the PE but the launcher never grants it.
+            (work/'private.txt').write_bytes(b'host-only sentinel')
         for label, (args, code, out, err) in JS.items():
+            options = list(JS_OPTIONS)
+            if label == 'modules':
+                for name in MODULES:
+                    options.extend(['-input-file', name, name])
+            command = [] if native else [work/'scale', *options, '-stdio', '-argv']
             p = subprocess.run([*command, 'node.exe', *JS_FLAGS, *args],
                                executable=str(node) if native else None, cwd=work, env=env,
                                input=b'', capture_output=True, timeout=600)
             if (p.returncode, p.stdout, p.stderr) != (code, out, err):
                 raise ValueError((label, p.returncode, p.stdout[:200], p.stderr[:400]))
-            if (work/'private').exists() or (work/'app.js').read_bytes() != SCRIPT:
+            if (work/'private').exists() or any((work/f).read_bytes() != b for f, b in sources.items()):
                 raise ValueError('scratch leak or changed input')
             javascript[label] = dict(exit=code, stdout=digest(p.stdout), stderr=digest(p.stderr))
     if digest(node.read_bytes()) != RELEASES[version][1]:

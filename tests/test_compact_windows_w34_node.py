@@ -195,6 +195,57 @@ class NodeStartup(unittest.TestCase):
         with self.assertRaises(ValueError):
             record('unknown', 0, b'', b'bad option', VERSION)
 
+    def test_synchronous_stdio_is_explicit(self):
+        for option, expected in [((), 3), (('-disk-stdio',), 1)]:
+            c = Code().emit('b9f5ffffff').invoke(0).emit('4889c1').invoke(1).expect(expected)
+            blob = image(c.emit('31c0 '+RESTORE).bytes, (('KERNEL32.dll', ('GetStdHandle','GetFileType')),))
+            self.check(blob, options=('-cli', *option))
+
+    def test_volume_and_stat_only_on_live_grants(self):
+        (self.root/'source').write_bytes(b'grant')
+        modules = (('kernel32.dll', ('CreateFileW','CloseHandle')),
+                   ('ntdll.dll', ('NtQueryVolumeInformationFile','NtQueryInformationFile')))
+        c = Code().lea('rcx',0x2600).emit('ba80000000 41b807000000 4531c9')
+        c.emit('48c744242003000000 48c744242800000000 48c744243000000000').invoke(0).emit('4889c7')
+
+        def query(slot, kind, length):
+            c.emit('4889f9').lea('rdx',0x2620).rip('4c8d05',0x2640)
+            c.emit('41b9').emit(length.to_bytes(4,'little')).emit('48c7442420')
+            return c.emit(kind.to_bytes(4,'little')).invoke(slot)
+
+        query(3, 4, 8).expect(0).rip('8b05',0x2640).expect(7)
+        query(4, 18, 104).expect(0x80000005).rip('8b05',0x2670).expect(5)
+        c.rip('8b05',0x2628).expect(104)
+        query(4, 18, 160).expect(0).rip('8b05',0x26a0).expect(16)
+        c.emit('4889f9').invoke(1).expect(1)
+        query(4, 18, 160).expect(0xc0000008)
+        blob = image(c.emit('31c0 '+RESTORE).bytes, modules, 'file.js'.encode('utf-16le')+bytes(256))
+        self.check(blob, options=('-cli','-input-file','file.js','source'))
+
+    def test_completion_port_rejects_association_and_alertable_wait(self):
+        c = Task().emit('31c9 31d2 4531c0 4531c9').api('CreateIoCompletionPort').expect(0)
+        c.port().emit('4889f9').lea('rdx',0x2620).emit('41b801000000').lea('r9',0x2648)
+        c.emit('48c744242000000000 48c744242801000000').api('GetQueuedCompletionStatusEx')
+        c.expect(0).api('GetLastError').expect(87)
+        self.check(c.program())
+
+    def test_bounded_system_rng(self):
+        c = Code().emit('31c9').lea('rdx',0x2600).emit('41b830000000 41b902000000')
+        c.invoke(0).expect(0).emit('31c9').lea('rdx',0x2600).emit('41b881000000 41b902000000')
+        c.invoke(0).expect(0xc000000d)
+        self.check(image(c.emit('31c0 '+RESTORE).bytes, (('bcrypt.dll', ('BCryptGenRandom',)),), bytes(256)))
+
+    def test_unbalanced_condition_wait_is_denied(self):
+        c = Task().lock('Initialize').lock('Enter').lock('Enter')
+        c.lea('rcx',0x2640).lea('rdx',0x2600).emit('41b8ffffffff').api('SleepConditionVariableCS')
+        self.check(c.program(), 10)
+
+    def test_free_pinned_image_and_exit_worker(self):
+        c = Task().launch().emit('baffffffff').handle('WaitForSingleObject').expect(0)
+        w = Task(True).emit('31c9').api('GetModuleHandleA').emit('4889c1 31d2')
+        w.api('FreeLibraryAndExitThread').emit('0f0b')
+        self.assertIn(b'returned=1 joins=1', self.check(c.program(w)))
+
 
 if __name__ == '__main__':
     unittest.main()
